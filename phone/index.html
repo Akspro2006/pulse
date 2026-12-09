@@ -1,0 +1,1318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c1322">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Pulse">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<title>Pulse</title>
+<style>
+  :root {
+    --night: #0c1322; --deck: #121b2e; --wire: #2a3a5c; --frost: #e4ebf8; --haze: #8391ae; --glacier: #3fd0ff;
+    --mint: #5ff0b8; --amber: #ffc24b; --ember: #ff6a3d; --magma: #ff2d6f;
+    --mode: #3fd0ff;
+    --num: "DIN Alternate", "Bahnschrift", "Roboto Condensed", "sans-serif-condensed", "Arial Narrow", sans-serif;
+    --text: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --nav: 64px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--night); color: var(--frost); }
+  body {
+    font: 15px/1.45 var(--text);
+    padding: env(safe-area-inset-top) 0 calc(var(--nav) + env(safe-area-inset-bottom) + 16px);
+    background:
+      repeating-linear-gradient(90deg, #ffffff05 0 1px, transparent 1px 40px),
+      repeating-linear-gradient(0deg, #ffffff05 0 1px, transparent 1px 40px),
+      var(--night);
+    min-height: 100vh;
+  }
+  main { max-width: 520px; margin: 0 auto; padding: 0 18px; }
+  button, select, input { font: inherit; color: inherit; }
+  button { background: none; border: 0; padding: 0; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--glacier); outline-offset: 3px; border-radius: 6px; }
+  [hidden] { display: none !important; }
+
+  /* ---------- top line */
+  header { display: flex; align-items: center; gap: 10px; padding: 16px 0 4px; }
+  header h1 { margin: 0; font: 700 23px/1 var(--num); }
+  header .link { font-size: 13px; color: var(--haze); display: flex; align-items: center; gap: 6px; }
+  header .link i { width: 7px; height: 7px; border-radius: 50%; background: var(--haze); }
+  header .link.live i { background: var(--mint); box-shadow: 0 0 10px var(--mint); }
+  header .link.lost i { background: var(--amber); }
+  header .screen { margin-left: auto; height: 34px; padding: 0 14px 0 11px; border-radius: 17px; border: 1px solid var(--wire);
+                   display: flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--frost); }
+  header .screen svg { width: 16px; height: 16px; }
+
+  /* ---------- the machine */
+  .machine { position: relative; margin: 4px -6px 0; }
+  .machine svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .chassis { fill: url(#deck); stroke: color-mix(in srgb, var(--wire) 45%, var(--mode)); stroke-width: 1.4;
+             filter: drop-shadow(0 0 14px color-mix(in srgb, var(--mode) 32%, transparent)); transition: stroke .6s, filter .6s; }
+  .dim .live-only { opacity: .3; }
+  .temp { font: 700 27px/1 var(--num); fill: var(--frost); }
+  .tlabel { font: 12px var(--text); fill: var(--haze); }
+  .rpm { font: 700 19px var(--num); fill: var(--frost); }
+  .rpmlabel { font: 11.5px var(--text); fill: var(--haze); }
+  .sweep { opacity: 0; }
+  .sweep.go { animation: sweep 1.1s ease-out; }
+  @keyframes sweep { from { opacity: 1; transform: translateX(-60px); } to { opacity: 0; transform: translateX(380px); } }
+  .rule { margin: 2px 0 0; font-size: 13.5px; color: var(--glacier); }
+  .rule:empty { display: none; }
+
+  /* ---------- power mode switch, under the machine on every page */
+  .modes { display: grid; grid-template-columns: repeat(3, 1fr); padding: 5px; margin-top: 12px; border-radius: 28px; background: #0a1120;
+           border: 1px solid color-mix(in srgb, var(--wire) 40%, var(--mode)); transition: border-color .5s; }
+  .modes button { height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; gap: 7px; color: var(--haze); font-size: 14.5px; position: relative; }
+  .modes button svg { width: 16px; height: 16px; fill: currentColor; flex: none; }
+  .modes button[aria-pressed="true"] { color: var(--night); font-weight: 600;
+           background: linear-gradient(90deg, color-mix(in srgb, var(--c) 62%, white), color-mix(in srgb, var(--c) 12%, white));
+           box-shadow: 0 0 22px color-mix(in srgb, var(--c) 45%, transparent); }
+  .modes button.running:not([aria-pressed="true"])::after { content: ""; position: absolute; bottom: 5px; width: 18px; height: 3px; border-radius: 2px; background: var(--c); }
+  .wait { color: var(--amber); font-size: 13px; margin: 8px 0 0; text-align: center; }
+  .wait:empty { display: none; }
+
+  /* ---------- pages */
+  .page h2 { margin: 26px 0 12px; font: 600 15px var(--text); display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .page h2 small { font: 13px var(--text); color: var(--haze); text-align: right; }
+  .page h2:first-child { margin-top: 22px; }
+  .note { color: var(--haze); font-size: 13.5px; margin: 10px 0 0; }
+  .group { border-top: 1px solid #2a3a5c80; margin-top: 22px; }
+
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 4px; border-radius: 22px; background: #0a1120; border: 1px solid var(--wire); }
+  .seg button { height: 36px; border-radius: 18px; color: var(--haze); font-size: 14px; transition: background .25s, color .25s; }
+  .seg button[aria-pressed="true"] { background: var(--frost); color: var(--night); font-weight: 600; }
+  .seg.small button { height: 32px; font-size: 13.5px; }
+
+  .fader { margin-top: 14px; }
+  .fader label { display: flex; justify-content: space-between; font-size: 14.5px; margin-bottom: 4px; }
+  .fader label b { font: 700 16px var(--num); }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 30px; background: transparent; margin: 0; }
+  input[type=range]::-webkit-slider-runnable-track { height: 2px; background: linear-gradient(90deg, var(--glacier) var(--p, 50%), var(--wire) var(--p, 50%)); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 24px; margin-top: -11px; border-radius: 4px; background: var(--frost); border: 0; }
+  input[type=range]::-moz-range-track { height: 2px; background: var(--wire); }
+  input[type=range]::-moz-range-progress { height: 2px; background: var(--glacier); }
+  input[type=range]::-moz-range-thumb { width: 12px; height: 24px; border-radius: 4px; background: var(--frost); border: 0; }
+
+  .row { display: flex; align-items: center; gap: 14px; padding: 12px 0; }
+  .row + .row { border-top: 1px solid #2a3a5c55; }
+  .row > div { flex: 1; min-width: 0; }
+  .row p { margin: 0; }
+  .row p + p { color: var(--haze); font-size: 13px; }
+  .toggle { width: 48px; height: 28px; border-radius: 14px; background: #0a1120; border: 1px solid var(--wire); position: relative; transition: background .2s, border-color .2s; flex: none; }
+  .toggle::after { content: ""; position: absolute; top: 5px; left: 5px; width: 16px; height: 16px; border-radius: 50%; background: var(--haze); transition: transform .25s cubic-bezier(.3,1.5,.6,1), background .2s; }
+  .toggle[aria-checked="true"] { background: var(--glacier); border-color: var(--glacier); }
+  .toggle[aria-checked="true"]::after { transform: translateX(20px); background: var(--night); }
+  .btn { height: 38px; padding: 0 16px; border-radius: 19px; border: 1px solid var(--wire); font-size: 14px; color: var(--frost); white-space: nowrap; }
+  .btn.primary { background: var(--glacier); border-color: var(--glacier); color: var(--night); font-weight: 600; }
+  .stepper { display: flex; align-items: center; gap: 4px; }
+  .stepper button { width: 34px; height: 34px; border-radius: 17px; border: 1px solid var(--wire); font-size: 18px; line-height: 1; }
+  .stepper b { font: 700 18px var(--num); min-width: 46px; text-align: center; }
+
+  .readings { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; }
+  .readings b { display: block; font: 700 24px/1.15 var(--num); }
+  .readings b small { font: 13px var(--text); color: var(--haze); margin-left: 4px; }
+  .readings span { color: var(--haze); font-size: 13px; }
+
+  /* power mode cards */
+  .pcards { display: grid; gap: 10px; }
+  .pcard { display: grid; grid-template-columns: 36px 1fr; gap: 2px 12px; text-align: left; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--wire); background: #0a1120; }
+  .pcard svg { grid-row: span 2; width: 22px; height: 22px; fill: var(--c); align-self: center; justify-self: center; }
+  .pcard b { font-size: 15px; }
+  .pcard span { font-size: 13px; color: var(--haze); }
+  .pcard[aria-pressed="true"] { border-color: var(--c); background: color-mix(in srgb, var(--c) 10%, #0a1120); box-shadow: 0 0 24px color-mix(in srgb, var(--c) 18%, transparent); }
+
+  /* curve editor */
+  .curve { margin-top: 14px; border: 1px solid var(--wire); border-radius: 14px; background: #0a1120; padding: 10px 8px 4px; touch-action: none; }
+  .curve svg { display: block; width: 100%; height: auto; }
+  .curve text { font: 11px var(--text); fill: var(--haze); }
+  .health { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--wire); background: #0a1120; }
+  .health i { flex: none; width: 10px; height: 10px; border-radius: 50%; margin-top: 6px; }
+  .health p { margin: 0; }
+  .health p + p { color: var(--haze); font-size: 13px; margin-top: 3px; }
+
+  /* lighting */
+  .effects { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .fx { display: flex; flex-direction: column; gap: 9px; padding: 12px 12px 10px; border-radius: 12px; border: 1px solid var(--wire); background: #0a1120; text-align: left; }
+  .fx .keys { display: flex; gap: 3px; }
+  .fx .keys i { flex: 1; height: 8px; border-radius: 2px; }
+  .fx span { font-size: 13.5px; color: var(--haze); }
+  .fx[aria-pressed="true"] { border-color: var(--glacier); background: #3fd0ff14; }
+  .fx[aria-pressed="true"] span { color: var(--frost); font-weight: 600; }
+  .kb { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 4px; }
+  .kb button { height: 58px; border-radius: 10px; border: 1px solid var(--wire); background: #0a1120; position: relative; overflow: hidden; display: flex; align-items: flex-end; padding: 6px 8px; font-size: 12px; color: var(--haze); }
+  .kb button::before { content: ""; position: absolute; inset: 0; background: var(--z); opacity: .75; }
+  .kb button.off::before { opacity: .06; }
+  .kb button span { position: relative; color: #fff; text-shadow: 0 1px 3px #000; }
+  .kb button[aria-pressed="true"] { outline: 2px solid var(--frost); outline-offset: 2px; }
+  .swatches { display: grid; grid-template-columns: repeat(10, minmax(0, 30px)); justify-content: space-between; align-items: center; margin-top: 14px; }
+  .swatches button, .swatches label { width: 100%; aspect-ratio: 1; border-radius: 50%; }
+  .swatches button { box-shadow: inset 0 0 0 1px #ffffff22; }
+  .swatches button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--night), 0 0 0 4px var(--frost); }
+  .swatches label { position: relative; border: 1px dashed var(--haze); display: grid; place-items: center; color: var(--haze); font-size: 18px; }
+  .swatches input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; }
+  .recent { display: flex; gap: 10px; align-items: center; margin-top: 12px; font-size: 13px; color: var(--haze); flex-wrap: wrap; }
+  .recent button { width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 1px #ffffff22; }
+
+  /* history */
+  .graph { display: block; width: 100%; height: 130px; }
+  .legend { display: flex; gap: 16px; font-size: 13px; color: var(--haze); margin-top: 6px; flex-wrap: wrap; }
+  .legend b { font: 700 15px var(--num); color: var(--frost); margin-left: 4px; }
+  .legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  .list { margin: 0; padding: 0; list-style: none; }
+  .list li { padding: 12px 0; border-top: 1px solid #2a3a5c55; }
+  .list li:first-child { border-top: 0; }
+  .list .top { display: flex; justify-content: space-between; gap: 10px; }
+  .list .top b { font-weight: 600; }
+  .list .top span, .list p { color: var(--haze); font-size: 13px; margin: 2px 0 0; }
+  .stats { display: flex; gap: 16px; margin-top: 6px; font-size: 13px; color: var(--haze); flex-wrap: wrap; }
+  .stats b { font: 700 15px var(--num); color: var(--frost); margin-right: 3px; }
+  .empty { color: var(--haze); font-size: 13.5px; padding: 6px 0; }
+
+  /* automate */
+  .rules li { display: grid; grid-template-columns: 1fr auto; gap: 8px 10px; }
+  .rules .name { font-weight: 600; align-self: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rules .name.on { color: var(--glacier); }
+  .rules .x { width: 32px; height: 32px; border-radius: 16px; border: 1px solid var(--wire); color: var(--haze); font-size: 18px; line-height: 1; }
+  .rules .picks { grid-column: span 2; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .rules label { font-size: 11.5px; color: var(--haze); display: grid; gap: 3px; }
+  select { appearance: none; -webkit-appearance: none; width: 100%; height: 36px; padding: 0 20px 0 8px; border-radius: 10px; border: 1px solid var(--wire);
+           background: #0a1120 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238391ae' fill='none' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 7px center / 9px; font-size: 12.5px; }
+  .add { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .add button { height: 32px; padding: 0 12px; border-radius: 16px; border: 1px dashed var(--haze); font-size: 13px; color: var(--frost); }
+  .typed { display: flex; gap: 8px; margin-top: 10px; }
+  .typed input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--wire); background: #0a1120; }
+
+  /* now playing, under the power switch on every page */
+  .np { margin-top: 12px; padding: 10px 12px 4px 16px; border-radius: 16px; background: #0a1120; border: 1px solid var(--wire); position: relative; overflow: hidden; }
+  .np::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: linear-gradient(var(--a1, var(--glacier)), var(--a2, var(--glacier)), var(--a3, var(--glacier)), var(--a4, var(--glacier))); }
+  .np .top { display: flex; align-items: center; gap: 10px; }
+  .np .what { flex: 1; min-width: 0; }
+  .np .what p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .np .what p + p { color: var(--haze); font-size: 12.5px; }
+  .np .ctl { display: flex; gap: 2px; flex: none; }
+  .np .ctl button { width: 40px; height: 40px; border-radius: 20px; display: grid; place-items: center; }
+  .np .ctl button svg { width: 18px; height: 18px; fill: var(--frost); }
+  .np .ctl button.pp { background: var(--frost); }
+  .np .ctl button.pp svg { fill: var(--night); }
+  .np .vol { display: flex; align-items: center; gap: 8px; }
+  .np .vol button { width: 30px; height: 30px; display: grid; place-items: center; flex: none; }
+  .np .vol button svg { width: 18px; height: 18px; fill: none; stroke: var(--haze); stroke-width: 1.8; stroke-linecap: round; }
+  .np .vol b { font: 700 13px var(--num); color: var(--haze); width: 32px; text-align: right; flex: none; }
+
+  /* this week */
+  .week { padding: 14px 16px; border-radius: 14px; border: 1px solid var(--wire); background: #0a1120; }
+  .week .hours { font: 700 34px/1 var(--num); }
+  .week .hours small { font: 14px var(--text); color: var(--haze); margin-left: 6px; }
+  .week .vs { color: var(--haze); font-size: 13px; margin: 4px 0 0; }
+  .week .stats { margin-top: 12px; }
+  .week p.more { color: var(--haze); font-size: 13px; margin: 10px 0 0; }
+
+  /* presets */
+  .presets li { display: flex; align-items: center; gap: 10px; }
+  .presets .dots { display: flex; gap: 3px; flex: none; }
+  .presets .dots i { width: 10px; height: 18px; border-radius: 3px; }
+  .presets .pname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .presets .x, .boost .x { width: 32px; height: 32px; border-radius: 16px; border: 1px solid var(--wire); color: var(--haze); font-size: 18px; line-height: 1; flex: none; }
+  .btn.sm { height: 32px; padding: 0 12px; font-size: 13px; border-radius: 16px; }
+  .btn.armed { border-color: var(--amber); color: var(--amber); }
+
+  /* game boost */
+  .boost li { display: flex; align-items: center; gap: 10px; }
+  .boost .bname { flex: 1; min-width: 0; }
+  .boost .bname p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .boost .bname p + p { color: var(--haze); font-size: 12.5px; font-family: var(--num); }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+
+  /* the laptop itself */
+  .power4 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .power4 button { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 14px; border-radius: 14px; border: 1px solid var(--wire); background: #0a1120; font-size: 14.5px; text-align: left; }
+  .power4 button svg { width: 20px; height: 20px; fill: none; stroke: var(--glacier); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .power4 button.armed { border-color: var(--amber); color: var(--amber); }
+  .power4 button.armed svg { stroke: var(--amber); }
+  .power4 button.danger svg { stroke: var(--ember); }
+
+  /* keyboards with one colour or none: only what they can do */
+  .kb-none > :not(#kbNone) { display: none !important; }
+  #kbNone:empty { display: none; }
+  .kb-one #fxSw, .kb-one #swHead, .kb-one #zoneBox, .kb-one #colorBox, .kb-one #glowBox, .kb-one #audioBox, .kb-one #thermalBox, .kb-one #albumBox { display: none !important; }
+  .kb-one #fxHw .fx:nth-child(n+3) { display: none; }
+  .modes.locked { opacity: .4; pointer-events: none; }
+
+  /* ---------- bottom navigation */
+  nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; padding: 0 6px env(safe-area-inset-bottom);
+             background: #0a1120f2; border-top: 1px solid var(--wire); backdrop-filter: blur(10px); }
+  nav.tabs .wrap { max-width: 520px; margin: 0 auto; display: grid; grid-template-columns: repeat(6, 1fr); }
+  nav.tabs button { height: var(--nav); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 11px; color: var(--haze); }
+  nav.tabs svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  nav.tabs button[aria-current="page"] { color: var(--frost); }
+  nav.tabs button[aria-current="page"] svg { stroke: var(--glacier); }
+
+  /* ---------- alert banner */
+  .banner { position: fixed; left: 12px; right: 12px; top: calc(env(safe-area-inset-top) + 10px); z-index: 20; max-width: 496px; margin: 0 auto;
+            padding: 12px 14px 12px 16px; border-radius: 14px; background: #1a2540; border: 1px solid var(--k, var(--glacier));
+            box-shadow: 0 10px 30px #000a, 0 0 24px color-mix(in srgb, var(--k, var(--glacier)) 30%, transparent);
+            display: flex; gap: 12px; align-items: flex-start; transform: translateY(-140%); transition: transform .35s cubic-bezier(.2,1.2,.4,1); }
+  .banner.show { transform: none; }
+  .banner div { flex: 1; }
+  .banner p { margin: 0; }
+  .banner p + p { color: var(--haze); font-size: 13px; margin-top: 2px; }
+  .banner button { color: var(--haze); font-size: 20px; line-height: 1; padding: 2px 4px; }
+
+  /* ---------- second screen */
+  .display { position: fixed; inset: 0; z-index: 30; background: #070c17; display: grid; padding: max(16px, env(safe-area-inset-top)) 20px max(16px, env(safe-area-inset-bottom));
+             grid-template-rows: auto 1fr auto; gap: 10px; }
+  .display .bar { display: flex; align-items: center; gap: 12px; color: var(--haze); font-size: 14px; }
+  .display .bar .mname { color: var(--mode); font-weight: 600; display: flex; align-items: center; gap: 7px; }
+  .display .bar .mname svg { width: 16px; height: 16px; fill: currentColor; }
+  .display .bar time { margin-left: auto; font: 700 20px var(--num); color: var(--frost); }
+  .display .bar button { height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid var(--wire); color: var(--haze); font-size: 13px; }
+  .display .chips { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: center; }
+  .display .chip { text-align: center; }
+  .display .chip .big { font: 700 min(30vw, 34vh)/0.9 var(--num); letter-spacing: -.02em; transition: color 1s; }
+  .display .chip .who { color: var(--haze); font-size: 15px; }
+  .display .chip .meter { height: 5px; border-radius: 3px; background: #1c2944; margin: 10px auto 6px; max-width: 70%; overflow: hidden; }
+  .display .chip .meter i { display: block; height: 100%; background: currentColor; transition: width 1s; }
+  .display .chip .sub { color: var(--haze); font: 600 15px var(--num); }
+  .display .graph { height: 70px; }
+  @media (orientation: portrait) { .display .chips { grid-template-columns: 1fr; } .display .chip .big { font-size: min(34vw, 18vh); } }
+
+  /* ---------- pairing */
+  .pair { padding: 26px 0 0; }
+  .pair h2 { font: 700 22px/1.2 var(--num); margin: 0 0 10px; }
+  .pair ol { margin: 0; padding-left: 20px; color: var(--haze); }
+  .pair li { margin: 6px 0; }
+  .pair li b { color: var(--frost); font-weight: 600; }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="banner" id="banner" role="status" aria-live="polite"><div><p id="bTitle"></p><p id="bBody"></p></div><button id="bClose" aria-label="Dismiss">×</button></div>
+
+<main>
+  <header>
+    <h1>Pulse</h1>
+    <span class="link" id="link"><i></i><span id="linktext">Connecting</span></span>
+    <button class="screen" id="screenBtn" aria-label="Use this phone as a second screen">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M7 10.5v3M11 9v6M15 11v2"/></svg>Display
+    </button>
+  </header>
+
+  <!-- the cooling system, seen from above: fans spin at their real speed, pipes carry the heat -->
+  <div class="machine" id="machine">
+    <svg viewBox="0 0 360 222" role="img" aria-label="Fans and processors">
+      <defs>
+        <linearGradient id="deck" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#142036"/><stop offset="1" stop-color="#0d1525"/></linearGradient>
+        <radialGradient id="glowL"><stop offset="0" stop-color="var(--hl, #3fd0ff)" stop-opacity=".32"/><stop offset="1" stop-color="var(--hl, #3fd0ff)" stop-opacity="0"/></radialGradient>
+        <radialGradient id="glowR"><stop offset="0" stop-color="var(--hr, #3fd0ff)" stop-opacity=".32"/><stop offset="1" stop-color="var(--hr, #3fd0ff)" stop-opacity="0"/></radialGradient>
+        <clipPath id="clip"><rect x="6" y="6" width="348" height="210" rx="20"/></clipPath>
+      </defs>
+      <rect class="chassis" x="6" y="6" width="348" height="210" rx="20"/>
+      <g clip-path="url(#clip)"><rect class="sweep" id="sweep" x="0" y="0" width="70" height="222" fill="var(--mode)" style="filter: blur(18px)"/></g>
+      <g fill="#1c2944" id="vents"></g>
+      <g id="finsL" stroke-width="1" opacity=".75"></g>
+      <g id="finsR" stroke-width="1" opacity=".75"></g>
+      <g fill="none"><path id="pipeL1" d="M152 96 H112 V24 H22"/><path id="pipeL2" d="M152 112 H104 V30 H22"/><path id="pipeR1" d="M208 96 H248 V24 H338"/><path id="pipeR2" d="M208 112 H256 V30 H338"/></g>
+      <g id="pipes"></g>
+      <g id="slugs" class="live-only"></g>
+      <circle cx="66" cy="104" r="60" fill="url(#glowL)" class="live-only"/>
+      <circle cx="294" cy="104" r="60" fill="url(#glowR)" class="live-only"/>
+      <circle id="houseL" cx="66" cy="104" r="47" fill="#0c132288" stroke-width="1.6"/>
+      <circle id="houseR" cx="294" cy="104" r="47" fill="#0c132288" stroke-width="1.6"/>
+      <g id="fanL" transform="translate(66 104)"></g>
+      <g id="fanR" transform="translate(294 104)"></g>
+      <rect x="140" y="62" width="80" height="96" rx="7" fill="#0c1322" stroke="#2a3a5c"/>
+      <rect id="dieC" x="148" y="70" width="64" height="38" rx="4" fill="#0c1322" stroke-width="1.5"/>
+      <rect id="dieG" x="148" y="114" width="64" height="38" rx="4" fill="#0c1322" stroke-width="1.5"/>
+      <text class="temp" id="tC" x="180" y="96" text-anchor="middle">--</text>
+      <text class="temp" id="tG" x="180" y="140" text-anchor="middle">--</text>
+      <text class="tlabel" x="180" y="174" text-anchor="middle">CPU above, GPU below</text>
+      <text class="rpm" id="rC" x="66" y="182" text-anchor="middle">--</text>
+      <text class="rpmlabel" x="66" y="198" text-anchor="middle">rpm, CPU fan</text>
+      <text class="rpm" id="rG" x="294" y="182" text-anchor="middle">--</text>
+      <text class="rpmlabel" x="294" y="198" text-anchor="middle">rpm, GPU fan</text>
+    </svg>
+  </div>
+  <p class="rule" id="rule"></p>
+
+  <div id="app">
+    <div class="modes" id="modes" role="group" aria-label="Power mode"></div>
+    <p class="wait" id="wait"></p>
+    <div class="np" id="np" hidden>
+      <div class="top">
+        <div class="what"><p id="npTitle"></p><p id="npArtist"></p></div>
+        <div class="ctl">
+          <button id="npPrev" aria-label="Previous track"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
+          <button id="npPlay" class="pp" aria-label="Play or pause"><svg viewBox="0 0 24 24" id="npIcon"></svg></button>
+          <button id="npNext" aria-label="Next track"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg></button>
+        </div>
+      </div>
+      <div class="vol">
+        <button id="npMute" aria-label="Mute"><svg viewBox="0 0 24 24" id="npMuteIcon"></svg></button>
+        <input id="vol" type="range" min="0" max="100" step="2" aria-label="Volume">
+        <b id="volv">--</b>
+      </div>
+    </div>
+
+    <!-- ================= Cooling -->
+    <section class="page" id="p-cooling">
+      <h2>Fans <small id="fanNow"></small></h2>
+      <div class="seg" role="group" aria-label="Fan mode" id="fanModes"></div>
+      <p class="note" id="fanNote"></p>
+      <div id="custom" hidden>
+        <div class="fader"><label for="fc">CPU fan <b id="fcv">--</b></label><input id="fc" type="range" min="0" max="100" step="5"></div>
+        <div class="fader"><label for="fg">GPU fan <b id="fgv">--</b></label><input id="fg" type="range" min="0" max="100" step="5"></div>
+      </div>
+      <div id="curveBox" hidden>
+        <div class="seg small" role="group" aria-label="Which fan's curve" id="curveFan" style="margin-top:14px"></div>
+        <div class="curve"><svg viewBox="0 0 330 200" id="curveSvg" aria-label="Fan curve: drag the points"></svg></div>
+        <p class="note">Drag a point up or down. Fans speed up at once and slow down gently.</p>
+      </div>
+      <div class="group">
+        <div class="row"><div><p>Safety guard</p><p>In Custom and Curve, fans go to full at 90° and back below 75°</p></div><button class="toggle" role="switch" data-flag="fan_guard" aria-label="Safety guard"></button></div>
+      </div>
+      <h2>Cooling health</h2>
+      <div class="health" id="health"><i></i><div><p></p><p></p></div></div>
+    </section>
+
+    <!-- ================= Power -->
+    <section class="page" id="p-power" hidden>
+      <h2>Power mode</h2>
+      <div class="pcards" id="pcards"></div>
+      <div class="group">
+        <div class="row"><div><p>Match Windows power mode</p><p>Windows' own power slider follows this mode</p></div><button class="toggle" role="switch" data-flag="sync_power" aria-label="Match Windows power mode"></button></div>
+      </div>
+      <h2>Right now</h2>
+      <div class="readings">
+        <div><b id="cmhz">--</b><span>CPU clock</span></div>
+        <div><b id="gmhz">--</b><span id="gmhzNote">GPU clock</span></div>
+        <div><b id="cl">--</b><span>CPU load</span></div>
+        <div><b id="gl">--</b><span>GPU load</span></div>
+        <div><b id="ram">--</b><span>Memory in use</span></div>
+        <div><b id="bat">--</b><span id="batNote">Battery</span></div>
+      </div>
+    </section>
+
+    <!-- ================= Lighting -->
+    <section class="page" id="p-lighting" hidden>
+      <p class="note" id="kbNone"></p>
+      <h2>Built into the keyboard</h2>
+      <div class="effects" id="fxHw"></div>
+      <h2 id="swHead">Driven by Pulse</h2>
+      <div class="effects" id="fxSw"></div>
+      <div class="fader"><label for="br">Brightness <b id="brv">--</b></label><input id="br" type="range" min="0" max="100" step="5"></div>
+
+      <div id="speedBox">
+        <div class="fader"><label for="sp">Speed <b id="spv">--</b></label><input id="sp" type="range" min="1" max="9" step="1"></div>
+        <div class="seg small" id="dirSeg" role="group" aria-label="Direction" style="margin-top:8px"></div>
+      </div>
+
+      <div id="zoneBox">
+        <h2>Zones <small>Tap a zone, then a colour</small></h2>
+        <div class="kb" id="kb"></div>
+        <div class="row"><div><p id="zoneName">Zone 1</p><p>Turn a zone off to leave it dark</p></div><button class="toggle" role="switch" id="zoneOn" aria-label="Zone lit"></button></div>
+      </div>
+      <div id="colorBox">
+        <div class="swatches" id="swatches"></div>
+        <div class="recent" id="recent"></div>
+        <div style="margin-top:12px" id="allZonesBox"><button class="btn" id="allZones">Use on all zones</button></div>
+      </div>
+      <p class="note" id="fxNote"></p>
+
+      <div id="audioBox">
+        <h2>Style</h2>
+        <div class="seg small" id="audioStyle" role="group" aria-label="Audio style"></div>
+        <h2>Sensitivity</h2>
+        <div class="seg small" id="audioSens" role="group" aria-label="Sensitivity"></div>
+        <div class="group">
+          <div class="row"><div><p>Glow softly when it's quiet</p><p>Instead of going dark between songs</p></div><button class="toggle" role="switch" data-glow="audio_idle" aria-label="Glow when quiet"></button></div>
+          <div class="row"><div><p>Swap left and right</p></div><button class="toggle" role="switch" data-glow="mirror" aria-label="Swap left and right"></button></div>
+        </div>
+      </div>
+
+      <div id="thermalBox">
+        <h2>Show</h2>
+        <div class="seg small" id="thermalMode" role="group" aria-label="What the zones show"></div>
+        <div class="group">
+          <div class="row"><div><p>Coolest colour at</p></div>
+            <div class="stepper" style="flex:none"><button id="tlDown" aria-label="Lower">−</button><b id="tlv">--</b><button id="tlUp" aria-label="Higher">+</button></div></div>
+          <div class="row"><div><p>Hottest colour at</p><p>Above this the keys pulse quickly</p></div>
+            <div class="stepper" style="flex:none"><button id="thDown" aria-label="Lower">−</button><b id="thv">--</b><button id="thUp" aria-label="Higher">+</button></div></div>
+          <div class="row"><div><p>Breathe with the load</p><p>Slow at rest, quicker as the chips work harder</p></div><button class="toggle" role="switch" data-glow="thermal_breathe" aria-label="Breathe with the load"></button></div>
+        </div>
+      </div>
+
+      <div id="albumBox">
+        <h2>Now playing <small id="albumWhat"></small></h2>
+        <div class="kb" id="albumKb" aria-hidden="true"></div>
+      </div>
+
+      <div id="glowBox">
+        <h2>Reaction</h2>
+        <div class="seg small" id="glowReaction" role="group" aria-label="Reaction speed"></div>
+        <h2>Colour</h2>
+        <div class="seg small" id="glowPunch" role="group" aria-label="Colour strength"></div>
+        <div class="group">
+          <div class="row"><div><p>One colour for the whole keyboard</p></div><button class="toggle" role="switch" data-glow="single" aria-label="One colour"></button></div>
+          <div class="row"><div><p>Keep keys lit in dark scenes</p></div><button class="toggle" role="switch" data-glow="keep_lit" aria-label="Keep keys lit"></button></div>
+          <div class="row"><div><p>Swap left and right</p></div><button class="toggle" role="switch" data-glow="mirror" aria-label="Swap left and right"></button></div>
+        </div>
+      </div>
+
+      <h2>Presets <small>Save a look, use it in one tap</small></h2>
+      <ul class="list presets" id="presets"></ul>
+      <form class="typed" id="presetForm"><input id="presetName" placeholder="Name, e.g. Night" maxlength="40" autocomplete="off" aria-label="Preset name"><button class="btn" type="submit">Save current</button></form>
+    </section>
+
+    <!-- ================= History -->
+    <section class="page" id="p-history" hidden>
+      <h2>This week</h2>
+      <div class="week" id="week"></div>
+      <h2>Temperature <small>last 90 seconds</small></h2>
+      <svg viewBox="0 0 340 130" preserveAspectRatio="none" class="graph" id="gTemp" aria-hidden="true"></svg>
+      <div class="legend" id="lTemp"></div>
+      <h2>Load</h2>
+      <svg viewBox="0 0 340 130" preserveAspectRatio="none" class="graph" id="gLoad" aria-hidden="true"></svg>
+      <div class="legend" id="lLoad"></div>
+      <h2>Game sessions</h2>
+      <ul class="list" id="sessions"></ul>
+      <h2>Alerts</h2>
+      <ul class="list" id="events"></ul>
+    </section>
+
+    <!-- ================= Automate -->
+    <section class="page" id="p-automate" hidden>
+      <h2>Game profiles</h2>
+      <p class="note" style="margin-top:-4px">While one of these apps is in front, Pulse switches to its settings.</p>
+      <ul class="list rules" id="rules"></ul>
+      <div class="add" id="addRecent"></div>
+      <form class="typed" id="addForm"><input id="addExe" placeholder="game.exe" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="App file name"><button class="btn" type="submit">Add</button></form>
+
+      <h2>Game boost <small id="boostTotal"></small></h2>
+      <p class="note" style="margin-top:-4px">Apps open in the background and the memory they use. Closing works like their own close button, so they can still ask to save.</p>
+      <ul class="list boost" id="boost"></ul>
+      <div class="btns"><button class="btn" id="boostScan">Look again</button><button class="btn" id="boostAll" hidden>Close all</button></div>
+      <p class="note" id="boostKeep"></p>
+
+      <div class="group">
+        <div class="row"><div><p>Temperature alert</p><p id="alertNote"></p></div><button class="toggle" role="switch" data-flag="alert" aria-label="Temperature alert"></button></div>
+        <div class="row" id="alertTempRow"><div><p>Alert at</p></div>
+          <div class="stepper" style="flex:none"><button id="atDown" aria-label="Lower">−</button><b id="atv">--</b><button id="atUp" aria-label="Higher">+</button></div></div>
+        <div class="row"><div><p>Notification flash</p><p>Keys pulse on chat and Windows alerts</p></div><button class="toggle" role="switch" data-flag="notify" aria-label="Notification flash"></button></div>
+        <div class="swatches" id="notifySw" style="margin:0 0 8px"></div>
+        <div class="row"><div><p>In-game overlay</p><p>Temperatures and fans over the game. Ctrl+Alt+O on the laptop</p></div><button class="toggle" role="switch" data-flag="overlay" aria-label="In-game overlay"></button></div>
+      </div>
+    </section>
+
+    <!-- ================= Settings -->
+    <section class="page" id="p-settings" hidden>
+      <h2>Laptop</h2>
+      <div class="row"><div><p>Temperatures in</p></div><div class="seg small" id="unitSeg" style="flex:none;width:130px"></div></div>
+      <div class="row"><div><p>Sticky Keys shortcut</p><p>Pressing Shift five times turns on Sticky Keys</p></div><button class="toggle" role="switch" data-set="sticky_keys" data-key="sticky" aria-label="Sticky Keys shortcut"></button></div>
+      <div class="row"><div><p>Windows and menu keys</p><p>Turn off so a stray press can't drop you out of a game</p></div><button class="toggle" role="switch" data-set="win_keys" aria-label="Windows and menu keys"></button></div>
+      <div class="row"><div><p>Backlight off when idle</p><p>Keys go dark after 30 seconds and light up when you type</p></div><button class="toggle" role="switch" data-set="backlight_timeout" aria-label="Backlight off when idle"></button></div>
+      <div class="row"><div><p>Start with Windows</p><p>Pulse waits in the tray and restores your settings at sign-in</p></div><button class="toggle" role="switch" data-set="autostart" aria-label="Start with Windows"></button></div>
+      <div class="row"><div><p id="replaceName">Replace NitroSense</p><p id="nitroState"></p></div><button class="toggle" role="switch" data-set="replace_nitro" aria-label="Replace NitroSense"></button></div>
+      <div class="row"><div><p id="keyName">NitroSense key</p><p id="launchKey"></p></div><button class="btn" id="learnBtn">Teach the key</button></div>
+
+      <h2>The laptop</h2>
+      <div class="power4" id="power4">
+        <button data-do="lock"><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg><span>Lock</span></button>
+        <button data-do="screen_off"><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20M4 4l16 13"/></svg><span>Screen off</span></button>
+        <button data-do="sleep" data-ask="Tap again to sleep"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg><span>Sleep</span></button>
+        <button data-do="shutdown" class="danger" data-ask="Tap again to shut down"><svg viewBox="0 0 24 24"><path d="M12 3v8M6.6 6.6a8 8 0 1 0 10.8 0"/></svg><span>Shut down</span></button>
+      </div>
+      <p class="note" id="powerNote">Shut down waits a minute, so you can cancel it here.</p>
+      <div class="btns" id="cancelBox" hidden><button class="btn primary" id="cancelShut">Cancel shut down</button></div>
+
+      <h2>Alerts on this phone</h2>
+      <p class="note" style="margin-top:-4px" id="alertHow"></p>
+      <div class="row"><div><p>Too hot</p><p>The CPU or GPU stays at the alert temperature</p></div><button class="toggle" role="switch" data-local="hot" aria-label="Too hot alerts"></button></div>
+      <div class="row"><div><p>Battery low</p><p>15% left and not charging</p></div><button class="toggle" role="switch" data-local="battery" aria-label="Battery alerts"></button></div>
+      <div class="row"><div><p>Session reports</p><p>When a game session ends</p></div><button class="toggle" role="switch" data-local="session" aria-label="Session report alerts"></button></div>
+      <div class="row"><div><p>Cooling health</p><p>When the fans may need cleaning</p></div><button class="toggle" role="switch" data-local="dust" aria-label="Cooling health alerts"></button></div>
+      <div class="row"><div><p>Weekly summary</p><p>Your week of games, once a week</p></div><button class="toggle" role="switch" data-local="week" aria-label="Weekly summary alerts"></button></div>
+      <div class="row"><div><p>Game boost</p><p>When a game starts and background apps use a lot of memory</p></div><button class="toggle" role="switch" data-local="boost" aria-label="Game boost alerts"></button></div>
+      <div class="row"><div><p>Vibrate</p></div><button class="toggle" role="switch" data-local="vibrate" aria-label="Vibrate"></button></div>
+      <div class="row" id="notifRow" hidden><div><p>Phone notifications</p><p>Show alerts while Pulse is in the background</p></div><button class="btn" id="notifBtn">Allow</button></div>
+
+      <h2>This phone</h2>
+      <div class="row"><div><p>Unpair</p><p>Forget the pairing code. Scan it again to reconnect</p></div><button class="btn" id="unpair">Unpair</button></div>
+    </section>
+  </div>
+
+  <div class="pair" id="pair" hidden>
+    <h2 id="pairTitle">Pair this phone with Pulse</h2>
+    <ol>
+      <li>On the laptop, open Pulse and click the <b>phone button</b> at the top right.</li>
+      <li>Turn on <b>Phone remote</b>.</li>
+      <li>Scan the code with this phone's camera, on the same Wi-Fi.</li>
+    </ol>
+  </div>
+</main>
+
+<nav class="tabs" id="tabs" aria-label="Sections"><div class="wrap">
+  <button data-p="cooling" aria-current="page"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 12c0-4 2-6 4-6M12 12c4 0 6 2 6 4M12 12c0 4-2 6-4 6M12 12c-4 0-6-2-6-4"/></svg>Cooling</button>
+  <button data-p="power"><svg viewBox="0 0 24 24"><path d="M13.5 2.5 5 13.5h6l-1 8 8.5-11h-6z"/></svg>Power</button>
+  <button data-p="lighting"><svg viewBox="0 0 24 24"><rect x="2.5" y="7" width="19" height="10" rx="2"/><path d="M6 10.5h1M9.5 10.5h1M13 10.5h1M16.5 10.5h1M7 13.5h10"/></svg>Lighting</button>
+  <button data-p="history"><svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 4-7 5 5"/><path d="M3 21h18"/></svg>History</button>
+  <button data-p="automate"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="11" rx="4"/><path d="M8 11v3M6.5 12.5h3M15.5 12h.01M17.5 14h.01"/></svg>Automate</button>
+  <button data-p="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>Settings</button>
+</div></nav>
+
+<!-- second screen: big readings for a phone propped next to the laptop -->
+<div class="display" id="display" hidden>
+  <div class="bar"><span class="mname" id="dMode"></span><span id="dRule"></span><span id="dFps"></span><time id="dClock"></time><button id="dExit">Exit</button></div>
+  <div class="chips">
+    <div class="chip" id="dC"><div class="big">--</div><div class="meter"><i></i></div><div class="who">CPU</div><div class="sub"></div></div>
+    <div class="chip" id="dG"><div class="big">--</div><div class="meter"><i></i></div><div class="who">GPU</div><div class="sub"></div></div>
+  </div>
+  <svg viewBox="0 0 340 70" preserveAspectRatio="none" class="graph" id="dGraph" aria-hidden="true"></svg>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const MODE = [
+  { name: "Quiet", c: "#8b9dff", note: "Fans stay low and the laptop stays cool to the touch. Best for reading and video.",
+    icon: '<path d="M4.5 19.5C4.5 10.5 9.5 4.6 20 4c-.4 10.6-6.3 15.5-15.5 15.5z"/><path d="M4 20.5 15 9.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' },
+  { name: "Balanced", c: "#3fd0ff", note: "Full speed when you need it, quiet when you don't.",
+    icon: '<path d="M3.5 17.5a8.5 8.5 0 0 1 17 0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M12 17.5 15.2 10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="17.5" r="2.2"/>' },
+  { name: "Performance", c: "#ff5a3c", note: "Highest power for the CPU and GPU. Needs the charger.",
+    icon: '<path d="M13.5 2 4.5 13.6h6.3L9.6 22l9.9-12.2h-6.4L13.5 2z"/>' },
+];
+const FANS = ["Auto", "Max", "Custom", "Curve"];
+const FAN_NOTE = [
+  "The laptop sets fan speed from temperature.",
+  "Both fans at full speed: loud, and as cool as it gets.",
+  "You set each fan's speed.",
+  "Each fan follows the curve you draw below.",
+];
+const FX_NAME = ["Static", "Breathing", "Neon", "Wave", "Shifting", "Zoom", "Screen glow", "Thermal", "Audio", "Album art"];
+const FX_NOTE = {
+  2: "This effect runs through every colour by itself, so there's no colour to pick.",
+  3: "This effect runs through every colour by itself, so there's no colour to pick.",
+  6: "The four zones follow the left, centre-left, centre-right and right of your screen.",
+  9: "Colours from the cover of what's playing in Spotify, your browser or any player. They drift slowly across the keys.",
+};
+const RAINBOW = ["#ff2858", "#ffd23c", "#3cff8c", "#3c8cff"];
+const FX_COLS = { 2: ["#ff3cd2", "#8f45ff", "#3c8cff", "#ff3cd2"], 3: ["#ff2858", "#ffd23c", "#3cff8c", "#3c8cff"], 6: ["#ff3d6e", "#ffb02e", "#2ec5ff", "#8f45ff"],
+  7: ["#008cff", "#00ff78", "#ffaf00", "#ff3700"], 8: ["#ff2858", "#ff9620", "#28c8ff", "#9646ff"], 9: ["#ff2870", "#00aaff", "#8c3cff", "#00dcc8"] };
+const KIND_COL = { hot: "#ff2d6f", battery: "#ffc24b", session: "#3fd0ff", dust: "#ff6a3d", week: "#5ff0b8", boost: "#8b9dff" };
+const AUDIO_NOTE = [
+  "Bass on the left, treble on the right. Beats flash the keys brighter.",
+  "The whole keyboard pulses with the music and beats ripple across. Bass-heavy songs glow warm, bright ones cool.",
+  "Bass on the left, treble on the right, in colours from the cover of what's playing.",
+];
+const ICON_PLAY = '<path d="M7 4.5v15l12.5-7.5z"/>', ICON_PAUSE = '<path d="M6.5 4.5h4v15h-4zM13.5 4.5h4v15h-4z"/>';
+const ICON_VOL = '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="#8391ae" stroke="none"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>';
+const ICON_MUTED = '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="#8391ae" stroke="none"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>';
+
+// ---------- helpers
+function heat(t) {
+  const s = [[40, [63, 208, 255]], [55, [95, 240, 184]], [68, [255, 194, 75]], [80, [255, 106, 61]], [92, [255, 45, 111]]];
+  if (t <= s[0][0]) return rgb(s[0][1]);
+  for (let i = 1; i < s.length; i++) if (t <= s[i][0]) {
+    const f = (t - s[i - 1][0]) / (s[i][0] - s[i - 1][0]);
+    return rgb(s[i - 1][1].map((v, k) => v + (s[i][1][k] - v) * f));
+  }
+  return rgb(s[s.length - 1][1]);
+}
+const rgb = a => `rgb(${a.map(Math.round).join(",")})`;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pretty = exe => { const b = exe.replace(/\.exe$/i, ""); return b.charAt(0).toUpperCase() + b.slice(1); };
+const deg = c => (S && S.fahrenheit) ? Math.round(c * 9 / 5 + 32) + "°" : Math.round(c) + "°";
+const setP = (el, v, min = 0, max = 100) => el.style.setProperty("--p", ((v - min) / (max - min) * 100) + "%");
+function when(t) {
+  const d = new Date(t * 1000), now = new Date();
+  const hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return "Today " + hm;
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return "Yesterday " + hm;
+  return d.toLocaleDateString([], { day: "numeric", month: "short" }) + " " + hm;
+}
+const sig = new Map(); // rebuild a list only when its data changed
+function changed(k, v) { const j = JSON.stringify(v); if (sig.get(k) === j) return false; sig.set(k, j); return true; }
+
+// ---------- state
+let key = null, S = null, fails = 0;
+let pending = {};       // field -> [value, until]: show a change at once, the next reading confirms it
+let page = localStorage.getItem("pulse-page") || "cooling";
+let curveFan = 0, selZone = 0, dragging = null;
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const prefs = Object.assign({ hot: true, battery: true, session: true, dust: true, week: true, boost: true, vibrate: true }, JSON.parse(localStorage.getItem("pulse-alerts") || "{}"));
+
+function readKey() {
+  const m = location.hash.match(/k=([0-9a-f]{32})/);
+  if (m) { localStorage.setItem("pulse-key", m[1]); history.replaceState(null, "", location.pathname); }
+  return localStorage.getItem("pulse-key");
+}
+async function api(path, body) {
+  const r = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: { "X-Pulse-Key": key || "", "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined, cache: "no-store",
+  });
+  if (r.status === 401) throw new Error("pair");
+  if (!r.ok) throw new Error("http " + r.status);
+  return r.json();
+}
+function send(change, local = {}) {
+  for (const k in local) pending[k] = [local[k], Date.now() + 2500];
+  render();
+  api("/api/do", change).catch(onError);
+}
+const val = (k, v) => (pending[k] && Date.now() < pending[k][1]) ? pending[k][0] : v;
+
+// ---------- build the controls once
+function seg(id, labels, onPick) {
+  $(id).innerHTML = labels.map((l, i) => `<button data-i="${i}" aria-pressed="false">${l}</button>`).join("");
+  $(id).onclick = e => { const b = e.target.closest("button"); if (b) onPick(+b.dataset.i); };
+}
+const pressSeg = (id, i) => [...$(id).children].forEach((b, k) => b.setAttribute("aria-pressed", String(k === i)));
+function fader(id, out, unit, onDone, min = 0, max = 100) {
+  const el = $(id);
+  el.oninput = () => { $(out).textContent = el.value + unit; setP(el, +el.value, min, max); };
+  el.onchange = () => onDone(+el.value);
+}
+function setFader(id, out, unit, v, min = 0, max = 100) {
+  if (document.activeElement === $(id)) return;
+  $(id).value = v; $(out).textContent = v + unit; setP($(id), v, min, max);
+}
+const setToggle = (el, on) => el.setAttribute("aria-checked", String(!!on));
+
+function build() {
+  $("modes").innerHTML = MODE.map((m, i) =>
+    `<button data-i="${i}" style="--c:${m.c}" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true">${m.icon}</svg>${m.name}</button>`).join("");
+  $("modes").onclick = e => { const b = e.target.closest("button"); if (b) send({ profile: +b.dataset.i }, { profile: +b.dataset.i }); };
+  $("pcards").innerHTML = MODE.map((m, i) =>
+    `<button class="pcard" data-i="${i}" style="--c:${m.c}" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true">${m.icon}</svg><b>${m.name}</b><span>${m.note}</span></button>`).join("");
+  $("pcards").onclick = e => { const b = e.target.closest("button"); if (b) send({ profile: +b.dataset.i }, { profile: +b.dataset.i }); };
+
+  seg("fanModes", FANS, i => send({ fan: i }, { fan: i }));
+  fader("fc", "fcv", "%", v => send({ fan_speeds: [v, +$("fg").value] }, { fan_cpu: v }));
+  fader("fg", "fgv", "%", v => send({ fan_speeds: [+$("fc").value, v] }, { fan_gpu: v }));
+  seg("curveFan", ["CPU fan", "GPU fan"], i => { curveFan = i; sig.delete("curve"); render(); });
+
+  const fxBtn = n => `<button class="fx" data-n="${n}" aria-pressed="false"><span class="keys"><i></i><i></i><i></i><i></i></span><span>${FX_NAME[n]}</span></button>`;
+  $("fxHw").innerHTML = [0, 1, 2, 3, 4, 5].map(fxBtn).join("");
+  $("fxSw").innerHTML = [6, 7, 8, 9].map(fxBtn).join("");
+  seg("audioStyle", ["Spectrum", "Pulse", "Album colours"], i => send({ glow: { audio_style: i } }, { g_audio_style: i }));
+  seg("audioSens", ["Low", "Normal", "High"], i => send({ glow: { audio_sens: i } }, { g_audio_sens: i }));
+  seg("thermalMode", ["Each chip", "Hotter chip"], i => send({ glow: { thermal_mode: i } }, { g_thermal_mode: i }));
+  const thr = (k, d) => () => {
+    const g = S.light.glow, lo = val("g_thermal_lo", g.thermal_lo), hi = val("g_thermal_hi", g.thermal_hi);
+    const v = k === "lo" ? Math.max(30, Math.min(hi - 10, lo + d)) : Math.max(lo + 10, Math.min(100, hi + d));
+    send({ glow: { ["thermal_" + k]: v } }, { ["g_thermal_" + k]: v });
+  };
+  $("tlDown").onclick = thr("lo", -5); $("tlUp").onclick = thr("lo", 5);
+  $("thDown").onclick = thr("hi", -5); $("thUp").onclick = thr("hi", 5);
+  $("albumKb").innerHTML = [0, 1, 2, 3].map(() => `<button tabindex="-1"></button>`).join("");
+  $("presetForm").onsubmit = e => { e.preventDefault(); const n = $("presetName").value.trim(); $("presetName").value = ""; $("presetName").blur(); send({ preset_save: n }); };
+  $("presets").onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.classList.contains("x")) send({ preset_delete: b.dataset.n }); else send({ preset_apply: b.dataset.n });
+  };
+
+  // media
+  $("npPlay").onclick = () => send({ media: "play_pause" }, { playing: !val("playing", S.media.playing) });
+  $("npPrev").onclick = () => send({ media: "previous" });
+  $("npNext").onclick = () => send({ media: "next" });
+  $("npMute").onclick = () => { const m = !val("muted", S.media.muted); send({ mute: m }, { muted: m }); };
+  fader("vol", "volv", "%", v => send({ volume: v }, { volume: v }));
+
+  // game boost
+  $("boostScan").onclick = () => send({ boost_scan: true }, { boost_busy: true });
+  armed($("boostAll"), "Tap again to close all", () => send({ boost_close: "*" }));
+  $("boost").onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.keep) send({ boost_keep: b.dataset.keep }); else if (b.dataset.close) send({ boost_close: b.dataset.close });
+  };
+  $("boostKeep").onclick = e => { const b = e.target.closest("button"); if (b) send({ boost_unkeep: b.dataset.exe }); };
+
+  // the laptop
+  document.querySelectorAll("#power4 button").forEach(b => {
+    const go = () => {
+      send({ power: b.dataset.do });
+      const said = { lock: "Locking the laptop.", screen_off: "Turning the screen off. Move the mouse or press a key to wake it.", sleep: "The laptop is going to sleep.", shutdown: "Shutting down in one minute." }[b.dataset.do];
+      $("powerNote").textContent = said;
+      if (b.dataset.do === "shutdown") { $("cancelBox").hidden = false; clearTimeout(shutTimer); shutTimer = setTimeout(() => { $("cancelBox").hidden = true; }, 60000); }
+    };
+    if (b.dataset.ask) armed(b, b.dataset.ask, go); else b.onclick = go;
+  });
+  $("cancelShut").onclick = () => { send({ power: "cancel_shutdown" }); $("cancelBox").hidden = true; $("powerNote").textContent = "Shut down cancelled."; };
+
+  for (const id of ["fxHw", "fxSw"]) $(id).onclick = e => { const b = e.target.closest("button"); if (b) send({ effect: +b.dataset.n }, { effect: +b.dataset.n }); };
+  fader("br", "brv", "%", v => send({ brightness: v }, { brightness: v }));
+  fader("sp", "spv", "", v => send({ speed: v }, { speed: v }), 1, 9);
+  seg("dirSeg", ["Leftward", "Rightward"], i => send({ direction: i + 1 }, { direction: i + 1 }));
+  $("kb").innerHTML = [0, 1, 2, 3].map(z => `<button data-z="${z}" aria-pressed="false" aria-label="Zone ${z + 1}"><span>Zone ${z + 1}</span></button>`).join("");
+  $("kb").onclick = e => { const b = e.target.closest("button"); if (b) { selZone = +b.dataset.z; render(); } };
+  $("zoneOn").onclick = () => { const on = $("zoneOn").getAttribute("aria-checked") !== "true"; send({ zone: { i: selZone, on } }, { ["zon" + selZone]: on }); };
+  $("allZones").onclick = () => send({ zones_all: zoneColor(selZone) });
+  seg("glowReaction", ["Fast", "Even", "Slow"], i => send({ glow: { reaction: i } }, { g_reaction: i }));
+  seg("glowPunch", ["True", "Rich", "Bold"], i => send({ glow: { punch: i } }, { g_punch: i }));
+  document.querySelectorAll("[data-glow]").forEach(t => t.onclick = () => {
+    const on = t.getAttribute("aria-checked") !== "true"; send({ glow: { [t.dataset.glow]: on } }, { ["g_" + t.dataset.glow]: on });
+  });
+
+  // switches that map straight onto one field
+  document.querySelectorAll("[data-flag]").forEach(t => t.onclick = () => {
+    const on = t.getAttribute("aria-checked") !== "true"; send({ [t.dataset.flag]: on }, { [t.dataset.flag]: on });
+  });
+  document.querySelectorAll("[data-set]").forEach(t => t.onclick = () => {
+    const on = t.getAttribute("aria-checked") !== "true"; send({ [t.dataset.set]: on }, { ["s_" + t.dataset.set]: on });
+  });
+  document.querySelectorAll("[data-local]").forEach(t => {
+    setToggle(t, prefs[t.dataset.local]);
+    t.onclick = () => { prefs[t.dataset.local] = !prefs[t.dataset.local]; setToggle(t, prefs[t.dataset.local]); localStorage.setItem("pulse-alerts", JSON.stringify(prefs)); };
+  });
+  seg("unitSeg", ["°C", "°F"], i => send({ fahrenheit: i === 1 }, { fahrenheit: i === 1 }));
+  $("learnBtn").onclick = () => send({ learn_key: true });
+  $("unpair").onclick = () => { localStorage.removeItem("pulse-key"); key = null; if (window.PulseApp) { window.PulseApp.forget(); return; } showPair(false); };
+
+  $("atDown").onclick = () => { const t = Math.max(70, val("alert_temp", S.alert_temp) - 1); send({ alert_temp: t }, { alert_temp: t }); };
+  $("atUp").onclick = () => { const t = Math.min(100, val("alert_temp", S.alert_temp) + 1); send({ alert_temp: t }, { alert_temp: t }); };
+  $("addForm").onsubmit = e => {
+    e.preventDefault();
+    let exe = $("addExe").value.trim().toLowerCase(); if (!exe) return;
+    if (!exe.endsWith(".exe")) exe += ".exe";
+    $("addExe").value = ""; $("addExe").blur(); send({ rule_add: exe });
+  };
+  $("addRecent").onclick = e => { const b = e.target.closest("button"); if (b) send({ rule_add: b.dataset.exe }); };
+  $("rules").onchange = e => {
+    const s = e.target.closest("select"); if (!s) return;
+    if (s.value.startsWith("p:")) send({ rule_set: { i: +s.dataset.i, preset: s.value.slice(2) } });
+    else send({ rule_set: { i: +s.dataset.i, [s.dataset.f]: +s.value } });
+  };
+  $("rules").onclick = e => { const b = e.target.closest(".x"); if (b) send({ rule_remove: +b.dataset.i }); };
+
+  // navigation
+  $("tabs").onclick = e => { const b = e.target.closest("button"); if (b) go(b.dataset.p); };
+  go(page);
+
+  // machine: vents, fins, pipes, fans
+  let v = ""; for (let i = 0; i < 13; i++) v += `<rect x="${118 + i * 10}" y="6" width="4" height="7" rx="1"/>`; $("vents").innerHTML = v;
+  const fins = (g, x0) => { let h = ""; for (let i = 0; i < 17; i++) h += `<line x1="${x0 + i * 5.2}" y1="16" x2="${x0 + i * 5.2}" y2="38"/>`; $(g).innerHTML = h; };
+  fins("finsL", 22); fins("finsR", 254);
+  const ids = ["pipeL1", "pipeL2", "pipeR1", "pipeR2"];
+  $("pipes").innerHTML = ids.map(id => {
+    const d = $(id).getAttribute("d");
+    return `<path d="${d}" class="p-glow" data-side="${id[4]}" stroke-width="11" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity=".16"/>`
+      + `<path d="${d}" class="p-body" data-side="${id[4]}" stroke-width="4.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`
+      + `<path d="${d}" stroke="#ffffff55" stroke-width="1.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }).join("");
+  $("slugs").innerHTML = ids.map(id => [0, 1, 2].map(k => `<circle r="3.2" data-p="${id}" data-k="${k}" fill="#fff"/>`).join("")).join("");
+  const blades = n => { let h = ""; for (let i = 0; i < n; i++) h += `<path transform="rotate(${i * 360 / n})" d="M0 -13 C 9 -20, 14 -30, 13 -40" stroke="#e4ebf8" stroke-width="1.6" fill="none" stroke-linecap="round" opacity=".85"/>`;
+    return h + `<circle r="12" fill="#0c1322" stroke="#e4ebf8" stroke-opacity=".5"/><circle r="4" class="hub"/>`; };
+  $("fanL").innerHTML = `<g class="rot">${blades(15)}</g>`;
+  $("fanR").innerHTML = `<g class="rot" transform="scale(-1 1)"><g>${blades(15)}</g></g>`;
+
+  // alerts and the second screen
+  $("bClose").onclick = () => $("banner").classList.remove("show");
+  $("screenBtn").onclick = openDisplay;
+  $("dExit").onclick = closeDisplay;
+  // inside the Pulse Android app, window.PulseApp gives real notifications and keeps the screen on
+  const APP = window.PulseApp;
+  const canNotify = !!APP || ("Notification" in window && window.isSecureContext);
+  const notifyOk = () => APP ? APP.canNotify() : Notification.permission === "granted";
+  $("notifRow").hidden = !canNotify || notifyOk();
+  $("notifBtn").onclick = () => {
+    if (APP) { APP.askNotify(); setTimeout(() => { $("notifRow").hidden = notifyOk(); }, 4000); return; }
+    Notification.requestPermission().then(() => { $("notifRow").hidden = notifyOk(); });
+  };
+  $("alertHow").textContent = canNotify
+    ? "Alerts appear while Pulse is open on this phone, and as phone notifications once you allow them."
+    : "Alerts appear while Pulse is open on this phone, even in the background for a while. Keep it on the home screen.";
+
+  // curve dragging
+  const svg = $("curveSvg");
+  const toY = ev => { const r = svg.getBoundingClientRect(); return (ev.clientY - r.top) / r.height * 200; };
+  const toX = ev => { const r = svg.getBoundingClientRect(); return (ev.clientX - r.left) / r.width * 330; };
+  svg.addEventListener("pointerdown", ev => {
+    if (!S) return;
+    const pts = curvePts(), x = toX(ev);
+    let best = 0; pts.forEach((p, i) => { if (Math.abs(CX(S.fan.curve_t[i]) - x) < Math.abs(CX(S.fan.curve_t[best]) - x)) best = i; });
+    dragging = { i: best, pts: pts.slice() };
+    svg.setPointerCapture(ev.pointerId); moveCurve(toY(ev));
+  });
+  svg.addEventListener("pointermove", ev => { if (dragging) moveCurve(toY(ev)); });
+  const end = () => {
+    if (!dragging) return;
+    const pts = dragging.pts; dragging = null;
+    send({ curve: { fan: curveFan, points: pts } }, { ["curve" + curveFan]: pts });
+  };
+  svg.addEventListener("pointerup", end); svg.addEventListener("pointercancel", end);
+}
+
+// a button that asks for a second tap before it acts
+let shutTimer = 0;
+function armed(btn, ask, act) {
+  let t = 0; const label = btn.querySelector("span") || btn, orig = label.textContent;
+  btn.onclick = () => {
+    if (btn.classList.contains("armed")) { clearTimeout(t); btn.classList.remove("armed"); label.textContent = orig; act(); return; }
+    btn.classList.add("armed"); label.textContent = ask;
+    t = setTimeout(() => { btn.classList.remove("armed"); label.textContent = orig; }, 3500);
+  };
+}
+
+function go(p) {
+  page = p; localStorage.setItem("pulse-page", p);
+  document.querySelectorAll(".page").forEach(s => s.hidden = s.id !== "p-" + p);
+  [...$("tabs").querySelectorAll("button")].forEach(b => b.dataset.p === p ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  window.scrollTo({ top: 0 });
+  render();
+}
+
+// ---------- fan curve editor
+const CX = t => 34 + (t - 30) / 70 * 286;     // 30..100 °C
+const CY = v => 182 - v / 100 * 170;          // 0..100 %
+function curvePts() {
+  const base = curveFan === 0 ? S.fan.curve_cpu : S.fan.curve_gpu;
+  return val("curve" + curveFan, base);
+}
+function moveCurve(y) {
+  const v = Math.max(0, Math.min(100, Math.round((182 - y) / 170 * 100 / 5) * 5));
+  const p = dragging.pts; p[dragging.i] = v;
+  for (let j = dragging.i + 1; j < 5; j++) p[j] = Math.max(p[j], v);
+  for (let j = 0; j < dragging.i; j++) p[j] = Math.min(p[j], v);
+  drawCurve();
+}
+function drawCurve() {
+  const T = S.fan.curve_t;
+  const mine = dragging ? dragging.pts : curvePts();
+  const other = curveFan === 0 ? S.fan.curve_gpu : S.fan.curve_cpu;
+  const path = pts => pts.map((v, i) => `${i ? "L" : "M"}${CX(T[i])} ${CY(v)}`).join(" ") + ` L320 ${CY(pts[4])}`;
+  let h = "";
+  for (const v of [0, 25, 50, 75, 100]) h += `<line x1="34" x2="320" y1="${CY(v)}" y2="${CY(v)}" stroke="#2a3a5c" stroke-width="1"/><text x="26" y="${CY(v) + 4}" text-anchor="end">${v}%</text>`;
+  for (const t of [40, 55, 70, 80, 90]) h += `<text x="${CX(t)}" y="198" text-anchor="middle">${deg(t)}</text>`;
+  const now = curveFan === 0 ? S.cpu.t : S.gpu.t;
+  const hc = heat(now);
+  if (now >= 30) h += `<line x1="${CX(Math.min(now, 100))}" x2="${CX(Math.min(now, 100))}" y1="10" y2="182" stroke="${hc}" stroke-dasharray="3 3"/>`;
+  h += `<path d="${path(other)}" stroke="#8391ae" stroke-opacity=".35" stroke-width="1.5" fill="none"/>`;
+  h += `<path d="${path(mine)} L320 182 L34 182 Z" fill="#3fd0ff" opacity=".08"/>`;
+  h += `<path d="${path(mine)}" stroke="#3fd0ff" stroke-width="2.4" fill="none" stroke-linejoin="round"/>`;
+  mine.forEach((v, i) => {
+    const on = dragging && dragging.i === i;
+    h += `<circle cx="${CX(T[i])}" cy="${CY(v)}" r="${on ? 11 : 8}" fill="${on ? "#3fd0ff" : "#0c1322"}" stroke="#e4ebf8" stroke-width="2"/>`;
+    if (on) h += `<text x="${CX(T[i])}" y="${CY(v) - 16}" text-anchor="middle" style="fill:#e4ebf8;font-weight:700">${v}%</text>`;
+  });
+  $("curveSvg").innerHTML = h;
+}
+
+// ---------- show the latest reading
+let lastRunning = null;
+function zoneColor(z) { return val("zc" + z, S.light.zones[z]); }
+function render() {
+  if (!S) return;
+  const L = S.light;
+  const ch = heat(S.cpu.t), gh = heat(S.gpu.t);
+  const profile = val("profile", S.profile);
+  const root = document.documentElement.style;
+  root.setProperty("--mode", MODE[S.running].c); root.setProperty("--hl", ch); root.setProperty("--hr", gh);
+  if (lastRunning !== null && lastRunning !== S.running && !reduce) { const sw = $("sweep"); sw.classList.remove("go"); void sw.getBBox(); sw.classList.add("go"); }
+  lastRunning = S.running;
+
+  // machine
+  $("tC").textContent = deg(S.cpu.t); $("tG").textContent = deg(S.gpu.t);
+  for (const [id, c] of [["dieC", ch], ["dieG", gh], ["houseL", ch], ["houseR", gh], ["finsL", ch], ["finsR", gh]]) $(id).setAttribute("stroke", c);
+  document.querySelectorAll(".hub").forEach((h, i) => h.setAttribute("fill", i ? gh : ch));
+  document.querySelectorAll(".p-glow, .p-body").forEach(p => p.setAttribute("stroke", p.dataset.side === "L" ? ch : gh));
+  $("rC").textContent = S.cpu.rpm; $("rG").textContent = S.gpu.rpm;
+  $("rule").textContent = S.rule ? `Game profile on for ${pretty(S.rule)}` : "";
+
+  // power mode
+  $("modes").classList.toggle("locked", S.has_profiles === false);
+  [...$("modes").children].forEach((b, i) => { b.setAttribute("aria-pressed", String(i === profile)); b.classList.toggle("running", i === S.running && i !== profile); });
+  [...$("pcards").children].forEach((b, i) => b.setAttribute("aria-pressed", String(i === profile)));
+  $("wait").textContent = profile === 2 && S.running !== 2 && !S.on_ac ? "Performance starts when the charger is in. Running Balanced." : "";
+
+  // switches
+  document.querySelectorAll("[data-flag]").forEach(t => {
+    const f = t.dataset.flag, base = f === "fan_guard" ? S.fan.guard : S[f]; setToggle(t, val(f, base));
+  });
+  document.querySelectorAll("[data-set]").forEach(t => setToggle(t, val("s_" + t.dataset.set, S.settings[t.dataset.key || t.dataset.set])));
+
+  renderMedia();
+  if (page === "cooling") renderCooling();
+  if (page === "power") renderPower();
+  if (page === "lighting") renderLighting();
+  if (page === "history") renderHistory();
+  if (page === "automate") renderAutomate();
+  if (page === "settings") renderSettings();
+  if (!$("display").hidden) renderDisplay();
+}
+
+function renderMedia() {
+  const m = S.media || {};
+  $("np").hidden = !m.has;
+  if (!m.has) return;
+  $("npTitle").textContent = m.title || "Something's playing";
+  $("npArtist").textContent = m.artist || (m.playing ? "Playing" : "Paused");
+  const playing = val("playing", m.playing);
+  $("npIcon").innerHTML = playing ? ICON_PAUSE : ICON_PLAY;
+  $("npPlay").setAttribute("aria-label", playing ? "Pause" : "Play");
+  const muted = val("muted", m.muted);
+  $("npMuteIcon").innerHTML = muted ? ICON_MUTED : ICON_VOL;
+  $("npMute").setAttribute("aria-label", muted ? "Unmute" : "Mute");
+  setFader("vol", "volv", "%", val("volume", m.volume));
+  const pal = m.palette || [];
+  pal.forEach((c, i) => $("np").style.setProperty("--a" + (i + 1), c));
+}
+
+function renderCooling() {
+  const fm = val("fan", S.fan.mode);
+  pressSeg("fanModes", fm);
+  $("custom").hidden = fm !== 2; $("curveBox").hidden = fm !== 3;
+  $("fanNote").textContent = S.guard ? "The CPU or GPU reached 90°, so the fans are on full until both cool below 75°." : FAN_NOTE[fm];
+  $("fanNow").textContent = `${S.cpu.rpm} and ${S.gpu.rpm} rpm`;
+  setFader("fc", "fcv", "%", val("fan_cpu", S.fan.cpu)); setFader("fg", "fgv", "%", val("fan_gpu", S.fan.gpu));
+  if (fm === 3) { pressSeg("curveFan", curveFan); if (!dragging) drawCurve(); }
+  const H = S.health, hb = $("health");
+  const [col, title, body] = {
+    learning: ["#8391ae", "Learning how this laptop cools", `Pulse compares temperatures at full fan speed over the weeks. ${H.days} of 8 days with heavy use so far.`],
+    good: ["#5ff0b8", "Cooling is as good as when Pulse started watching", `Within ${Math.max(0, H.delta).toFixed(0)}° of how it ran at first, at the same fan speed and load.`],
+    watch: ["#ffc24b", `Running ${H.delta.toFixed(0)}° warmer than it used to`, "At full fan speed. A warm room does this too; if it stays, dust may be building up."],
+    clean: ["#ff6a3d", `Running ${H.delta.toFixed(0)}° hotter than it used to`, "At full fan speed and the same load. Cleaning the fans and vents usually brings it back."],
+  }[H.state];
+  hb.querySelector("i").style.background = col;
+  hb.querySelector("i").style.boxShadow = `0 0 10px ${col}`;
+  hb.querySelectorAll("p")[0].textContent = title; hb.querySelectorAll("p")[1].textContent = body;
+}
+
+function renderPower() {
+  $("cmhz").innerHTML = `${Math.round(S.cpu.mhz)}<small>MHz</small>`;
+  $("gmhz").innerHTML = S.gpu.mhz < 0 ? "--" : `${Math.round(S.gpu.mhz)}<small>MHz</small>`;
+  $("gmhzNote").textContent = S.gpu.mhz < 0 ? "GPU resting" : "GPU clock";
+  $("cl").textContent = Math.round(S.cpu.load) + "%"; $("gl").textContent = Math.round(S.gpu.load) + "%";
+  $("ram").innerHTML = `${S.ram[0].toFixed(1)}<small>of ${Math.round(S.ram[1])} GB</small>`;
+  $("bat").textContent = S.battery < 0 ? "--" : S.battery + "%";
+  $("batNote").textContent = S.battery < 0 ? "Battery" : S.charging ? "Battery, charging" : S.on_ac ? "Battery, plugged in" : "Battery, on its own";
+}
+
+function renderLighting() {
+  const L = S.light, fx = val("effect", L.effect), kb = S.kb || 0;
+  $("p-lighting").classList.toggle("kb-one", kb === 1);
+  $("p-lighting").classList.toggle("kb-none", kb === 2);
+  $("kbNone").textContent = kb === 2 ? `This ${S.name} doesn't let Pulse control its keyboard light. Use its Fn shortcut for the backlight.` : "";
+  // effect previews
+  document.querySelectorAll(".fx").forEach(b => {
+    const n = +b.dataset.n; b.setAttribute("aria-pressed", String(n === fx));
+    let cols;
+    if (n === 0) cols = [0, 1, 2, 3].map(z => val("zon" + z, L.zone_on[z]) ? zoneColor(z) : "#1c2944");
+    else if ([1, 4, 5].includes(n)) cols = Array(4).fill(val("color", L.color));
+    else if (n === fx && n >= 6) cols = L.live;
+    else if (n === 9 && S.media && S.media.palette) cols = S.media.palette;
+    else cols = FX_COLS[n];
+    [...b.querySelectorAll(".keys i")].forEach((k, z) => k.style.background = cols[z]);
+  });
+  setFader("br", "brv", "%", val("brightness", L.brightness));
+  $("speedBox").hidden = !(fx >= 1 && fx <= 5);
+  setFader("sp", "spv", "", val("speed", L.speed), 1, 9);
+  $("dirSeg").hidden = fx < 3; pressSeg("dirSeg", val("direction", L.direction) - 1);
+  $("zoneBox").hidden = fx !== 0; $("allZonesBox").hidden = fx !== 0;
+  $("colorBox").hidden = ![0, 1, 4, 5].includes(fx);
+  $("fxNote").textContent = FX_NOTE[fx] || ""; $("fxNote").hidden = !FX_NOTE[fx];
+  $("glowBox").hidden = fx !== 6;
+  $("audioBox").hidden = fx !== 8; $("thermalBox").hidden = fx !== 7; $("albumBox").hidden = fx !== 9;
+  const g0 = L.glow;
+  if (fx === 8) {
+    const st = val("g_audio_style", g0.audio_style);
+    pressSeg("audioStyle", st); pressSeg("audioSens", val("g_audio_sens", g0.audio_sens));
+    $("fxNote").textContent = AUDIO_NOTE[st]; $("fxNote").hidden = false;
+  }
+  if (fx === 7) {
+    const tm = val("g_thermal_mode", g0.thermal_mode);
+    pressSeg("thermalMode", tm);
+    $("tlv").textContent = deg(val("g_thermal_lo", g0.thermal_lo)); $("thv").textContent = deg(val("g_thermal_hi", g0.thermal_hi));
+    $("fxNote").textContent = tm === 0 ? "Zone 1 shows the CPU, zone 4 the GPU, with a blend between: blue when cool, through green and amber, to red."
+      : "Every zone shows whichever chip is hotter: blue when cool, through green and amber, to red.";
+    $("fxNote").hidden = false;
+  }
+  if (fx === 9) {
+    const m = S.media || {};
+    $("albumWhat").textContent = m.has ? (m.title || "") : "Nothing playing";
+    const pal = m.palette || ["#ff2870", "#00aaff", "#8c3cff", "#00dcc8"];
+    [...$("albumKb").children].forEach((b, z) => b.style.setProperty("--z", L.live[z] || pal[z]));
+  }
+
+  // zones
+  [...$("kb").children].forEach((b, z) => {
+    b.style.setProperty("--z", zoneColor(z)); b.classList.toggle("off", !val("zon" + z, L.zone_on[z]));
+    b.setAttribute("aria-pressed", String(z === selZone));
+  });
+  $("zoneName").textContent = `Zone ${selZone + 1}`;
+  setToggle($("zoneOn"), val("zon" + selZone, L.zone_on[selZone]));
+
+  // colours: zone colour for Static, effect colour otherwise
+  const target = fx === 0 ? zoneColor(selZone) : val("color", L.color);
+  const pick = c => fx === 0 ? send({ zone: { i: selZone, color: c } }, { ["zc" + selZone]: c }) : send({ color: c }, { color: c });
+  if (changed("sw", [S.swatches, fx])) {
+    $("swatches").innerHTML = S.swatches.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Colour ${c}" aria-pressed="false"></button>`).join("")
+      + `<label aria-label="Mix a colour">+<input type="color" id="pick"></label>`;
+    $("swatches").onclick = e => { const b = e.target.closest("button"); if (b) pick(b.dataset.c); };
+    $("pick").onchange = e => pick(e.target.value);
+  }
+  [...$("swatches").querySelectorAll("button")].forEach(b => b.setAttribute("aria-pressed", String(b.dataset.c === target.toLowerCase())));
+  if (document.activeElement !== $("pick")) $("pick").value = target;
+  if (changed("recent", L.recent)) {
+    $("recent").innerHTML = L.recent.length ? "Recent" + L.recent.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Colour ${c}"></button>`).join("") : "Colours you mix will be kept here.";
+  }
+  $("recent").onclick = e => { const b = e.target.closest("button"); if (b) pick(b.dataset.c); };
+
+  // presets
+  if (changed("presets", L.presets)) {
+    $("presets").innerHTML = L.presets.length ? L.presets.map(p => `<li>
+      <span class="dots">${(p.colors.length === 4 ? p.colors : [1, 4, 5].includes(p.effect) ? Array(4).fill(p.colors[0]) : FX_COLS[p.effect]).map(c => `<i style="background:${c}"></i>`).join("")}</span>
+      <span class="pname">${esc(p.name)}<br><small style="color:var(--haze);font-size:12.5px">${FX_NAME[p.effect]}</small></span>
+      <button class="btn sm" data-n="${esc(p.name)}">Use</button>
+      <button class="x" data-n="${esc(p.name)}" aria-label="Delete ${esc(p.name)}">×</button></li>`).join("")
+      : `<li class="empty">Set the lighting the way you like it, name it below and save.</li>`;
+  }
+
+  // screen glow
+  const g = L.glow;
+  pressSeg("glowReaction", val("g_reaction", g.reaction)); pressSeg("glowPunch", val("g_punch", g.punch));
+  document.querySelectorAll("[data-glow]").forEach(t => setToggle(t, val("g_" + t.dataset.glow, g[t.dataset.glow])));
+}
+
+function graph(el, series, lo, hi) {
+  const W = 340, H = +el.getAttribute("viewBox").split(" ")[3];
+  const line = a => a.map((v, i) => `${i ? "L" : "M"}${(i / Math.max(1, a.length - 1) * W).toFixed(1)} ${(H - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo) * H).toFixed(1)}`).join(" ");
+  let h = "";
+  for (let k = 1; k < 4; k++) { const y = H * k / 4; h += `<line x1="0" x2="${W}" y1="${y}" y2="${y}" stroke="#2a3a5c" stroke-width="1" vector-effect="non-scaling-stroke"/>`; }
+  for (const [a, c, fill] of series) {
+    if (a.length < 2) continue;
+    if (fill) h += `<path d="${line(a)} L${W} ${H} L0 ${H} Z" fill="${c}" opacity=".08"/>`;
+    h += `<path d="${line(a)}" stroke="${c}" stroke-width="2.2" fill="none" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`;
+  }
+  el.innerHTML = h;
+}
+const mm = a => a.length ? [Math.min(...a), Math.max(...a)] : [0, 0];
+
+const hrs = s => s >= 3600 ? (s / 3600).toFixed(1).replace(/\.0$/, "") : (s / 3600).toFixed(1);
+function renderHistory() {
+  if (changed("week", [S.week, S.fahrenheit])) {
+    const w = S.week;
+    if (!w || !w.sessions) {
+      $("week").innerHTML = `<p style="margin:0">No game sessions in the last seven days.</p><p class="more">Your week shows up here: hours played, the hottest session and how cooling held up.</p>`;
+    } else {
+      const d = w.play_secs - w.prev_play_secs;
+      const vs = w.prev_play_secs === 0 ? "Nothing the week before" : Math.abs(d) < 900 ? "About the same as the week before"
+        : `${hrs(Math.abs(d))} hours ${d > 0 ? "more" : "less"} than the week before`;
+      const H = S.health;
+      const cool = { learning: "Cooling: still learning", good: "Cooling: as good as at the start", watch: `Cooling: ${H.delta.toFixed(0)}° warmer than it was`, clean: `Cooling: ${H.delta.toFixed(0)}° hotter, time to clean the fans` }[H.state];
+      $("week").innerHTML = `<div class="hours">${hrs(w.play_secs)}<small>hours of games</small></div><p class="vs">${vs}</p>
+        <div class="stats"><span><b>${w.sessions}</b>${w.sessions === 1 ? "session" : "sessions"}</span>
+        ${w.hottest ? `<span><b style="color:${heat(w.hottest.peak)}">${deg(w.hottest.peak)}</b>hottest, ${esc(pretty(w.hottest.exe))}</span>` : ""}
+        ${w.fps_avg > 0 ? `<span><b>${Math.round(w.fps_avg)}</b>fps average</span>` : ""}
+        <span><b>${Math.round(w.hot_secs / 60)}</b>min above 85°</span></div>
+        <p class="more">${w.top ? `Most played: ${esc(pretty(w.top.exe))}, ${hrs(w.top.secs)} h. ` : ""}${cool}.</p>`;
+    }
+  }
+  const h = S.hist, ch = heat(S.cpu.t), gh = heat(S.gpu.t);
+  graph($("gTemp"), [[h.gpu, gh, false], [h.cpu, ch, true]], 20, 100);
+  graph($("gLoad"), [[h.gpu_l, "#8b9dff", false], [h.cpu_l, "#3fd0ff", true]], 0, 100);
+  const [c0, c1] = mm(h.cpu), [g0, g1] = mm(h.gpu);
+  $("lTemp").innerHTML = `<span><i style="background:${ch}"></i>CPU<b>${deg(S.cpu.t)}</b> ${deg(c0)} to ${deg(c1)}</span><span><i style="background:${gh}"></i>GPU<b>${deg(S.gpu.t)}</b> ${deg(g0)} to ${deg(g1)}</span><span>Inside the case<b>${deg(S.sys)}</b></span>`;
+  $("lLoad").innerHTML = `<span><i style="background:#3fd0ff"></i>CPU<b>${Math.round(S.cpu.load)}%</b></span><span><i style="background:#8b9dff"></i>GPU<b>${Math.round(S.gpu.load)}%</b></span>`;
+  if (changed("sessions", [S.sessions, S.fahrenheit])) {
+    $("sessions").innerHTML = S.sessions.length ? S.sessions.map(s => `<li>
+      <div class="top"><b>${esc(pretty(s.exe))}</b><span>${when(s.start)}</span></div>
+      <div class="stats"><span><b>${Math.round(s.secs / 60)}</b>min</span><span><b style="color:${heat(s.cpu_peak)}">${deg(s.cpu_peak)}</b>CPU peak</span><span><b style="color:${heat(s.gpu_peak)}">${deg(s.gpu_peak)}</b>GPU peak</span><span><b>${Math.round(s.gpu_load)}%</b>GPU load</span>${s.fps_avg > 0 ? `<span><b>${Math.round(s.fps_avg)}</b>fps${s.fps_low > 0 ? `, 1% low ${Math.round(s.fps_low)}` : ""}</span>` : ""}</div>
+      <p>${s.hot_secs > 0 ? `${Math.round(s.hot_secs / 60)} min above 85°. ` : "Never above 85°. "}Averages ${deg(s.cpu_avg)} CPU, ${deg(s.gpu_avg)} GPU, fans ${Math.round(s.rpm_avg)} rpm.</p></li>`).join("")
+      : `<li class="empty">Play a game for a few minutes and its report shows up here when you close it.</li>`;
+  }
+  if (changed("events", S.events)) {
+    $("events").innerHTML = S.events.length ? S.events.map(e => `<li><div class="top"><b style="color:${KIND_COL[e.kind] || "#e4ebf8"}">${esc(e.title)}</b><span>${when(e.t)}</span></div><p>${esc(e.body)}</p></li>`).join("")
+      : `<li class="empty">Nothing yet. Overheating, low battery and session reports appear here.</li>`;
+  }
+}
+
+const SEL_P = [[-1, "Keep"], [0, "Quiet"], [1, "Balanced"], [2, "Performance"]];
+const SEL_F = [[-1, "Keep"], [0, "Auto"], [1, "Max"], [2, "Custom"], [3, "Curve"]];
+const SEL_E = [[-1, "Keep"], ...FX_NAME.map((n, i) => [i, n])];  // presets follow as "p:name"
+const opts = (list, v) => list.map(([k, n]) => `<option value="${k}"${k === v ? " selected" : ""}>${n}</option>`).join("");
+function renderAutomate() {
+  if (changed("rules", [S.rules, S.rule, S.light.presets.map(p => p.name)])) {
+    $("rules").innerHTML = S.rules.length ? S.rules.map((r, i) => `<li>
+      <span class="name${S.rule === r.exe ? " on" : ""}">${esc(pretty(r.exe))}${S.rule === r.exe ? ", on now" : ""}</span>
+      <button class="x" data-i="${i}" aria-label="Remove ${esc(r.exe)}">×</button>
+      <div class="picks">
+        <label>Power<select data-i="${i}" data-f="profile">${opts(SEL_P, r.profile)}</select></label>
+        <label>Fans<select data-i="${i}" data-f="fan">${opts(SEL_F, r.fan)}</select></label>
+        <label>Lighting<select data-i="${i}" data-f="effect">${opts(SEL_E, r.preset ? -2 : r.effect)}${S.light.presets.map(p => `<option value="p:${esc(p.name)}"${r.preset === p.name ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+      </div></li>`).join("")
+      : `<li class="empty">No game profiles yet. Open a game on the laptop and it shows up below.</li>`;
+  }
+  if (changed("recentApps", S.recent_apps)) {
+    $("addRecent").innerHTML = S.recent_apps.map(e => `<button data-exe="${esc(e)}">+ ${esc(pretty(e))}</button>`).join("");
+  }
+  const B = S.boost, busy = B.busy || val("boost_busy", false);
+  const mb = B.apps.reduce((a, h) => a + h.mb, 0);
+  $("boostTotal").textContent = B.apps.length ? `${(mb / 1024).toFixed(1)} GB to free` : "";
+  if (changed("boost", [B.apps, busy])) {
+    $("boost").innerHTML = B.apps.length ? B.apps.map(h => `<li>
+      <div class="bname"><p>${esc(pretty(h.exe))}</p><p>${h.mb >= 1024 ? (h.mb / 1024).toFixed(1) + " GB" : h.mb + " MB"}</p></div>
+      <button class="btn sm" data-keep="${esc(h.exe)}">Keep open</button><button class="btn sm" data-close="${esc(h.exe)}">Close</button></li>`).join("")
+      : `<li class="empty">${busy ? "Looking at what's open..." : "Nothing heavy is open in the background. Tap Look again after opening apps."}</li>`;
+  }
+  $("boostAll").hidden = B.apps.length < 2;
+  if (changed("boostKeep", B.keep)) {
+    $("boostKeep").innerHTML = B.keep.length ? "Always left open: " + B.keep.map(e => `<button class="btn sm" data-exe="${esc(e)}" aria-label="Stop keeping ${esc(pretty(e))} open" style="margin:4px 4px 0 0">${esc(pretty(e))} ×</button>`).join("") : "";
+  }
+  const at = val("alert_temp", S.alert_temp);
+  $("atv").textContent = deg(at);
+  $("alertNote").textContent = `Red flash and the overlay if the CPU or GPU stays at ${deg(at)} for 8 seconds`;
+  $("alertTempRow").hidden = !val("alert", S.alert);
+  $("notifySw").hidden = !val("notify", S.notify);
+  if (changed("nsw", S.swatches)) {
+    $("notifySw").innerHTML = S.swatches.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Flash colour ${c}" aria-pressed="false"></button>`).join("");
+    $("notifySw").onclick = e => { const b = e.target.closest("button"); if (b) send({ notify_color: b.dataset.c }, { notify_color: b.dataset.c }); };
+  }
+  const nc = val("notify_color", S.notify_color);
+  [...$("notifySw").children].forEach(b => b.setAttribute("aria-pressed", String(b.dataset.c === nc)));
+}
+
+function renderSettings() {
+  pressSeg("unitSeg", val("fahrenheit", S.fahrenheit) ? 1 : 0);
+  $("nitroState").textContent = S.settings.nitro_state;
+  const app = S.acer_app || "NitroSense";
+  $("replaceName").textContent = "Replace " + app; $("keyName").textContent = app + " key";
+  $("launchKey").textContent = S.settings.learning ? `Press the ${app} key on the laptop now.` : "Opens Pulse: " + S.settings.launch_key;
+  $("learnBtn").textContent = S.settings.learning ? "Listening" : "Teach the key";
+}
+
+// ---------- second screen
+let wake = null, keepVid = null;
+async function openDisplay() {
+  $("display").hidden = false; renderDisplay();
+  try { await document.documentElement.requestFullscreen?.({ navigationUI: "hide" }); } catch {}
+  try { await screen.orientation?.lock?.("landscape"); } catch {}
+  // keep the screen on: the app's own switch, the Wake Lock API where the browser allows it, else a silent playing video
+  if (window.PulseApp) { window.PulseApp.keepAwake(true); wake = { release() { window.PulseApp.keepAwake(false); } }; return; }
+  try { wake = await navigator.wakeLock?.request("screen"); } catch { wake = null; }
+  if (!wake) {
+    try {
+      const c = document.createElement("canvas"); c.width = c.height = 2;
+      const g = c.getContext("2d"); setInterval(() => { g.fillStyle = Date.now() % 2 ? "#000" : "#010101"; g.fillRect(0, 0, 2, 2); }, 1000);
+      keepVid = document.createElement("video"); keepVid.muted = true; keepVid.playsInline = true; keepVid.srcObject = c.captureStream(1);
+      keepVid.style.cssText = "position:fixed;width:1px;height:1px;opacity:.01;bottom:0;right:0"; document.body.appendChild(keepVid); await keepVid.play();
+    } catch {}
+  }
+}
+function closeDisplay() {
+  $("display").hidden = true;
+  try { wake?.release(); } catch {} wake = null;
+  if (keepVid) { keepVid.remove(); keepVid = null; }
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+function renderDisplay() {
+  if (!S) return;
+  const m = MODE[S.running];
+  $("dMode").innerHTML = `<svg viewBox="0 0 24 24">${m.icon}</svg>${m.name}`;
+  $("dRule").textContent = S.rule ? pretty(S.rule) : "";
+  $("dFps").textContent = S.fps != null ? `${S.fps} fps${S.fps_low != null ? `, 1% low ${S.fps_low}` : ""}` : "";
+  $("dClock").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  for (const [id, c] of [["dC", S.cpu], ["dG", S.gpu]]) {
+    const el = $(id), col = heat(c.t);
+    el.querySelector(".big").textContent = deg(c.t); el.querySelector(".big").style.color = col;
+    el.querySelector(".meter").style.color = col; el.querySelector(".meter i").style.width = Math.round(c.load) + "%";
+    el.querySelector(".sub").textContent = `${Math.round(c.load)}% load, ${c.rpm} rpm`;
+  }
+  graph($("dGraph"), [[S.hist.gpu, heat(S.gpu.t), false], [S.hist.cpu, heat(S.cpu.t), true]], 20, 100);
+}
+document.addEventListener("visibilitychange", async () => {
+  if (!document.hidden && !$("display").hidden && !wake) { try { wake = await navigator.wakeLock?.request("screen"); } catch {} }
+});
+
+// ---------- alerts
+let seen = +localStorage.getItem("pulse-seen") || 0, queue = [], showing = false;
+function checkEvents() {
+  const evs = S.events || [];
+  const top = evs.reduce((m, e) => Math.max(m, e.id), 0);
+  if (!seen) { seen = top; localStorage.setItem("pulse-seen", seen); return; }  // first visit: don't replay old ones
+  const fresh = evs.filter(e => e.id > seen).reverse();
+  if (!fresh.length) return;
+  seen = top; localStorage.setItem("pulse-seen", seen);
+  for (const e of fresh) if (prefs[e.kind] !== false) queue.push(e);
+  nextBanner();
+}
+function nextBanner() {
+  if (showing || !queue.length) return;
+  const e = queue.shift(); showing = true;
+  const b = $("banner"); b.style.setProperty("--k", KIND_COL[e.kind] || "#3fd0ff");
+  $("bTitle").textContent = e.title; $("bBody").textContent = e.body; b.classList.add("show");
+  if (prefs.vibrate && navigator.vibrate) navigator.vibrate(e.kind === "hot" ? [250, 120, 250, 120, 250] : [180, 100, 180]);
+  if (window.PulseApp && document.hidden) {
+    window.PulseApp.notify(e.title, e.body, e.kind || "");
+  } else if ("Notification" in window && Notification.permission === "granted" && document.hidden) {
+    navigator.serviceWorker?.ready?.then(r => r.showNotification(e.title, { body: e.body, icon: "/icon.png", tag: e.kind })).catch(() => {});
+    try { new Notification(e.title, { body: e.body, icon: "/icon.png", tag: e.kind }); } catch {}
+  }
+  setTimeout(() => { b.classList.remove("show"); setTimeout(() => { showing = false; nextBanner(); }, 400); }, 6500);
+}
+
+// ---------- motion: fans at their real speed, heat flowing faster under load
+let angle = [0, 0], last = performance.now(), lens = {};
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (S && !reduce && fails === 0 && $("display").hidden) {
+    const vis = r => Math.min(r * 0.06, 220);
+    angle[0] = (angle[0] + vis(S.cpu.rpm) * dt) % 360; angle[1] = (angle[1] + vis(S.gpu.rpm) * dt) % 360;
+    const rots = document.querySelectorAll(".rot");
+    rots[0].setAttribute("transform", `rotate(${angle[0]})`); rots[1].setAttribute("transform", `scale(-1 1) rotate(${angle[1]})`);
+    const t = now / 1000;
+    document.querySelectorAll("#slugs circle").forEach(cn => {
+      const p = $(cn.dataset.p); const L = lens[cn.dataset.p] || (lens[cn.dataset.p] = p.getTotalLength());
+      const load = cn.dataset.p[4] === "L" ? S.cpu.load : S.gpu.load;
+      const fr = (t * (0.16 + load / 100 * 0.55) + cn.dataset.k / 3) % 1;
+      const pt = p.getPointAtLength(fr * L);
+      cn.setAttribute("cx", pt.x); cn.setAttribute("cy", pt.y); cn.setAttribute("opacity", Math.sin(fr * Math.PI).toFixed(2));
+    });
+  }
+  requestAnimationFrame(frame);
+}
+
+// ---------- connection
+function onError(e) {
+  if (e && e.message === "pair") { showPair(true); return; }
+  fails++; setLink(false);
+}
+function setLink(ok) {
+  $("link").className = "link " + (ok ? "live" : "lost");
+  $("linktext").textContent = ok ? "Live" : "Reconnecting";
+  $("machine").classList.toggle("dim", !ok);
+}
+function showPair(replaced) {
+  $("app").hidden = true; $("pair").hidden = false; $("tabs").hidden = true; $("screenBtn").hidden = true;
+  $("pairTitle").textContent = replaced && key ? "This phone needs the new code" : "Pair this phone with Pulse";
+  $("link").className = "link"; $("linktext").textContent = "Not paired";
+  $("machine").classList.add("dim");
+}
+async function poll() {
+  if (document.hidden && $("display").hidden && !queue.length) { /* keep polling slowly in the background for alerts */ }
+  try {
+    S = await api("/api/state");
+    fails = 0; setLink(true);
+    $("app").hidden = false; $("pair").hidden = true; $("tabs").hidden = false; $("screenBtn").hidden = false;
+    render(); checkEvents();
+  } catch (e) { onError(e); }
+}
+
+key = readKey();
+build();
+if (!key) showPair(false); else poll();
+// once a second while visible; every 15 seconds in the background so alerts still arrive
+let lastPoll = 0;
+setInterval(() => { if (!key) return; const gap = document.hidden ? 15000 : 1000; if (Date.now() - lastPoll >= gap - 50) { lastPoll = Date.now(); poll(); } }, 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && key) poll(); });
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

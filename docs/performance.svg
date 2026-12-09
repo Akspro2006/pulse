@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="808" height="529" viewBox="0 0 808 529" font-family="Segoe UI, system-ui, sans-serif" role="img" aria-label="Pulse performance: memory with the window open fell from 176 MB to 42 MB; 6 MB in the tray; Screen glow extra memory fell from 49 MB to 30 MB; a keyboard update takes 0.25 ms instead of 30 ms, reading all sensors 0.6 ms.">
+<style>
+.t1{font-size:15px;font-weight:600;fill:#191919} .t1s{font-size:13.5px;fill:#191919} .t2{font-size:12.5px;fill:#666666} .v{font-size:12.5px;fill:#191919}
+.now{fill:#257de0} .before{fill:#f47230} .axis{stroke:#c9c9c9;stroke-width:1} .bg{fill:#ffffff;stroke:#d8dee4}
+@media (prefers-color-scheme: dark) {
+.t1,.t1s,.v{fill:#efefef} .t2{fill:#9c9c9c} .now{fill:#338ced} .before{fill:#e76624} .axis{stroke:#444444} .bg{fill:#0d1117;stroke:#30363d}
+}
+</style>
+<rect class="bg" x="0.5" y="0.5" width="807" height="528" rx="10"/>
+<g transform="translate(24,14)">
+<g transform="translate(0,16)">
+<rect class="before" x="0" y="0" width="12" height="12" rx="2"/><text class="t2" x="18" y="11">Before</text>
+<rect class="now" x="80" y="0" width="12" height="12" rx="2"/><text class="t2" x="98" y="11">Now (Pulse 1.6)</text></g>
+<text class="t1" x="0" y="56">Memory with the window open or in the tray</text>
+<text class="t2" x="0" y="74">working set, MB</text>
+<text class="t1s" x="0" y="116">Window open</text>
+<path class="before" d="M210 94 h466.0 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-466.0 z"><title>Window open, before: 176 MB</title></path>
+<text class="v" x="688.0" y="107">176 MB</text>
+<path class="now" d="M210 113 h108.2 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-108.2 z"><title>Window open, now: 42 MB</title></path>
+<text class="v" x="330.2" y="126">42 MB</text>
+<text class="t1s" x="0" y="170">In the tray</text>
+<path class="before" d="M210 148 h12.0 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-12.0 z"><title>In the tray, before: 6 MB</title></path>
+<text class="v" x="234.0" y="161">6 MB</text>
+<path class="now" d="M210 167 h12.0 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-12.0 z"><title>In the tray, now: 6 MB</title></path>
+<text class="v" x="234.0" y="180">6 MB</text>
+<line class="axis" x1="210" x2="210" y1="78" y2="186"/>
+<text class="t1" x="0" y="230">Extra memory while Screen glow runs</text>
+<text class="t2" x="0" y="248">private memory, MB</text>
+<text class="t1s" x="0" y="290">Screen capture</text>
+<path class="before" d="M210 268 h126.9 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-126.9 z"><title>Screen capture, before: 49 MB</title></path>
+<text class="v" x="348.9" y="281">49 MB</text>
+<path class="now" d="M210 287 h76.1 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-76.1 z"><title>Screen capture, now: 30 MB</title></path>
+<text class="v" x="298.1" y="300">30 MB</text>
+<line class="axis" x1="210" x2="210" y1="252" y2="306"/>
+<text class="t1" x="0" y="350">Time for one call to the laptop's firmware</text>
+<text class="t2" x="0" y="368">milliseconds; before = the first prototype (Python, WMI)</text>
+<text class="t1s" x="0" y="410">Keyboard colour update</text>
+<path class="before" d="M210 388 h466.0 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-466.0 z"><title>Keyboard colour update, before: 30 ms</title></path>
+<text class="v" x="688.0" y="401">30 ms</text>
+<path class="now" d="M210 407 h2.0 a1.9583333333333333 1.9583333333333333 0 0 1 1.9583333333333333 1.9583333333333333 v12.083333333333334 a1.9583333333333333 1.9583333333333333 0 0 1 -1.9583333333333333 1.9583333333333333 h-2.0 z"><title>Keyboard colour update, now: 0.25 ms</title></path>
+<text class="v" x="221.9" y="420">0.25 ms</text>
+<text class="t1s" x="0" y="455">Read all five sensors</text>
+<path class="now" d="M210 442 h5.4 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-5.4 z"><title>Read all five sensors, now: 0.6 ms</title></path>
+<text class="v" x="227.4" y="455">0.6 ms</text>
+<line class="axis" x1="210" x2="210" y1="372" y2="461"/>
+</g>
+</svg>

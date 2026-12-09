@@ -1,0 +1,248 @@
+//! Which Acer gaming laptop this is, and what it can do.
+//!
+//! Every Nitro, Nitro V, Predator (Helios, Helios Neo, Triton) and ALG laptop exposes the
+//! same Acer gaming firmware interface (AcerGamingFunction, 7A4DDFE7-...), so fans, power
+//! modes, sensors and keyboard lighting all go through the same calls. What differs is
+//! which of them a model has. Pulse finds that out in three steps, most trusted first:
+//!   1. Acer's own per-model settings, written by NitroSense / PredatorSense / AcerSense
+//!      setup under HKLM\SOFTWARE\OEM\<app> (e.g. RGB_Keyboard_Support).
+//!   2. The firmware's own answers: which sensors it reports, whether it accepts the
+//!      power-mode and keyboard-colour calls.
+//!   3. The model table below, for what the firmware can't tell us.
+//! See docs/models.md for the families and what is known about each.
+
+use crate::hw::Acer;
+use std::sync::OnceLock;
+use windows::Win32::System::Registry::*;
+use windows::core::HSTRING;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Keyboard {
+    /// four RGB zones, set one by one (most Nitro and Predator Helios / Neo / Triton)
+    FourZone,
+    /// per-key RGB (Predator Helios 16 / 18, Triton 17 X): Pulse drives it as four zones
+    PerKey,
+    /// one colour (white, red or blue) with adjustable brightness (Nitro V, Nitro Lite, some Nitro 5)
+    SingleColour,
+    /// no backlight control through the firmware
+    None,
+}
+
+impl Keyboard {
+    /// 0 colour zones, 1 one colour, 2 none (for the UI)
+    pub fn ui(self) -> i32 {
+        match self {
+            Keyboard::FourZone | Keyboard::PerKey => 0,
+            Keyboard::SingleColour => 1,
+            Keyboard::None => 2,
+        }
+    }
+    pub fn zones(self) -> bool {
+        matches!(self, Keyboard::FourZone | Keyboard::PerKey)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Family {
+    Nitro,
+    NitroV,
+    NitroLite,
+    PredatorHelios,
+    PredatorHeliosNeo,
+    PredatorTriton,
+    Alg,
+    Other,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Machine {
+    /// "Nitro AN515-58", as the firmware names it
+    pub product: String,
+    /// a friendlier name for the title bar: "Nitro 5 AN515-58"
+    pub name: String,
+    pub family: Family,
+    pub keyboard: Keyboard,
+    /// where the keyboard answer came from: "acer", "firmware", "table"
+    pub keyboard_source: &'static str,
+    pub cpu_fan: bool,
+    pub gpu_fan: bool,
+    pub sys_temp: bool,
+    /// Quiet / Balanced / Performance through the firmware's platform-profile setting
+    pub profiles: bool,
+    /// Predator extras (Turbo, Eco) exist on this model
+    pub turbo: bool,
+    /// Acer's own control app for this model
+    pub acer_app: &'static str,
+}
+
+static MACHINE: OnceLock<Machine> = OnceLock::new();
+
+/// What was detected at start-up (a safe default before that, or without the firmware).
+pub fn get() -> &'static Machine {
+    MACHINE.get_or_init(|| detect(None))
+}
+
+/// Detects once, with the firmware open. Later calls return the same answer.
+pub fn init(acer: Option<&Acer>) -> &'static Machine {
+    let m = MACHINE.get_or_init(|| detect(acer));
+    crate::log(&format!(
+        "machine: {} ({:?}), keyboard {:?} from {}, fans cpu {} gpu {}, power modes {}, {}",
+        m.product, m.family, m.keyboard, m.keyboard_source, m.cpu_fan, m.gpu_fan, m.profiles, m.acer_app
+    ));
+    m
+}
+
+fn reg_str(root: HKEY, path: &str, name: &str) -> Option<String> {
+    let mut buf = [0u16; 256];
+    let mut len = (buf.len() * 2) as u32;
+    let r = unsafe {
+        RegGetValueW(root, &HSTRING::from(path), &HSTRING::from(name), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut len))
+    };
+    r.is_ok().then(|| String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]).trim().to_string())
+}
+
+fn reg_dword(root: HKEY, path: &str, name: &str) -> Option<u32> {
+    let mut v = 0u32;
+    let mut len = 4u32;
+    let r = unsafe { RegGetValueW(root, &HSTRING::from(path), &HSTRING::from(name), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut _), Some(&mut len)) };
+    r.is_ok().then_some(v)
+}
+
+/// The Acer app's per-model settings key, if its setup ever ran on this laptop.
+fn acer_oem_key() -> Option<(&'static str, String)> {
+    for app in ["NitroSense", "PredatorSense", "AcerSense"] {
+        let path = format!("SOFTWARE\\OEM\\{app}");
+        let mut k = HKEY::default();
+        if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, &HSTRING::from(path.as_str()), Some(0), KEY_READ, &mut k) }.is_ok() {
+            unsafe {
+                let _ = RegCloseKey(k);
+            }
+            return Some((app, path));
+        }
+    }
+    None
+}
+
+pub fn family_of(product: &str) -> Family {
+    let p = product.to_uppercase();
+    let has = |s: &str| p.contains(s);
+    if has("ANV") || has("NITRO V") {
+        Family::NitroV
+    } else if has("NL1") || has("NITRO LITE") {
+        Family::NitroLite
+    } else if has("PHN") || has("HELIOS NEO") {
+        Family::PredatorHeliosNeo
+    } else if has("PT") && has("PREDATOR") || has("TRITON") || p.starts_with("PT") {
+        Family::PredatorTriton
+    } else if has("PH") || has("HELIOS") || has("PREDATOR") {
+        Family::PredatorHelios
+    } else if has("AN") || has("NITRO") {
+        Family::Nitro
+    } else if has("ALG") || has("AL15G") || has("AL16G") || has("AL14G") || has("AL17G") {
+        Family::Alg
+    } else {
+        Family::Other
+    }
+}
+
+/// The keyboard Acer fitted to each line, from spec sheets and owners' reports.
+/// Only used when neither Acer's settings nor the firmware answer. Some lines ship in
+/// several versions (e.g. a Nitro 5 with red keys and one with RGB), which is why the
+/// other two sources come first.
+pub fn keyboard_from_table(product: &str) -> Option<Keyboard> {
+    let p = product.to_uppercase();
+    let any = |list: &[&str]| list.iter().any(|s| p.contains(s));
+    if any(&["PH16-", "PH18-", "PTX17", "PH18P"]) {
+        return Some(Keyboard::PerKey);
+    }
+    if any(&["ANV15-", "ANV14-", "NL16-", "NL15-", "AN515-42", "AN515-43", "AN515-44", "AN517-51"]) {
+        return Some(Keyboard::SingleColour);
+    }
+    if any(&[
+        "AN515-45", "AN515-46", "AN515-47", "AN515-52", "AN515-54", "AN515-55", "AN515-56", "AN515-57", "AN515-58", "AN517-52", "AN517-53",
+        "AN517-54", "AN517-55", "AN715-", "AN16-", "AN17-", "AN18-", "AN14-", "PH315-", "PH317-", "PH517-", "PHN14", "PHN16", "PHN18", "PT14-",
+        "PT314", "PT315", "PT515", "PT516", "AL15G", "AL16G",
+    ]) {
+        return Some(Keyboard::FourZone);
+    }
+    None
+}
+
+fn product_name() -> String {
+    let bios = "HARDWARE\\DESCRIPTION\\System\\BIOS";
+    reg_str(HKEY_LOCAL_MACHINE, bios, "SystemProductName").unwrap_or_else(|| "Acer laptop".into())
+}
+
+fn friendly(product: &str, family: Family) -> String {
+    // "Nitro AN515-58" -> "Nitro 5 AN515-58"; others are already friendly
+    let p = product.trim();
+    match family {
+        Family::Nitro if p.contains("AN515") || p.contains("AN517") => p.replacen("Nitro ", "Nitro 5 ", 1),
+        Family::Nitro if p.contains("AN715") => p.replacen("Nitro ", "Nitro 7 ", 1),
+        _ => p.to_string(),
+    }
+}
+
+fn detect(acer: Option<&Acer>) -> Machine {
+    let product = product_name();
+    let family = family_of(&product);
+    let oem = acer_oem_key();
+    let acer_app = match (oem.as_ref().map(|o| o.0), family) {
+        (Some(app), _) => app,
+        (None, Family::PredatorHelios | Family::PredatorHeliosNeo | Family::PredatorTriton) => "PredatorSense",
+        (None, Family::NitroV | Family::NitroLite | Family::Alg) => "AcerSense",
+        _ => "NitroSense",
+    };
+
+    // 1. Acer's own per-model settings
+    let mut keyboard = None;
+    let mut source = "table";
+    if let Some((_, path)) = &oem {
+        if let Some(rgb) = reg_dword(HKEY_LOCAL_MACHINE, path, "RGB_Keyboard_Support") {
+            let table = keyboard_from_table(&product);
+            keyboard = Some(if rgb != 0 {
+                if table == Some(Keyboard::PerKey) { Keyboard::PerKey } else { Keyboard::FourZone }
+            } else {
+                Keyboard::SingleColour
+            });
+            source = "acer";
+        }
+    }
+
+    // 2. the firmware's answers
+    let (mut cpu_fan, mut gpu_fan, mut sys_temp, mut profiles) = (true, true, true, true);
+    if let Some(a) = acer {
+        if let Some(bits) = a.supported_sensors() {
+            cpu_fan = bits & (1 << 1) != 0 || bits == 0;
+            gpu_fan = bits & (1 << 5) != 0 || bits == 0;
+            sys_temp = bits & (1 << 2) != 0 || bits == 0;
+        }
+        profiles = a.profile().is_some();
+        if keyboard.is_none() {
+            if a.rgb_zones_answer() {
+                keyboard = Some(keyboard_from_table(&product).filter(|k| *k == Keyboard::PerKey).unwrap_or(Keyboard::FourZone));
+                source = "firmware";
+            } else if a.backlight_answer() {
+                keyboard = Some(Keyboard::SingleColour);
+                source = "firmware";
+            }
+        }
+    }
+
+    // 3. the table, then the most common case
+    let keyboard = keyboard.or_else(|| keyboard_from_table(&product)).unwrap_or(if acer.is_some() { Keyboard::None } else { Keyboard::FourZone });
+    let turbo = matches!(family, Family::PredatorHelios | Family::PredatorHeliosNeo | Family::PredatorTriton);
+    Machine {
+        name: friendly(&product, family),
+        product,
+        family,
+        keyboard,
+        keyboard_source: source,
+        cpu_fan,
+        gpu_fan,
+        sys_temp,
+        profiles,
+        turbo,
+        acer_app,
+    }
+}

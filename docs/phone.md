@@ -1,0 +1,76 @@
+# Phone remote and Android app
+
+Control the laptop from your phone, on the same Wi-Fi: everything the window does, plus a few
+things only a phone is good for.
+
+## Set it up
+
+1. In Pulse, click the **phone button** in the title bar (top right) and switch on **Phone remote**.
+   A QR code and an address (like `http://192.168.1.20:47821`) appear.
+2. On the phone, either:
+   - **Android app** (recommended): install `Pulse.apk` from the [latest release](https://github.com/Akspro2006/pulse/releases/latest)
+     (Android asks to allow installing from your browser or file manager the first time).
+     Open it and tap **Scan code**, then point the phone at the code. If the scanner isn't available on
+     the phone, **Open camera** uses the camera app: tap the link it finds and choose Pulse.
+     You can also type the address.
+   - **Any phone browser**: scan the code with the camera and open the link, then add the page to the
+     home screen.
+3. Done. The phone stays paired; it reconnects by itself when the laptop is back on the Wi-Fi.
+
+**New code** (under the QR code) unpairs every phone at once.
+
+## What's on the phone
+
+| Page | What's there |
+|---|---|
+| Cooling | Live fans and temperatures, fan mode, speeds, curves you drag with a finger, safety guard |
+| Power | Power mode, battery, memory, CPU and GPU clocks |
+| Lighting | Every effect with speed, direction, zones, colours, recent colours, presets, Screen glow, Audio, Thermal and Album art options |
+| History | 90-second graphs, game session reports, weekly summary card |
+| Automate | Game profiles (add, change, remove), game boost |
+| Settings | All of Pulse's settings, including Teach the key |
+
+On every page: a **now-playing strip** (play / pause, skip, volume, mute) and the **laptop**
+controls: lock, screen off, sleep, and shut down (sleep and shut down need a second tap; shut down
+waits a minute and can be cancelled).
+
+**Display** turns the phone into a second screen: big live temperatures, loads, fans, power
+mode, fps and a graph, landscape, screen kept on.
+
+**Alerts**: too hot, battery at 15 %, game session report, cooling warning, weekly summary. A banner
+and vibration while Pulse is open on the phone; in the Android app also as phone notifications.
+Each kind can be switched off on the phone.
+
+## The Android app
+
+A small app (about 40 KB) around the phone page the laptop serves, adding:
+
+- a built-in QR scanner (or the camera app as a fallback), and remembering the laptop
+- real phone notifications for alerts
+- keeping the screen on for the Display view
+- opening Pulse pairing links straight from the camera
+
+It needs Android 8 or newer. Permissions: network, camera (only when you tap Scan code),
+notifications, vibration. Source: `android/`.
+
+## Security
+
+- The laptop answers only devices on the **local network**. The firewall rule Pulse adds allows
+  port 47821 from the local subnet, on **Private** and Domain networks only, and is removed when
+  the remote is switched off. On a network Windows calls Public, the phone can't connect.
+- Every request must carry the **pairing key**: 128 random bits made when the remote is first
+  switched on. The QR code carries it in the link's `#k=` part, which browsers never send over the
+  network; the page keeps it on the phone and sends it in a request header. Requests without the
+  right key are refused.
+- Pulse never connects to the internet; the phone talks to the laptop directly.
+
+## For developers
+
+| Endpoint | |
+|---|---|
+| `GET /` | The phone page (`phone/index.html`, built into `pulse.exe`) |
+| `GET /api/state` | Live readings and settings as JSON. Header `X-Pulse-Key: <key>` |
+| `POST /api/do` | A change as JSON, for example `{"profile": 2}`. Same header |
+
+The demo serves the page on this computer only: `PULSE_REMOTE=1 pulse.exe --snapshot demo`,
+then open `http://127.0.0.1:47821/#k=<PULSE_REMOTE_KEY>`.

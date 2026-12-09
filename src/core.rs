@@ -1,0 +1,603 @@
+//! The hardware worker thread: applies fan / mode / lighting settings, polls sensors,
+//! runs the software lighting effects, the fan safety guard and the keyboard idle timeout.
+//! It sleeps between polls (1 s with the window open, 2 s in the tray), so it costs ~0 CPU.
+
+use crate::glow::{self, Zones};
+use crate::hw::{Acer, FanMode, Profile, Sensors};
+use crate::settings::{AppRule, Effect, GlowCfg, Settings, curve_at};
+use crate::stats::{self, Monitor, Power, Stats};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime};
+use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+
+pub enum Cmd {
+    ApplyFan,
+    ApplyProfile,
+    ApplyLighting,
+    ApplyGlowCfg,
+    Visible(bool),
+    /// Pulse the keyboard in a colour this many times, then restore the lighting.
+    Flash([u8; 3], u8),
+    /// The per-app profiles were edited.
+    RulesChanged,
+    Quit,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Telemetry {
+    pub sensors: Sensors,
+    pub stats: Option<Stats>,
+    pub power: Power,
+    pub zones: Zones,
+    pub guard_active: bool,
+    pub effective_profile: Profile,
+    pub hw_error: Option<String>,
+    pub kb_idle_off: bool,
+    /// The app in front (lower-case file name).
+    pub fg_exe: String,
+    /// The per-app profile in force, if any.
+    pub rule: Option<String>,
+    /// A temperature alert fired on this poll: which chip and its temperature (°C).
+    pub alert: Option<(String, f32)>,
+}
+
+pub struct Shared {
+    pub settings: Mutex<Settings>,
+    pub acer: Arc<Mutex<Option<Acer>>>,
+    pub hw_error: Option<String>,
+}
+
+struct Core {
+    sh: Arc<Shared>,
+    glow: Option<(Arc<AtomicBool>, JoinHandle<()>)>,
+    glow_cfg: Arc<Mutex<GlowCfg>>,
+    glow_paused: Arc<AtomicBool>,
+    zones: Arc<Mutex<Zones>>,
+    monitor: Option<Monitor>,
+    visible: bool,
+    kb_off: bool,
+    guard_active: bool,
+    power: Power,
+    effective_profile: Profile,
+    /// Thermal or Album art animation thread
+    fx: Option<(Arc<AtomicBool>, JoinHandle<()>, Effect)>,
+    readings: crate::fx::Readings,
+    last_sensors: Sensors,
+    audio: Option<(Arc<AtomicBool>, JoinHandle<()>)>,
+    rule: Option<AppRule>,
+    rule_miss: u8,
+    fg_exe: String,
+    curve_now: Option<(u8, u8)>,
+    alert_since: Option<Instant>,
+    alert_armed: bool,
+}
+
+pub fn spawn(sh: Arc<Shared>, first_run: bool, on_tel: impl Fn(Telemetry) + Send + 'static) -> (Sender<Cmd>, JoinHandle<()>) {
+    let (tx, rx) = channel();
+    let h = std::thread::Builder::new()
+        .name("core".into())
+        .spawn(move || {
+            let mut c = Core {
+                sh,
+                glow: None,
+                glow_cfg: Arc::new(Mutex::new(GlowCfg::default())),
+                glow_paused: Arc::new(AtomicBool::new(false)),
+                zones: Arc::new(Mutex::new([[0; 3]; 4])),
+                monitor: None,
+                visible: false,
+                kb_off: false,
+                guard_active: false,
+                power: stats::power(),
+                effective_profile: Profile::Balanced,
+                fx: None,
+                readings: Arc::new(Mutex::new([0.0; 4])),
+                last_sensors: Sensors::default(),
+                audio: None,
+                rule: None,
+                rule_miss: 0,
+                fg_exe: String::new(),
+                curve_now: None,
+                alert_since: None,
+                alert_armed: true,
+            };
+            c.startup(first_run);
+            c.run(rx, on_tel);
+        })
+        .unwrap();
+    (tx, h)
+}
+
+impl Core {
+    fn hw<R>(&self, f: impl FnOnce(&Acer) -> R) -> Option<R> {
+        self.sh.acer.lock().unwrap().as_ref().map(f)
+    }
+
+    /// The settings in force: the saved ones, with the per-app profile of the app in front on top.
+    fn settings(&self) -> Settings {
+        let mut s = self.sh.settings.lock().unwrap().clone();
+        if let Some(r) = &self.rule {
+            r.apply(&mut s);
+        }
+        s
+    }
+
+    fn startup(&mut self, first_run: bool) {
+        if first_run {
+            // Adopt whatever the laptop is set to right now instead of changing it.
+            let (fm, sp, pr) = (self.hw(|a| a.fan_mode()).flatten(), self.hw(|a| a.fan_speeds()).flatten(), self.hw(|a| a.profile()).flatten());
+            let mut s = self.sh.settings.lock().unwrap();
+            if let Some(m) = fm {
+                s.fan_mode = m;
+            }
+            if let Some((c, g)) = sp {
+                s.fan_cpu = c;
+                s.fan_gpu = g;
+            }
+            if let Some(p) = pr {
+                s.profile = p;
+            }
+            s.save();
+            drop(s);
+            self.apply_lighting();
+        } else {
+            self.apply_all();
+        }
+        self.self_check();
+    }
+
+    /// Reads back what the hardware reports after start-up, for the log: confirms the
+    /// settings really took effect on this laptop.
+    fn self_check(&self) {
+        let s = self.settings();
+        let Some(sens) = self.hw(|a| a.sensors()) else {
+            crate::log("self-check: no hardware access");
+            return;
+        };
+        let fm = self.hw(|a| a.fan_mode()).flatten();
+        let sp = self.hw(|a| a.fan_speeds()).flatten();
+        let pr = self.hw(|a| a.profile()).flatten();
+        crate::log(&format!(
+            "self-check: sensors {sens:?}; fan mode wanted {:?} reads {fm:?}; fan speeds wanted ({}, {}) reads {sp:?}; power mode wanted {:?} reads {pr:?}; lighting {:?}",
+            s.fan_mode, s.fan_cpu, s.fan_gpu, s.profile, s.lighting.effect
+        ));
+    }
+
+    fn apply_all(&mut self) {
+        // the NitroSense key only reports once the firmware is told an Acer key app runs
+        let r = self.sh.acer.lock().unwrap().as_mut().map(|a| a.enable_hotkeys());
+        match r {
+            Some(Ok(0)) => crate::log("hotkey reports on"),
+            Some(Ok(e)) => crate::log(&format!("hotkey reports: firmware answered {e:#x}")),
+            Some(Err(e)) => crate::log(&format!("hotkey reports: {e}")),
+            None => {}
+        }
+        self.apply_fan();
+        self.apply_profile();
+        self.apply_lighting();
+    }
+
+    fn apply_fan(&mut self) {
+        let s = self.settings();
+        self.guard_active = false;
+        self.curve_now = None;
+        self.hw(|a| {
+            let _ = a.set_fan_mode(s.fan_mode);
+            if s.fan_mode == FanMode::Custom && !s.fan_curve {
+                let _ = a.set_fan_speeds(s.fan_cpu, s.fan_gpu);
+            }
+        });
+        self.update_curve(&s);
+    }
+
+    /// Custom curve mode: set each fan from its chip's temperature. Speeds go up at once
+    /// and come down a few percent per poll, so the fans don't hunt up and down.
+    fn update_curve(&mut self, s: &Settings) {
+        if s.fan_mode != FanMode::Custom || !s.fan_curve || self.guard_active {
+            self.curve_now = None;
+            return;
+        }
+        let want = (curve_at(&s.curve_cpu, self.last_sensors.cpu_temp), curve_at(&s.curve_gpu, self.last_sensors.gpu_temp));
+        let step = |want: u8, now: Option<u8>| match now {
+            Some(n) if want < n => n.saturating_sub(3).max(want),
+            _ => want,
+        };
+        let next = (step(want.0, self.curve_now.map(|c| c.0)), step(want.1, self.curve_now.map(|c| c.1)));
+        if self.curve_now != Some(next) {
+            self.hw(|a| a.set_fan_speeds(next.0, next.1));
+            self.curve_now = Some(next);
+        }
+    }
+
+    /// Per-app profiles: follow the app in front. Leaving it switches back after a second
+    /// poll, so a quick look at another window doesn't flip everything.
+    fn check_rules(&mut self) {
+        let exe = crate::sys::foreground_exe().unwrap_or_default();
+        self.fg_exe = exe.clone();
+        if exe.starts_with("pulse") && self.rule.is_some() {
+            return; // looking at Pulse itself keeps the game's profile
+        }
+        let hit = self.sh.settings.lock().unwrap().app_rules.iter().find(|r| r.exe == exe).cloned();
+        match (self.rule.clone(), hit) {
+            (Some(cur), Some(h)) if cur == h => self.rule_miss = 0,
+            (None, None) => {}
+            (Some(_), None) => {
+                self.rule_miss += 1;
+                if self.rule_miss >= 2 {
+                    let old = self.rule.take();
+                    self.rule_miss = 0;
+                    crate::log("game profile off");
+                    self.reapply(old.as_ref(), None);
+                }
+            }
+            (old, Some(h)) => {
+                self.rule = Some(h.clone());
+                self.rule_miss = 0;
+                crate::log(&format!("game profile on for {}", h.exe));
+                self.reapply(old.as_ref(), Some(&h));
+            }
+        }
+    }
+
+    fn reapply(&mut self, a: Option<&AppRule>, b: Option<&AppRule>) {
+        let touched = |f: fn(&AppRule) -> i8| a.is_some_and(|r| f(r) >= 0) || b.is_some_and(|r| f(r) >= 0);
+        if touched(|r| r.fan) {
+            self.apply_fan();
+        }
+        if touched(|r| r.profile) {
+            self.apply_profile();
+        }
+        if touched(|r| r.effect) {
+            self.apply_lighting();
+        }
+    }
+
+    /// Temperature alert: CPU or GPU at or above the limit for 8 s in a row. Fires once,
+    /// then waits until things are 5° cooler before it can fire again.
+    fn check_alert(&mut self, s: &Settings) -> Option<(String, f32)> {
+        let (c, g) = (self.last_sensors.cpu_temp, self.last_sensors.gpu_temp);
+        let hot = c.max(g);
+        let limit = s.alert_temp as f32;
+        if !s.alert_on || hot < limit {
+            self.alert_since = None;
+            if hot < limit - 5.0 {
+                self.alert_armed = true;
+            }
+            return None;
+        }
+        let since = *self.alert_since.get_or_insert_with(Instant::now);
+        if !self.alert_armed || since.elapsed() < Duration::from_secs(8) {
+            return None;
+        }
+        self.alert_armed = false;
+        let who = if c >= g { "CPU" } else { "GPU" };
+        crate::log(&format!("temperature alert: {who} at {hot:.0} °C (limit {limit:.0})"));
+        self.flash([255, 30, 20], 3);
+        Some((who.into(), hot))
+    }
+
+    /// Pulses the keyboard in one colour, then puts the lighting back as it was.
+    fn flash(&mut self, col: [u8; 3], pulses: u8) {
+        if self.kb_off || self.sh.acer.lock().unwrap().is_none() {
+            return;
+        }
+        self.glow_paused.store(true, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(60)); // let glow / audio park
+        self.hw(|a| a.set_kb_effect(0, 0, 100, 0, [0; 3]));
+        for _ in 0..pulses.max(1) {
+            for k in [0.25f32, 0.6, 1.0, 1.0, 0.6, 0.25, 0.0] {
+                let c = col.map(|v| (v as f32 * k) as u8);
+                self.hw(|a| {
+                    for z in 0..4 {
+                        let _ = a.set_zone(z, c);
+                    }
+                });
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        }
+        self.glow_paused.store(false, Ordering::Relaxed);
+        self.apply_lighting();
+    }
+
+    fn apply_profile(&mut self) {
+        let s = self.settings();
+        // Like NitroSense: Performance needs the charger; on battery fall back to Balanced.
+        let p = if !self.power.on_ac && s.profile == Profile::Performance { Profile::Balanced } else { s.profile };
+        if let Some(Err(e)) = self.hw(|a| a.set_profile(p)) {
+            crate::log(&format!("set profile {p:?}: {e}"));
+        }
+        self.effective_profile = p;
+        if s.sync_windows_power {
+            crate::sys::set_windows_power_mode(p);
+        }
+    }
+
+    fn stop_glow(&mut self) {
+        if let Some((stop, h)) = self.glow.take() {
+            stop.store(true, Ordering::Relaxed);
+            let _ = h.join();
+        }
+    }
+
+    fn stop_fx(&mut self) {
+        if let Some((stop, h, _)) = self.fx.take() {
+            stop.store(true, Ordering::Relaxed);
+            let _ = h.join();
+        }
+    }
+
+    fn start_fx(&mut self, e: Effect) {
+        if self.fx.as_ref().is_some_and(|f| f.2 == e) {
+            return;
+        }
+        self.stop_fx();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (acer, cfg, st, shown, paused, rd) =
+            (self.sh.acer.clone(), self.glow_cfg.clone(), stop.clone(), self.zones.clone(), self.glow_paused.clone(), self.readings.clone());
+        let h = std::thread::Builder::new()
+            .name("fx".into())
+            .spawn(move || {
+                if e == Effect::Thermal {
+                    crate::fx::thermal(acer, cfg, st, shown, paused, rd)
+                } else {
+                    crate::fx::album(acer, cfg, st, shown, paused)
+                }
+            })
+            .unwrap();
+        self.fx = Some((stop, h, e));
+    }
+
+    fn stop_audio(&mut self) {
+        if let Some((stop, h)) = self.audio.take() {
+            stop.store(true, Ordering::Relaxed);
+            let _ = h.join();
+        }
+    }
+
+    fn sync_glow_cfg(&self) {
+        let l = self.settings().lighting;
+        let mut g = l.glow.clone();
+        g.brightness = l.brightness;
+        *self.glow_cfg.lock().unwrap() = g;
+    }
+
+    fn apply_lighting(&mut self) {
+        let l = self.settings().lighting;
+        if l.effect != Effect::ScreenGlow {
+            self.stop_glow();
+        }
+        if l.effect != Effect::Audio {
+            self.stop_audio();
+        }
+        if !matches!(l.effect, Effect::Thermal | Effect::AlbumArt) {
+            self.stop_fx();
+        }
+        if self.kb_off {
+            return; // idle timeout keeps the backlight off until the next input
+        }
+        match crate::model::get().keyboard {
+            crate::model::Keyboard::None => return,
+            crate::model::Keyboard::SingleColour => {
+                // one colour: only the firmware's own effects and brightness mean anything
+                self.stop_glow();
+                self.stop_audio();
+                self.stop_fx();
+                let mode = match l.effect.hw_mode() {
+                    Some(m @ (0 | 1)) => m,
+                    _ => 0,
+                };
+                self.hw(|a| a.set_kb_effect(mode, l.speed.clamp(1, 9), l.brightness, l.direction, [255; 3]));
+                let v = (255 * l.brightness as u32 / 100) as u8;
+                *self.zones.lock().unwrap() = [[v; 3]; 4];
+                return;
+            }
+            _ => {}
+        }
+        match l.effect {
+            Effect::Static => {
+                let zones: Zones = std::array::from_fn(|z| if l.zone_on[z] { l.zone_colors[z] } else { [0; 3] });
+                self.hw(|a| {
+                    let _ = a.set_kb_effect(0, 0, l.brightness, 0, [0; 3]);
+                    for (z, c) in zones.iter().enumerate() {
+                        let _ = a.set_zone(z, *c);
+                    }
+                });
+                *self.zones.lock().unwrap() = zones.map(|c| c.map(|v| (v as u32 * l.brightness as u32 / 100) as u8));
+            }
+            Effect::ScreenGlow => {
+                self.sync_glow_cfg();
+                self.hw(|a| a.set_kb_effect(0, 0, 100, 0, [0; 3]));
+                self.glow_paused.store(false, Ordering::Relaxed);
+                if self.glow.is_none() {
+                    let stop = Arc::new(AtomicBool::new(false));
+                    let (acer, cfg, st, shown, paused) =
+                        (self.sh.acer.clone(), self.glow_cfg.clone(), stop.clone(), self.zones.clone(), self.glow_paused.clone());
+                    let h = std::thread::Builder::new()
+                        .name("glow".into())
+                        .spawn(move || glow::run(acer, cfg, st, shown, paused))
+                        .unwrap();
+                    self.glow = Some((stop, h));
+                }
+            }
+            Effect::Audio => {
+                self.sync_glow_cfg();
+                self.hw(|a| a.set_kb_effect(0, 0, 100, 0, [0; 3]));
+                self.glow_paused.store(false, Ordering::Relaxed);
+                if self.audio.is_none() {
+                    let stop = Arc::new(AtomicBool::new(false));
+                    let (acer, cfg, st, shown, paused) =
+                        (self.sh.acer.clone(), self.glow_cfg.clone(), stop.clone(), self.zones.clone(), self.glow_paused.clone());
+                    let h = std::thread::Builder::new()
+                        .name("audio".into())
+                        .spawn(move || crate::audio::run(acer, cfg, st, shown, paused))
+                        .unwrap();
+                    self.audio = Some((stop, h));
+                }
+            }
+            Effect::Thermal | Effect::AlbumArt => {
+                self.sync_glow_cfg();
+                self.hw(|a| a.set_kb_effect(0, 0, 100, 0, [0; 3]));
+                self.glow_paused.store(false, Ordering::Relaxed);
+                self.start_fx(l.effect);
+            }
+            e => {
+                let mode = e.hw_mode().unwrap();
+                let col = if e.uses_color() { l.color } else { [0; 3] };
+                self.hw(|a| a.set_kb_effect(mode, l.speed.clamp(1, 9), l.brightness, l.direction, col));
+            }
+        }
+    }
+
+    fn fan_guard(&mut self, s: &Settings) {
+        let hot = self.last_sensors.cpu_temp.max(self.last_sensors.gpu_temp);
+        if s.fan_mode != FanMode::Custom || !s.fan_guard {
+            if self.guard_active {
+                self.apply_fan();
+            }
+            return;
+        }
+        if !self.guard_active && hot >= 90.0 {
+            self.guard_active = true;
+            crate::log(&format!("fan guard: {hot} °C in Custom mode -> Max"));
+            self.hw(|a| a.set_fan_mode(FanMode::Max));
+        } else if self.guard_active && hot < 75.0 {
+            crate::log("fan guard: cooled down -> back to Custom");
+            self.apply_fan();
+        }
+    }
+
+    fn idle_ms() -> u32 {
+        let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        unsafe {
+            if !GetLastInputInfo(&mut li).as_bool() {
+                return 0;
+            }
+            GetTickCount().wrapping_sub(li.dwTime)
+        }
+    }
+
+    fn check_idle(&mut self, s: &Settings) {
+        if !s.backlight_timeout {
+            if self.kb_off {
+                self.kb_off = false;
+                self.glow_paused.store(false, Ordering::Relaxed);
+                self.apply_lighting();
+            }
+            return;
+        }
+        let idle = Self::idle_ms();
+        if !self.kb_off && idle >= 30_000 {
+            self.kb_off = true;
+            self.glow_paused.store(true, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(60)); // let the glow thread park
+            self.hw(|a| {
+                let _ = a.set_kb_effect(0, 0, 0, 0, [0; 3]);
+            });
+        } else if self.kb_off && idle < 30_000 {
+            self.kb_off = false;
+            self.apply_lighting();
+        }
+    }
+
+    fn poll(&mut self, on_tel: &dyn Fn(Telemetry)) {
+        if let Some(sn) = self.hw(|a| a.sensors()) {
+            self.last_sensors = sn;
+        }
+        let p = stats::power();
+        if p.on_ac != self.power.on_ac {
+            self.power = p;
+            self.apply_profile();
+        }
+        self.power = p;
+        self.check_rules();
+        let s = self.settings();
+        self.fan_guard(&s);
+        self.update_curve(&s);
+        let alert = self.check_alert(&s);
+        // loads are always measured now: game sessions, the phone and Thermal lighting need them
+        let st = Some(self.monitor.get_or_insert_with(Monitor::new).sample());
+        if let Some(x) = st {
+            *self.readings.lock().unwrap() = [self.last_sensors.cpu_temp, self.last_sensors.gpu_temp, x.cpu_load, x.gpu_load];
+        }
+        on_tel(Telemetry {
+            sensors: self.last_sensors,
+            stats: st,
+            power: self.power,
+            zones: *self.zones.lock().unwrap(),
+            guard_active: self.guard_active,
+            effective_profile: self.effective_profile,
+            hw_error: self.sh.hw_error.clone(),
+            kb_idle_off: self.kb_off,
+            fg_exe: self.fg_exe.clone(),
+            rule: self.rule.as_ref().map(|r| r.exe.clone()),
+            alert,
+        });
+    }
+
+    fn run(&mut self, rx: Receiver<Cmd>, on_tel: impl Fn(Telemetry)) {
+        let mut next_poll = Instant::now();
+        let mut next_idle = Instant::now();
+        let mut last_wall = SystemTime::now();
+        loop {
+            let s_timeout = self.sh.settings.lock().unwrap().backlight_timeout;
+            let now = Instant::now();
+            let mut wake = next_poll;
+            if s_timeout {
+                wake = wake.min(next_idle);
+            }
+            match rx.recv_timeout(wake.saturating_duration_since(now)) {
+                Ok(Cmd::ApplyFan) => self.apply_fan(),
+                Ok(Cmd::ApplyProfile) => self.apply_profile(),
+                Ok(Cmd::ApplyLighting) => {
+                    if self.kb_off {
+                        self.kb_off = false;
+                    }
+                    self.apply_lighting()
+                }
+                Ok(Cmd::ApplyGlowCfg) => self.sync_glow_cfg(),
+                Ok(Cmd::Flash(c, n)) => self.flash(c, n),
+                Ok(Cmd::RulesChanged) => {
+                    let old = self.rule.take();
+                    self.reapply(old.as_ref(), None);
+                    self.check_rules();
+                }
+                Ok(Cmd::Visible(v)) => {
+                    self.visible = v;
+                    next_poll = Instant::now();
+                }
+                Ok(Cmd::Quit) | Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            let now = Instant::now();
+            let s = self.settings();
+            if s.backlight_timeout && now >= next_idle {
+                self.check_idle(&s);
+                next_idle = now + Duration::from_millis(if self.kb_off { 150 } else { 1000 });
+            } else if !s.backlight_timeout && self.kb_off {
+                self.check_idle(&s);
+            }
+            if now >= next_poll {
+                // Woke from sleep? The BIOS may have reset fans / lighting: re-apply everything.
+                let wall = SystemTime::now();
+                if wall.duration_since(last_wall).unwrap_or_default() > Duration::from_secs(20) {
+                    crate::log("resume detected, re-applying settings");
+                    self.apply_all();
+                }
+                last_wall = wall;
+                self.poll(&on_tel);
+                next_poll = now + Duration::from_millis(if self.visible { 1000 } else { 2000 });
+            }
+        }
+        // Leaving: software effects can't run without us, so hand the keyboard a hardware wave.
+        let l = self.settings().lighting;
+        self.stop_glow();
+        self.stop_audio();
+        self.stop_fx();
+        if l.effect.software() && crate::model::get().keyboard.zones() {
+            self.hw(|a| a.set_kb_effect(3, 5, l.brightness, 2, [0; 3]));
+        }
+    }
+}

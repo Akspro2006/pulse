@@ -1,0 +1,7 @@
+/target
+android/out/
+android/*.apk
+android/*.idsig
+*.bak
+# old screenshots from early versions
+/pulse-v1.*.png

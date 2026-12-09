@@ -1,0 +1,549 @@
+//! Windows integration: sticky keys, start-with-Windows task, power mode, app shortcuts.
+
+use crate::hw::Profile;
+use std::os::windows::process::CommandExt;
+use std::process::Command;
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW};
+use windows::Win32::UI::Accessibility::{SKF_HOTKEYACTIVE, SKF_STICKYKEYSON, STICKYKEYS};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{GUID, PCSTR, w};
+
+const NO_WINDOW: u32 = 0x0800_0000;
+const TASK_NAME: &str = "Pulse Control Center";
+
+// ---------------------------------------------------------------- sticky keys
+/// "Sticky keys" on = the Shift x5 shortcut is allowed (Windows default).
+pub fn sticky_keys_enabled() -> bool {
+    let mut sk = STICKYKEYS { cbSize: std::mem::size_of::<STICKYKEYS>() as u32, ..Default::default() };
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETSTICKYKEYS, sk.cbSize, Some(&mut sk as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+    }
+    sk.dwFlags.0 & SKF_HOTKEYACTIVE.0 != 0
+}
+
+pub fn set_sticky_keys(on: bool) {
+    let mut sk = STICKYKEYS { cbSize: std::mem::size_of::<STICKYKEYS>() as u32, ..Default::default() };
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETSTICKYKEYS, sk.cbSize, Some(&mut sk as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        if on {
+            sk.dwFlags.0 |= SKF_HOTKEYACTIVE.0;
+        } else {
+            sk.dwFlags.0 &= !(SKF_HOTKEYACTIVE.0 | SKF_STICKYKEYSON.0);
+        }
+        let _ = SystemParametersInfoW(SPI_SETSTICKYKEYS, sk.cbSize, Some(&mut sk as *mut _ as *mut _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    }
+}
+
+// ---------------------------------------------------------------- start-up task
+// One scheduled task, "Pulse Control Center", runs the installed Pulse as administrator:
+// at sign-in when "Start with Windows" is on, and on demand when Pulse is opened from the
+// Start menu (the installed exe runs without admin rights and starts the task instead).
+// A task started by its owner needs no UAC prompt.
+
+/// The task's settings as Windows reports them (empty if there is no task).
+fn task_xml() -> String {
+    let o = Command::new("schtasks").args(["/Query", "/TN", TASK_NAME, "/XML"]).creation_flags(NO_WINDOW).output();
+    let Ok(o) = o else { return String::new() };
+    if !o.status.success() {
+        return String::new();
+    }
+    // schtasks writes UTF-16 or the console code page depending on Windows' version
+    if o.stdout.len() > 1 && o.stdout.iter().skip(1).step_by(2).take(64).all(|b| *b == 0) {
+        let u: Vec<u16> = o.stdout.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&u)
+    } else {
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    }
+}
+
+pub fn task_exists() -> bool {
+    Command::new("schtasks").args(["/Query", "/TN", TASK_NAME]).creation_flags(NO_WINDOW).output().map(|o| o.status.success()).unwrap_or(false)
+}
+
+/// "Start with Windows": the task has its sign-in trigger.
+pub fn autostart_enabled() -> bool {
+    task_xml().contains("LogonTrigger")
+}
+
+/// Starts the installed Pulse through the task (as administrator, no prompt).
+pub fn run_task() -> bool {
+    Command::new("schtasks").args(["/Run", "/TN", TASK_NAME]).creation_flags(NO_WINDOW).output().map(|o| o.status.success()).unwrap_or(false)
+}
+
+pub fn remove_task() {
+    run("schtasks", &["/Delete", "/TN", TASK_NAME, "/F"]);
+}
+
+/// The person signed in to this session as DOMAIN\name, even when this process runs
+/// elevated under another administrator's account.
+pub fn session_user() -> String {
+    use windows::Win32::System::RemoteDesktop::{WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSDomainName, WTSFreeMemory, WTSQuerySessionInformationW, WTSUserName};
+    let q = |class| unsafe {
+        let mut p = windows::core::PWSTR::null();
+        let mut n = 0u32;
+        if WTSQuerySessionInformationW(Some(WTS_CURRENT_SERVER_HANDLE), WTS_CURRENT_SESSION, class, &mut p, &mut n).is_ok() && !p.is_null() {
+            let v = p.to_string().unwrap_or_default();
+            WTSFreeMemory(p.0 as *mut _);
+            v
+        } else {
+            String::new()
+        }
+    };
+    let (user, domain) = (q(WTSUserName), q(WTSDomainName));
+    if user.is_empty() {
+        return std::env::var("USERDOMAIN").unwrap_or_default() + "\\" + &std::env::var("USERNAME").unwrap_or_default();
+    }
+    format!("{domain}\\{user}")
+}
+
+/// Writes the task. `at_sign_in` adds the sign-in trigger ("Start with Windows").
+/// Runs even on battery, never times out, and restarts Pulse if it stops with an error.
+pub fn set_autostart(at_sign_in: bool) -> Result<(), String> {
+    let exe = if installed_exe().exists() { installed_exe() } else { std::env::current_exe().map_err(|e| e.to_string())? };
+    let user = xml_escape(&session_user());
+    let trigger = if at_sign_in {
+        format!("<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId></LogonTrigger></Triggers>")
+    } else {
+        String::new()
+    };
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Pulse - fans, power modes and keyboard lighting. Runs Pulse as administrator without a permission prompt.</Description></RegistrationInfo>
+  {trigger}
+  <Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>10</Count></RestartOnFailure>
+    <Priority>5</Priority>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>"{exe}"</Command><Arguments>--tray</Arguments></Exec></Actions>
+</Task>"#,
+        exe = xml_escape(&exe.display().to_string())
+    );
+    let path = std::env::temp_dir().join(format!("pulse-task-{}.xml", std::process::id()));
+    let mut bytes = vec![0xFF, 0xFE];
+    for u in xml.encode_utf16() {
+        bytes.extend_from_slice(&u.to_le_bytes());
+    }
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    let o = Command::new("schtasks")
+        .args(["/Create", "/TN", TASK_NAME, "/XML"])
+        .arg(&path)
+        .arg("/F")
+        .creation_flags(NO_WINDOW)
+        .output()
+        .map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&path);
+    if o.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) }
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+// ---------------------------------------------------------------- elevation
+pub fn is_elevated() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    unsafe {
+        let mut tok = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok).is_err() {
+            return false;
+        }
+        let mut e = TOKEN_ELEVATION::default();
+        let mut len = 0u32;
+        let ok = GetTokenInformation(tok, TokenElevation, Some(&mut e as *mut _ as *mut _), std::mem::size_of::<TOKEN_ELEVATION>() as u32, &mut len).is_ok();
+        let _ = CloseHandle(tok);
+        ok && e.TokenIsElevated != 0
+    }
+}
+
+/// Starts this exe again as administrator; Windows shows its permission prompt.
+/// False if it couldn't start (for example the person chose No).
+pub fn relaunch_elevated(args: &str) -> bool {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    let Ok(me) = std::env::current_exe() else { return false };
+    let r = unsafe {
+        ShellExecuteW(None, w!("runas"), &windows::core::HSTRING::from(me.as_os_str()), &windows::core::HSTRING::from(args), None, SW_SHOWNORMAL)
+    };
+    r.0 as isize > 32
+}
+
+/// This exe is the copy in Program Files.
+pub fn running_installed_copy() -> bool {
+    std::env::current_exe().map(|me| same_file(&me, &installed_exe())).unwrap_or(false)
+}
+
+// ---------------------------------------------------------------- Windows power mode
+/// Mirrors the Acer mode into Windows' power mode slider (efficiency / balanced / best performance).
+pub fn set_windows_power_mode(p: Profile) {
+    let guid = match p {
+        Profile::Quiet => GUID::from_u128(0x961cc777_2547_4f9d_8174_7d86181b8a7a),
+        Profile::Balanced => GUID::zeroed(),
+        Profile::Performance => GUID::from_u128(0xded574b5_45a0_4f42_8737_46345c09c238),
+    };
+    unsafe {
+        if let Ok(lib) = LoadLibraryW(w!("powrprof.dll")) {
+            if let Some(f) = GetProcAddress(lib, PCSTR(b"PowerSetActiveOverlayScheme\0".as_ptr())) {
+                let f: unsafe extern "system" fn(*const GUID) -> u32 = std::mem::transmute(f);
+                f(&guid);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- app shortcuts
+pub const AUDIO_APPS: [(&str, &str); 3] = [
+    ("DTS:X Ultra", "DTSInc.DTSXUltra_t5j2fzbtdg37r!App"),
+    ("Realtek Audio Console", "RealtekSemiconductorCorp.RealtekAudioControl_dt26b99r8h8gj!App"),
+    ("Purified Voice Console", "AcerIncorporated.AcerPurifiedVoiceConsoleR_48frkmn4z8aw4!App"),
+];
+
+pub fn launch_app(aumid: &str) {
+    let _ = Command::new("explorer.exe").arg(format!("shell:AppsFolder\\{aumid}")).spawn();
+}
+
+/// Windows' "Animation effects" setting (Settings > Accessibility > Visual effects).
+pub fn animations_enabled() -> bool {
+    let mut on: i32 = 1;
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+    }
+    on != 0
+}
+
+// ---------------------------------------------------------------- install location
+/// Pulse lives in Program Files so the elevated start-up task runs a copy only admins can change.
+pub fn installed_exe() -> std::path::PathBuf {
+    let pf = std::env::var_os("ProgramFiles").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\Program Files".into());
+    pf.join("Pulse").join("pulse.exe")
+}
+
+fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Copies this exe to Program Files\Pulse (the setup does this). A copy that is still
+/// running is renamed out of the way (Windows allows renaming a running exe) and removed on
+/// a later start.
+pub fn install_files() -> Result<(), String> {
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let target = installed_exe();
+    if same_file(&me, &target) {
+        return Ok(());
+    }
+    let mine = std::fs::read(&me).map_err(|e| e.to_string())?;
+    let dir = target.parent().unwrap();
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    if target.exists() {
+        let mut done = false;
+        for _ in 0..10 {
+            if std::fs::remove_file(&target).is_ok() {
+                done = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        if !done {
+            let old = dir.join("pulse.old.exe");
+            let _ = std::fs::remove_file(&old);
+            std::fs::rename(&target, &old).map_err(|e| format!("Pulse in Program Files is in use: {e}"))?;
+        }
+    }
+    std::fs::write(&target, &mine).map_err(|e| e.to_string())?;
+    let programdata = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into());
+    let lnk = format!(r"{programdata}\Microsoft\Windows\Start Menu\Programs\Pulse.lnk");
+    let script = format!(
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{lnk}');$s.TargetPath='{exe}';$s.Description='Fans, power modes and keyboard lighting';$s.Save()",
+        exe = target.display()
+    );
+    let _ = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).creation_flags(NO_WINDOW).output();
+    Ok(())
+}
+
+const UNINSTALL_KEY: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Pulse";
+
+/// The entry in Settings > Apps > Installed apps, whose Uninstall runs `pulse.exe --uninstall`.
+pub fn register_uninstall() {
+    let exe = installed_exe().display().to_string();
+    let dir = installed_exe().parent().unwrap().display().to_string();
+    let kb = std::fs::metadata(installed_exe()).map(|m| m.len() / 1024).unwrap_or(15000).to_string();
+    let vals: [(&str, &str, String); 9] = [
+        ("DisplayName", "REG_SZ", "Pulse".into()),
+        ("DisplayVersion", "REG_SZ", env!("CARGO_PKG_VERSION").into()),
+        ("Publisher", "REG_SZ", "Pulse".into()),
+        ("DisplayIcon", "REG_SZ", format!("{exe},0")),
+        ("InstallLocation", "REG_SZ", dir),
+        ("UninstallString", "REG_SZ", format!("\"{exe}\" --uninstall")),
+        ("NoModify", "REG_DWORD", "1".into()),
+        ("NoRepair", "REG_DWORD", "1".into()),
+        ("EstimatedSize", "REG_DWORD", kb),
+    ];
+    for (name, kind, data) in vals {
+        run("reg", &["add", UNINSTALL_KEY, "/v", name, "/t", kind, "/d", &data, "/f"]);
+    }
+}
+
+pub fn unregister_uninstall() {
+    run("reg", &["delete", UNINSTALL_KEY, "/f"]);
+}
+
+pub fn remove_start_menu_entry() {
+    let programdata = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into());
+    let _ = std::fs::remove_file(format!(r"{programdata}\Microsoft\Windows\Start Menu\Programs\Pulse.lnk"));
+}
+
+/// Removes copies left behind by updates: Program Files\Pulse\pulse.old.exe and
+/// pulse-running-*.exe next to this exe (build folder).
+pub fn cleanup_leftovers() {
+    if let Some(dir) = installed_exe().parent() {
+        let _ = std::fs::remove_file(dir.join("pulse.old.exe"));
+    }
+    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                if n.starts_with("pulse-running-") && n.ends_with(".exe") {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- NitroSense takeover
+// NitroSense starts two ways: the Predator Service (PSSvc) is started by the firmware event
+// the NitroSense key sends, and the "NitroSense" task runs PSLauncher at sign-in.
+// Switching NitroSense off disables both and closes its processes. All of it is reversible.
+fn run(cmd: &str, args: &[&str]) -> String {
+    Command::new(cmd)
+        .args(args)
+        .creation_flags(NO_WINDOW)
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+/// Services of Acer's control apps: the Predator Service (PSSvc) that NitroSense and
+/// PredatorSense share, plus any service AcerSense or a later app installs under
+/// Program Files\Acer\*Sense*.
+fn acer_services() -> Vec<String> {
+    let mut out = vec!["PSSvc".to_string()];
+    unsafe {
+        let mut root = HKEY::default();
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, w!(r"SYSTEM\CurrentControlSet\Services"), Some(0), KEY_READ, &mut root).is_ok() {
+            let mut i = 0;
+            loop {
+                let mut name = [0u16; 256];
+                let mut len = name.len() as u32;
+                if RegEnumKeyExW(root, i, Some(windows::core::PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None).is_err() {
+                    break;
+                }
+                i += 1;
+                let svc = String::from_utf16_lossy(&name[..len as usize]);
+                let mut buf = [0u16; 512];
+                let mut blen = (buf.len() * 2) as u32;
+                let sub = windows::core::HSTRING::from(svc.as_str());
+                if RegGetValueW(root, &sub, w!("ImagePath"), RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut blen)).is_ok() {
+                    let path = String::from_utf16_lossy(&buf[..(blen as usize / 2).saturating_sub(1)]).to_lowercase();
+                    if path.contains(r"\acer\") && path.contains("sense") && !out.iter().any(|o| o.eq_ignore_ascii_case(&svc)) {
+                        out.push(svc);
+                    }
+                }
+            }
+            let _ = RegCloseKey(root);
+        }
+    }
+    out.retain(|s| run("sc", &["qc", s]).contains("SERVICE_NAME"));
+    out
+}
+
+/// Sign-in tasks Acer's apps use to start themselves.
+const ACER_TASKS: [&str; 4] = ["NitroSense", "PredatorSense", "AcerSense", "Acer Sense"];
+const ACER_PROCESSES: [&str; 7] = ["NitroSense.exe", "PredatorSense.exe", "AcerSense.exe", "PSLauncher.exe", "PSAgent.exe", "PSAdminAgent.exe", "AcerSenseAgent.exe"];
+
+pub fn nitrosense_installed() -> bool {
+    !acer_services().is_empty()
+}
+
+pub fn nitrosense_disabled() -> bool {
+    let s = acer_services();
+    !s.is_empty() && s.iter().all(|svc| run("sc", &["qc", svc]).contains("DISABLED"))
+}
+
+/// Where the original state of Acer's app is kept until Pulse is uninstalled.
+fn backup_file() -> std::path::PathBuf {
+    let pd = std::env::var_os("ProgramData").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\ProgramData".into());
+    pd.join("Pulse").join("acer-app-backup.json")
+}
+
+fn acer_tasks() -> Vec<(String, bool)> {
+    ACER_TASKS
+        .iter()
+        .filter_map(|t| {
+            let out = run("schtasks", &["/Query", "/TN", t, "/FO", "CSV", "/NH"]);
+            (!out.trim().is_empty()).then(|| (t.to_string(), !out.contains("Disabled")))
+        })
+        .collect()
+}
+
+/// Records how Acer's app was set up, once: services' start types and whether they ran,
+/// and which sign-in tasks were on. Something already off when first recorded is taken
+/// to be an earlier Pulse's doing, and recorded as Acer's own default (on demand / on).
+fn save_backup() {
+    let f = backup_file();
+    if f.exists() {
+        return;
+    }
+    let services: Vec<serde_json::Value> = acer_services()
+        .iter()
+        .map(|svc| {
+            let qc = run("sc", &["qc", svc]);
+            let start = qc
+                .lines()
+                .find(|l| l.contains("START_TYPE"))
+                .and_then(|l| l.split(':').nth(1))
+                .and_then(|v| v.split_whitespace().next())
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(3);
+            let start = if start == 4 { 3 } else { start };
+            let delayed = qc.contains("(DELAYED)");
+            let running = run("sc", &["query", svc]).contains("RUNNING");
+            serde_json::json!({ "name": svc, "start": start, "delayed": delayed, "running": running })
+        })
+        .collect();
+    let tasks: Vec<serde_json::Value> = acer_tasks().into_iter().map(|(name, _on)| serde_json::json!({ "name": name, "enabled": true })).collect();
+    let _ = std::fs::create_dir_all(f.parent().unwrap());
+    let _ = std::fs::write(&f, serde_json::to_string_pretty(&serde_json::json!({ "services": services, "tasks": tasks })).unwrap());
+}
+
+pub fn disable_nitrosense() {
+    save_backup();
+    for svc in acer_services() {
+        run("sc", &["config", &svc, "start=", "disabled"]);
+        run("sc", &["stop", &svc]);
+    }
+    for t in ACER_TASKS {
+        run("schtasks", &["/Change", "/TN", t, "/DISABLE"]);
+    }
+    for im in ACER_PROCESSES {
+        run("taskkill", &["/F", "/IM", im]);
+    }
+}
+
+/// Puts Acer's app back as it was before Pulse switched it off (from the backup), or to
+/// Acer's defaults when there is no backup.
+pub fn restore_nitrosense() {
+    let f = backup_file();
+    let saved: Option<serde_json::Value> = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str(&t).ok());
+    if let Some(b) = saved {
+        for svc in b["services"].as_array().into_iter().flatten() {
+            let name = svc["name"].as_str().unwrap_or_default();
+            if name.is_empty() {
+                continue;
+            }
+            let start = match (svc["start"].as_u64().unwrap_or(3), svc["delayed"].as_bool().unwrap_or(false)) {
+                (2, true) => "delayed-auto",
+                (2, false) => "auto",
+                (4, _) => "disabled",
+                _ => "demand",
+            };
+            run("sc", &["config", name, "start=", start]);
+            if svc["running"].as_bool().unwrap_or(false) {
+                run("sc", &["start", name]);
+            }
+        }
+        for t in b["tasks"].as_array().into_iter().flatten() {
+            if t["enabled"].as_bool().unwrap_or(true) {
+                run("schtasks", &["/Change", "/TN", t["name"].as_str().unwrap_or_default(), "/ENABLE"]);
+            }
+        }
+        let _ = std::fs::remove_file(&f);
+    } else {
+        for svc in acer_services() {
+            run("sc", &["config", &svc, "start=", "demand"]);
+        }
+        for t in ACER_TASKS {
+            run("schtasks", &["/Change", "/TN", t, "/ENABLE"]);
+        }
+    }
+}
+
+pub fn remove_program_data() {
+    if let Some(d) = backup_file().parent() {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+pub fn remove_firewall_rule() {
+    run("netsh", &["advfirewall", "firewall", "delete", "rule", "name=Pulse phone remote"]);
+}
+
+/// File name (lower case) of the app whose window is in front, e.g. "valorant.exe".
+/// Process id of the window in front.
+pub fn foreground_pid() -> u32 {
+    unsafe {
+        let h = GetForegroundWindow();
+        let mut pid = 0u32;
+        if !h.is_invalid() {
+            GetWindowThreadProcessId(h, Some(&mut pid));
+        }
+        pid
+    }
+}
+
+pub fn foreground_exe() -> Option<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::*;
+    unsafe {
+        let h = GetForegroundWindow();
+        if h.is_invalid() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid == 0 {
+            return None;
+        }
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(p);
+        if !ok {
+            return None;
+        }
+        let path = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
+        path.file_name().map(|n| n.to_string_lossy().to_lowercase())
+    }
+}
+
+/// Windows' own shell processes: never offered as apps to make a profile for.
+pub fn is_shell_exe(exe: &str) -> bool {
+    matches!(
+        exe,
+        "" | "explorer.exe"
+            | "searchhost.exe"
+            | "searchapp.exe"
+            | "startmenuexperiencehost.exe"
+            | "shellexperiencehost.exe"
+            | "shellhost.exe"
+            | "textinputhost.exe"
+            | "applicationframehost.exe"
+            | "lockapp.exe"
+            | "systemsettings.exe"
+            | "taskmgr.exe"
+            | "consent.exe"
+            | "pulse.exe"
+    ) || exe.starts_with("pulse")
+}

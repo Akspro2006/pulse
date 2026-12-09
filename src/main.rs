@@ -1,0 +1,2287 @@
+#![recursion_limit = "512"]
+#![windows_subsystem = "windows"]
+
+mod acpi;
+mod actions;
+mod audio;
+mod core;
+mod fps;
+mod fx;
+mod glow;
+mod hw;
+mod insights;
+mod keys;
+mod media;
+mod model;
+mod notify;
+mod phone;
+mod remote;
+mod settings;
+mod setup;
+mod stats;
+mod sys;
+
+use crate::core::{Cmd, Shared, Telemetry};
+use crate::hw::{FanMode, Profile};
+use crate::settings::{AppRule, Effect, Settings};
+use slint::winit_030::WinitWindowAccessor;
+use slint::{Color, ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::io::Write;
+use std::rc::Rc;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+slint::include_modules!();
+
+// ---------------------------------------------------------------------- logging
+pub fn log(msg: &str) {
+    let path = settings::dir().join("pulse.log");
+    if std::fs::metadata(&path).map(|m| m.len() > 512 * 1024).unwrap_or(false) {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        let _ = writeln!(f, "[{t}] {msg}");
+    }
+}
+
+// ---------------------------------------------------------------------- history / graphs
+const HIST: usize = 90;
+const GW: f32 = 520.0;
+const GH: f32 = 150.0;
+
+#[derive(Default)]
+struct History {
+    cpu_t: VecDeque<f32>,
+    cpu_l: VecDeque<f32>,
+    gpu_t: VecDeque<f32>,
+    gpu_l: VecDeque<f32>,
+}
+
+impl History {
+    fn push(&mut self, t: &Telemetry) {
+        let (cl, gl) = t.stats.map(|s| (s.cpu_load, s.gpu_load)).unwrap_or((
+            self.cpu_l.back().copied().unwrap_or(0.0),
+            self.gpu_l.back().copied().unwrap_or(0.0),
+        ));
+        for (q, v) in [(&mut self.cpu_t, t.sensors.cpu_temp), (&mut self.cpu_l, cl), (&mut self.gpu_t, t.sensors.gpu_temp), (&mut self.gpu_l, gl)] {
+            q.push_back(v);
+            if q.len() > HIST {
+                q.pop_front();
+            }
+        }
+    }
+}
+
+/// Polyline (and closed fill) in a GW x GH box; newest sample on the right.
+fn graph_path(q: &VecDeque<f32>, lo: f32, hi: f32, closed: bool) -> SharedString {
+    if q.len() < 2 {
+        return SharedString::default();
+    }
+    let step = GW / (HIST - 1) as f32;
+    let x0 = GW - step * (q.len() - 1) as f32;
+    let mut s = String::with_capacity(q.len() * 16);
+    for (i, v) in q.iter().enumerate() {
+        let y = GH - ((v - lo) / (hi - lo)).clamp(0.0, 1.0) * (GH - 6.0) - 3.0;
+        s += &format!("{} {:.1} {:.1} ", if i == 0 { "M" } else { "L" }, x0 + step * i as f32, y);
+    }
+    if closed {
+        s += &format!("L {GW:.1} {GH:.1} L {x0:.1} {GH:.1} Z");
+    }
+    s.into()
+}
+
+fn min_max(q: &VecDeque<f32>) -> (f32, f32) {
+    let it = q.iter().copied().filter(|v| *v > 0.0);
+    (it.clone().fold(f32::MAX, f32::min).min(999.0), it.fold(0.0, f32::max))
+}
+
+// ---------------------------------------------------------------------- keyboard layout
+fn key_layout() -> Vec<KeyCap> {
+    let mut keys = Vec::new();
+    let zone = |x: f32| if x >= 15.1 { 3 } else { ((x / 5.0) as i32).min(2) };
+    let mut row = |y: f32, h: f32, widths: &[f32], start: f32| {
+        let mut x = start;
+        for w in widths {
+            keys.push(KeyCap { x, y, w: *w, h, zone: zone(x + w / 2.0) });
+            x += w;
+        }
+    };
+    row(0.0, 0.75, &[1.0; 15], 0.0);
+    row(0.0, 0.75, &[1.0; 4], 15.25);
+    row(0.8, 1.0, &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0], 0.0);
+    row(0.8, 1.0, &[1.0; 4], 15.25);
+    row(1.8, 1.0, &[1.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.5], 0.0);
+    row(1.8, 1.0, &[1.0; 3], 15.25);
+    row(1.8, 2.0, &[1.0], 18.25);
+    row(2.8, 1.0, &[1.75, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.25], 0.0);
+    row(2.8, 1.0, &[1.0; 3], 15.25);
+    row(3.8, 1.0, &[2.25, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.75, 1.0], 0.0);
+    row(3.8, 1.0, &[1.0; 3], 15.25);
+    row(3.8, 2.0, &[1.0], 18.25);
+    row(4.8, 1.0, &[1.0, 1.0, 1.0, 1.0, 6.0, 1.0, 1.0, 1.0, 1.0, 1.0], 0.0);
+    row(4.8, 1.0, &[2.0, 1.0], 15.25);
+    keys
+}
+
+// ---------------------------------------------------------------------- colours
+fn rgb(c: [u8; 3]) -> Color {
+    Color::from_rgb_u8(c[0], c[1], c[2])
+}
+fn from_color(c: Color) -> [u8; 3] {
+    [c.red(), c.green(), c.blue()]
+}
+
+/// UI accent: the keyboard's current colour, made vivid enough to read.
+fn accent_for(s: &Settings, zones: &glow::Zones) -> [f32; 3] {
+    let l = &s.lighting;
+    let src: Vec<[u8; 3]> = match l.effect {
+        Effect::Static => (0..4).filter(|z| l.zone_on[*z]).map(|z| l.zone_colors[z]).collect(),
+        Effect::Breathing | Effect::Shifting | Effect::Zoom => vec![l.color],
+        Effect::ScreenGlow | Effect::Thermal | Effect::Audio | Effect::AlbumArt => zones.iter().copied().filter(|c| c.iter().any(|v| *v > 24)).collect(),
+        _ => vec![],
+    };
+    if src.is_empty() {
+        return [1.0, 0.2, 0.345];
+    }
+    let mut avg = [0f32; 3];
+    for c in &src {
+        for i in 0..3 {
+            avg[i] += c[i] as f32 / 255.0 / src.len() as f32;
+        }
+    }
+    let m = avg[0].max(avg[1]).max(avg[2]).max(1e-3);
+    let (h, s, _) = glow::rgb_to_hsv([avg[0] / m, avg[1] / m, avg[2] / m]);
+    if s < 0.15 { glow::hsv_to_rgb(0.62, 0.35, 1.0) } else { glow::hsv_to_rgb(h, s.max(0.6), 1.0) }
+}
+
+/// Tray icon: a heartbeat line on a night-blue tile; each quarter of the line takes the
+/// colour of the keyboard zone under it, so the icon shows the lighting at a glance.
+/// Drawn with signed distances, so the edges are anti-aliased without supersampling.
+pub fn pulse_icon(n: u32, cols: [[u8; 3]; 4]) -> Vec<[u8; 4]> {
+    // the line, in 0..1 tile coordinates
+    const PTS: [(f32, f32); 7] = [(0.12, 0.57), (0.31, 0.57), (0.41, 0.22), (0.53, 0.80), (0.61, 0.48), (0.67, 0.57), (0.88, 0.57)];
+    let lift = |c: [u8; 3]| -> [f32; 3] {
+        let m = c[0].max(c[1]).max(c[2]) as f32;
+        if m < 40.0 {
+            [131.0, 145.0, 174.0] // zone off: haze
+        } else {
+            let k = 255.0 / m;
+            [c[0] as f32 * k, c[1] as f32 * k, c[2] as f32 * k]
+        }
+    };
+    let zc: Vec<[f32; 3]> = cols.iter().map(|c| lift(*c)).collect();
+    let nf = n as f32;
+    let px = 1.0 / nf; // one pixel in tile units
+    let half_w = 0.075_f32.max(1.3 * px);
+    let radius = 0.24;
+    let mut out = vec![[0u8; 4]; (n * n) as usize];
+    for y in 0..n {
+        for x in 0..n {
+            let (u, v) = ((x as f32 + 0.5) / nf, (y as f32 + 0.5) / nf);
+            // rounded tile
+            let (qx, qy) = ((u - 0.5).abs() - (0.5 - radius), (v - 0.5).abs() - (0.5 - radius));
+            let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - radius;
+            let tile_a = (0.5 - outside / px).clamp(0.0, 1.0);
+            if tile_a <= 0.0 {
+                continue;
+            }
+            let mut col = [12.0f32, 19.0, 34.0];
+            // hairline edge so the tile holds on a dark taskbar
+            let edge = (1.0 - (outside / px + 1.0).abs()).clamp(0.0, 1.0) * 0.8;
+            for i in 0..3 {
+                col[i] += ([42.0, 58.0, 92.0][i] - col[i]) * edge;
+            }
+            // distance to the line
+            let mut d = f32::MAX;
+            for w in PTS.windows(2) {
+                let ((ax, ay), (bx, by)) = (w[0], w[1]);
+                let (dx, dy) = (bx - ax, by - ay);
+                let t = (((u - ax) * dx + (v - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                d = d.min(((u - ax - t * dx).powi(2) + (v - ay - t * dy).powi(2)).sqrt());
+            }
+            // colour along the line: a smooth blend through the four zones
+            let f = ((u - 0.12) / 0.76).clamp(0.0, 1.0) * 3.0;
+            let (i0, k) = ((f.floor() as usize).min(2), f - f.floor().min(2.0));
+            let lc: [f32; 3] = std::array::from_fn(|c| zc[i0][c] + (zc[i0 + 1][c] - zc[i0][c]) * k);
+            let glow = (1.0 - (d - half_w) / (3.0 * px).max(0.06)).clamp(0.0, 1.0) * if n <= 24 { 0.12 } else { 0.28 };
+            let stroke = (0.5 - (d - half_w) / px).clamp(0.0, 1.0);
+            let a = (glow + stroke * (1.0 - glow)).min(1.0);
+            for c in 0..3 {
+                col[c] += (lc[c] - col[c]) * a;
+            }
+            // a touch of white in the core keeps dark colours readable
+            let core = (0.5 - (d - half_w * 0.35) / px).clamp(0.0, 1.0) * 0.25;
+            for c in 0..3 {
+                col[c] += (255.0 - col[c]) * core;
+            }
+            out[(y * n + x) as usize] = [col[0] as u8, col[1] as u8, col[2] as u8, (tile_a * 255.0) as u8];
+        }
+    }
+    out
+}
+
+fn tray_image(cols: [[u8; 3]; 4]) -> slint::Image {
+    let n = 32u32;
+    let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(n, n);
+    for (p, q) in buf.make_mut_slice().iter_mut().zip(pulse_icon(n, cols)) {
+        *p = Rgba8Pixel { r: q[0], g: q[1], b: q[2], a: q[3] };
+    }
+    slint::Image::from_rgba8(buf)
+}
+
+fn rainbow4() -> [[u8; 3]; 4] {
+    [[255, 40, 60], [255, 200, 30], [40, 220, 120], [60, 110, 255]]
+}
+
+// ---------------------------------------------------------------------- app state (UI thread)
+struct App {
+    ui: Option<AppWindow>,
+    tray: Tray,
+    sh: Arc<Shared>,
+    tx: Sender<Cmd>,
+    last: Telemetry,
+    hist: History,
+    keys: ModelRc<KeyCap>,
+    anim: Timer,
+    accent_timer: Timer,
+    toast_timer: Timer,
+    accent_cur: [f32; 3],
+    accent_from: [f32; 3],
+    accent_to: [f32; 3],
+    accent_t0: Instant,
+    angles: (f32, f32),
+    anim_last: Instant,
+    clock: f32,
+    drag: Option<((i32, i32), (i32, i32))>,
+    last_launch: Instant,
+    learn_until: Option<Instant>,
+    nitro_state: String,
+    tray_cols: [[u8; 3]; 4],
+    /// cpu temp, gpu temp, cpu load, gpu load as drawn (eased towards the latest readings)
+    shown: [f32; 4],
+    overlay: Option<Overlay>,
+    /// hides the overlay again after a temperature alert brought it up
+    overlay_timer: Timer,
+    alert_text: String,
+    /// apps seen in front lately, offered for game profiles
+    recent: Vec<String>,
+    /// phone remote server, while switched on
+    remote: Option<remote::Remote>,
+    /// session reports, cooling health, alerts for the phone
+    insights: insights::Insights,
+    last_tick: Instant,
+    /// frame rate of the app in front, and the last ten seconds' frame times
+    fps: Option<f32>,
+    fps_hist: VecDeque<Vec<u32>>,
+    /// game boost: heavy apps found, and memory in use before closing them
+    boost: Vec<actions::Heavy>,
+    boost_scanning: bool,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f)))
+}
+
+impl App {
+    fn settings(&self) -> Settings {
+        self.sh.settings.lock().unwrap().clone()
+    }
+    fn edit(&self, f: impl FnOnce(&mut Settings)) {
+        let mut s = self.sh.settings.lock().unwrap();
+        f(&mut s);
+        s.save();
+    }
+    fn toast(&self, msg: &str) {
+        if let Some(ui) = &self.ui {
+            let s = ui.global::<S>();
+            s.set_toast(msg.into());
+            s.set_toast_shown(true);
+            let w = ui.as_weak();
+            self.toast_timer.start(TimerMode::SingleShot, Duration::from_millis(2400), move || {
+                if let Some(ui) = w.upgrade() {
+                    ui.global::<S>().set_toast_shown(false);
+                }
+            });
+        }
+    }
+    fn refresh_tray(&mut self) {
+        let s = self.settings();
+        self.tray.set_profile(profile_idx(s.profile));
+        self.tray.set_fan(fan_ui(&s));
+        self.tray.set_effect(s.lighting.effect.index());
+        let cols = match s.lighting.effect {
+            Effect::Static => std::array::from_fn(|z| if s.lighting.zone_on[z] { s.lighting.zone_colors[z] } else { [0; 3] }),
+            Effect::ScreenGlow | Effect::Thermal | Effect::Audio | Effect::AlbumArt => self.last.zones,
+            Effect::Breathing | Effect::Shifting | Effect::Zoom => [s.lighting.color; 4],
+            _ => rainbow4(),
+        };
+        let changed = (0..4).any(|z| (0..3).any(|i| (cols[z][i] as i32 - self.tray_cols[z][i] as i32).abs() > 10));
+        if changed {
+            self.tray_cols = cols;
+            self.tray.set_tray_image(tray_image(cols));
+        }
+    }
+    fn retarget_accent(&mut self) {
+        let to = accent_for(&self.settings(), &self.last.zones);
+        if (0..3).any(|i| (to[i] - self.accent_to[i]).abs() > 0.02) {
+            self.accent_from = self.accent_cur;
+            self.accent_to = to;
+            self.accent_t0 = Instant::now();
+            if self.ui.is_some() {
+                self.accent_timer.start(TimerMode::Repeated, Duration::from_millis(33), || {
+                    with_app(|a| a.step_accent());
+                });
+            } else {
+                self.accent_cur = to;
+            }
+        }
+    }
+    fn step_accent(&mut self) {
+        let t = (self.accent_t0.elapsed().as_secs_f32() / 0.8).min(1.0);
+        let e = 1.0 - (1.0 - t).powi(3);
+        for i in 0..3 {
+            self.accent_cur[i] = self.accent_from[i] + (self.accent_to[i] - self.accent_from[i]) * e;
+        }
+        if let Some(ui) = &self.ui {
+            ui.global::<S>().set_accent(fcolor(self.accent_cur));
+        }
+        if t >= 1.0 {
+            self.accent_timer.stop();
+        }
+    }
+}
+
+fn fcolor(c: [f32; 3]) -> Color {
+    Color::from_rgb_f32(c[0], c[1], c[2])
+}
+fn profile_idx(p: Profile) -> i32 {
+    match p {
+        Profile::Quiet => 0,
+        Profile::Balanced => 1,
+        Profile::Performance => 2,
+    }
+}
+fn profile_from(i: i32) -> Profile {
+    [Profile::Quiet, Profile::Balanced, Profile::Performance][i.clamp(0, 2) as usize]
+}
+fn fan_idx(m: FanMode) -> i32 {
+    match m {
+        FanMode::Auto => 0,
+        FanMode::Max => 1,
+        FanMode::Custom => 2,
+    }
+}
+/// Fan mode as the UI shows it: Custom with the curve switched on is "Curve" (3).
+fn fan_ui(st: &Settings) -> i32 {
+    if st.fan_mode == FanMode::Custom && st.fan_curve { 3 } else { fan_idx(st.fan_mode) }
+}
+fn fan_from(i: i32) -> FanMode {
+    [FanMode::Auto, FanMode::Max, FanMode::Custom][i.clamp(0, 2) as usize]
+}
+
+fn key_name(vk: u32, scan: u32) -> String {
+    match vk {
+        0 => "Not set".into(),
+        0x2C => format!("Print-code key (scan {scan:#04x})"),
+        _ => format!("Key {vk:#04x} (scan {scan:#04x})"),
+    }
+}
+
+fn launch_desc(st: &Settings) -> String {
+    let hw = (!st.launch_hw.is_empty()).then(|| {
+        if matches!(st.launch_hw.as_slice(), [0x07, 0x05] | [0x07, 0x04]) {
+            format!("the {} key", model::get().acer_app)
+        } else {
+            format!("Acer key {}", st.launch_hw.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "))
+        }
+    });
+    match (hw, st.launch_vk) {
+        (Some(h), 0) => h,
+        (Some(h), 0x2C) => format!("{h} + print-code key"),
+        (Some(h), vk) => format!("{h} + key {vk:#04x}"),
+        (None, vk) => key_name(vk, st.launch_scan),
+    }
+}
+
+fn nitro_state_text(replace: bool, installed: bool, disabled: bool) -> String {
+    let app = model::get().acer_app;
+    match (replace, installed, disabled) {
+        (true, false, _) => format!("The {app} key opens Pulse."),
+        (true, true, true) => format!("The {app} key opens Pulse, and {app} is switched off."),
+        (true, true, false) => format!("Switching {app} off. This needs Pulse to run as administrator."),
+        (false, _, _) => format!("Turn on to make the {app} key open Pulse and switch {app} off."),
+    }
+}
+
+/// NitroSense key, from any source. Debounced: the key can arrive both as a firmware event
+/// and as a key press, which must not open and immediately close the window.
+fn launch_pressed() {
+    let go = with_app(|a| {
+        if a.last_launch.elapsed() < Duration::from_millis(700) {
+            return false;
+        }
+        a.last_launch = Instant::now();
+        true
+    })
+    .unwrap_or(false);
+    if go {
+        toggle_window();
+    }
+}
+
+fn cursor_pos() -> (i32, i32) {
+    let mut p = windows::Win32::Foundation::POINT::default();
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p);
+    }
+    (p.x, p.y)
+}
+
+// ---------------------------------------------------------------------- telemetry -> UI
+fn push_telemetry(ui: &AppWindow, t: &Telemetry, h: &History) {
+    let s = ui.global::<S>();
+    // cpu/gpu temperature and load are eased towards these values by the animation clock
+    s.set_sys_temp(t.sensors.sys_temp);
+    s.set_cpu_rpm(t.sensors.cpu_rpm as i32);
+    s.set_gpu_rpm(t.sensors.gpu_rpm as i32);
+    if let Some(st) = t.stats {
+        s.set_cpu_mhz(st.cpu_mhz);
+        s.set_gpu_mhz(st.gpu_mhz.unwrap_or(-1.0));
+        s.set_ram_used(st.ram_used_gb);
+        s.set_ram_total(st.ram_total_gb);
+    }
+    s.set_battery(t.power.battery_pct);
+    s.set_on_ac(t.power.on_ac);
+    s.set_charging(t.power.charging);
+    s.set_guard_active(t.guard_active);
+    s.set_kb_idle_off(t.kb_idle_off);
+    s.set_effective_profile(profile_idx(t.effective_profile));
+    s.set_live_zones(ModelRc::new(VecModel::from(t.zones.iter().map(|c| rgb(*c)).collect::<Vec<_>>())));
+    s.set_cpu_temp_path(graph_path(&h.cpu_t, 20.0, 100.0, false));
+    s.set_cpu_temp_fill(graph_path(&h.cpu_t, 20.0, 100.0, true));
+    s.set_cpu_load_path(graph_path(&h.cpu_l, 0.0, 100.0, false));
+    s.set_gpu_temp_path(graph_path(&h.gpu_t, 20.0, 100.0, false));
+    s.set_gpu_temp_fill(graph_path(&h.gpu_t, 20.0, 100.0, true));
+    s.set_gpu_load_path(graph_path(&h.gpu_l, 0.0, 100.0, false));
+    let (a, b) = min_max(&h.cpu_t);
+    s.set_cpu_min(a);
+    s.set_cpu_max(b);
+    let (a, b) = min_max(&h.gpu_t);
+    s.set_gpu_min(a);
+    s.set_gpu_max(b);
+    if let Some(e) = &t.hw_error {
+        s.set_hw_error(e.into());
+    }
+}
+
+fn targets(t: &Telemetry) -> [f32; 4] {
+    let (cl, gl) = t.stats.map(|s| (s.cpu_load, s.gpu_load)).unwrap_or((0.0, 0.0));
+    [t.sensors.cpu_temp, t.sensors.gpu_temp, cl, gl]
+}
+
+fn set_shown(ui: &AppWindow, v: [f32; 4]) {
+    let s = ui.global::<S>();
+    s.set_cpu_temp(v[0]);
+    s.set_gpu_temp(v[1]);
+    s.set_cpu_load(v[2]);
+    s.set_gpu_load(v[3]);
+}
+
+fn on_telemetry(t: Telemetry) {
+    with_app(|a| {
+        a.hist.push(&t);
+        // frame rate of the app in front
+        let sample = fps::take(sys::foreground_pid());
+        let demo_fps = settings::NO_SAVE.load(std::sync::atomic::Ordering::Relaxed).then_some(a.fps).flatten();
+        a.fps = sample.as_ref().map(|f| f.fps).or(demo_fps);
+        match &sample {
+            Some(f) => {
+                a.fps_hist.push_back(f.hist.clone());
+                if a.fps_hist.len() > 10 {
+                    a.fps_hist.pop_front();
+                }
+            }
+            None => a.fps_hist.clear(),
+        }
+        // game boost: offer to free memory when a game profile comes on
+        let rule_started = t.rule.is_some() && a.last.rule.is_none();
+        if rule_started && !sys::is_shell_exe(&t.fg_exe) {
+            boost_scan(a, true);
+        }
+        // session reports, cooling health, low battery
+        let st = a.settings();
+        let dt = a.last_tick.elapsed().as_secs().clamp(1, 10) as u32;
+        a.last_tick = Instant::now();
+        if let Some(rep) = a.insights.tick(&t, sample.as_ref(), |exe| st.app_rules.iter().any(|r| r.exe == exe), st.fahrenheit, dt) {
+            a.toast(&format!("Session report ready: {}, {} min", insights::pretty(&rep.exe), (rep.secs + 30) / 60));
+        }
+        // apps seen in front, for adding game profiles
+        let fg = t.fg_exe.clone();
+        if !sys::is_shell_exe(&fg) && a.recent.first() != Some(&fg) && !a.settings().app_rules.iter().any(|r| r.exe == fg) {
+            a.recent.retain(|r| r != &fg);
+            a.recent.insert(0, fg);
+            a.recent.truncate(4);
+            push_recent(a);
+        }
+        if let Some(ui) = &a.ui {
+            let s = ui.global::<S>();
+            s.set_active_rule(t.rule.clone().unwrap_or_default().into());
+            let m = media::now();
+            let title = if m.artist.is_empty() { m.title.clone() } else { format!("{}, {}", m.title, m.artist) };
+            s.set_media_title(title.into());
+            s.set_media_palette(ModelRc::new(VecModel::from(m.palette.map(|p| p.iter().map(|c| rgb(*c)).collect::<Vec<_>>()).unwrap_or_default())));
+        }
+        if let Some((who, temp)) = &t.alert {
+            let f = a.settings().fahrenheit;
+            let shown = if f { format!("{:.0}°F", temp * 9.0 / 5.0 + 32.0) } else { format!("{temp:.0}°C") };
+            a.alert_text = format!("{who} at {shown}");
+            a.insights.event("hot", format!("{who} at {shown}"), "Pulse flashed the keyboard red. Check the fans or switch to Max.".into());
+            a.toast(&format!("Hot: {}", a.alert_text));
+            // bring the overlay up for a while, even if it is switched off
+            show_overlay(a);
+            a.overlay_timer.start(TimerMode::SingleShot, Duration::from_secs(12), || {
+                with_app(|a| {
+                    a.alert_text.clear();
+                    if a.settings().overlay_on {
+                        push_overlay(a);
+                    } else {
+                        hide_overlay(a);
+                    }
+                });
+            });
+        }
+        a.last = t;
+        push_overlay(a);
+        phone::push(a);
+        a.refresh_tray();
+        a.retarget_accent();
+        if let Some(ui) = &a.ui {
+            push_telemetry(ui, &a.last, &a.hist);
+        }
+    });
+}
+
+fn fill_settings(ui: &AppWindow, st: &Settings) {
+    let s = ui.global::<S>();
+    let l = &st.lighting;
+    s.set_fan_mode(fan_ui(st));
+    s.set_fan_cpu(st.fan_cpu as f32);
+    s.set_fan_gpu(st.fan_gpu as f32);
+    s.set_fan_guard(st.fan_guard);
+    s.set_profile(profile_idx(st.profile));
+    s.set_sync_power(st.sync_windows_power);
+    s.set_effect(l.effect.index());
+    s.set_zone_colors(ModelRc::new(VecModel::from(l.zone_colors.iter().map(|c| rgb(*c)).collect::<Vec<_>>())));
+    s.set_zone_on(ModelRc::new(VecModel::from(l.zone_on.to_vec())));
+    s.set_fx_color(rgb(l.color));
+    s.set_speed(l.speed as f32);
+    s.set_direction(l.direction as i32);
+    s.set_brightness(l.brightness as f32);
+    s.set_recent(ModelRc::new(VecModel::from(l.recent.iter().map(|c| rgb(*c)).collect::<Vec<_>>())));
+    s.set_glow_single(l.glow.single);
+    s.set_glow_reaction(l.glow.reaction as i32);
+    s.set_glow_punch(l.glow.punch as i32);
+    s.set_glow_keep_lit(l.glow.keep_lit);
+    s.set_glow_mirror(l.glow.mirror);
+    s.set_audio_style(l.glow.audio_style as i32);
+    s.set_audio_sens(l.glow.audio_sens as i32);
+    s.set_audio_idle(l.glow.audio_idle);
+    s.set_thermal_mode(l.glow.thermal_mode as i32);
+    s.set_thermal_lo(l.glow.thermal_lo as i32);
+    s.set_thermal_hi(l.glow.thermal_hi as i32);
+    s.set_thermal_breathe(l.glow.thermal_breathe);
+    s.set_presets(ModelRc::new(VecModel::from(st.presets.iter().map(|p| SharedString::from(p.name.as_str())).collect::<Vec<_>>())));
+    s.set_fahrenheit(st.fahrenheit);
+    s.set_win_keys(!st.block_win_keys);
+    s.set_backlight_timeout(st.backlight_timeout);
+    s.set_launch_block(st.launch_block);
+    s.set_launch_key(launch_desc(st).into());
+    s.set_replace_nitro(st.replace_nitrosense);
+    s.set_curve_cpu(ModelRc::new(VecModel::from(st.curve_cpu.iter().map(|v| *v as f32).collect::<Vec<_>>())));
+    s.set_curve_gpu(ModelRc::new(VecModel::from(st.curve_gpu.iter().map(|v| *v as f32).collect::<Vec<_>>())));
+    s.set_rules(rules_model(st));
+    s.set_alert_on(st.alert_on);
+    s.set_alert_temp(st.alert_temp as i32);
+    s.set_notify_flash(st.notify_flash);
+    s.set_notify_color(rgb(st.notify_color));
+    s.set_overlay_on(st.overlay_on);
+}
+
+fn rules_model(st: &Settings) -> ModelRc<Rule> {
+    ModelRc::new(VecModel::from(
+        st.app_rules
+            .iter()
+            .map(|r| Rule { exe: r.exe.clone().into(), profile: r.profile as i32, fan: r.fan as i32, effect: r.effect as i32, preset: r.preset.clone().into() })
+            .collect::<Vec<_>>(),
+    ))
+}
+
+fn push_recent(a: &App) {
+    if let Some(ui) = &a.ui {
+        ui.global::<S>().set_recent_apps(ModelRc::new(VecModel::from(a.recent.iter().map(|r| SharedString::from(r.as_str())).collect::<Vec<_>>())));
+    }
+}
+
+fn rules_edited(a: &mut App) {
+    let st = a.settings();
+    a.recent.retain(|r| !st.app_rules.iter().any(|x| &x.exe == r));
+    if let Some(ui) = &a.ui {
+        ui.global::<S>().set_rules(rules_model(&st));
+    }
+    push_recent(a);
+    let _ = a.tx.send(Cmd::RulesChanged);
+}
+
+// ---------------------------------------------------------------------- in-game overlay
+/// Set while the overlay's native window is being created, so the window-attributes hook
+/// makes it a window that never takes focus and stays off the taskbar.
+static OVERLAY_NEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn tell_core_visible(a: &App) {
+    let _ = a.tx.send(Cmd::Visible(a.ui.is_some() || a.overlay.is_some()));
+}
+
+fn push_overlay(a: &App) {
+    let Some(o) = &a.overlay else { return };
+    let t = &a.last;
+    o.set_cpu_temp(t.sensors.cpu_temp);
+    o.set_gpu_temp(t.sensors.gpu_temp);
+    if let Some(st) = t.stats {
+        o.set_cpu_load(st.cpu_load);
+        o.set_gpu_load(st.gpu_load);
+    }
+    o.set_cpu_rpm(t.sensors.cpu_rpm as i32);
+    o.set_gpu_rpm(t.sensors.gpu_rpm as i32);
+    o.set_mode(profile_idx(t.effective_profile));
+    o.set_fahrenheit(a.settings().fahrenheit);
+    o.set_alert(a.alert_text.clone().into());
+    o.set_fps(a.fps.map(|f| f.round() as i32).unwrap_or(-1));
+    o.set_fps_low(fps_low(a).map(|f| f.round() as i32).unwrap_or(-1));
+}
+
+/// 1 % low frame rate over the last ten seconds.
+pub(crate) fn fps_low(a: &App) -> Option<f32> {
+    let mut sum = vec![0u32; fps::BUCKETS];
+    for h in &a.fps_hist {
+        for (s, v) in sum.iter_mut().zip(h) {
+            *s += v;
+        }
+    }
+    fps::low_1pct(&sum)
+}
+
+/// Looks for heavy background apps (on a worker thread). `offer`: tell the person if there's
+/// a lot to gain, as a game has just started.
+pub(crate) fn boost_scan(a: &mut App, offer: bool) {
+    if a.boost_scanning || settings::NO_SAVE.load(std::sync::atomic::Ordering::Relaxed) {
+        return; // demo runs keep their sample list
+    }
+    a.boost_scanning = true;
+    let st = a.settings();
+    let mut skip: Vec<String> = st.app_rules.iter().map(|r| r.exe.clone()).collect();
+    skip.extend(st.boost_keep.iter().cloned());
+    skip.push(a.last.fg_exe.clone());
+    std::thread::spawn(move || {
+        let found = actions::heavy_apps(&skip);
+        let _ = slint::invoke_from_event_loop(move || {
+            with_app(|a| {
+                a.boost_scanning = false;
+                let mb: u32 = found.iter().map(|h| h.mb).sum();
+                if offer && mb >= 800 {
+                    let gb = mb as f32 / 1024.0;
+                    a.insights.event("boost", format!("Game boost: {gb:.1} GB to free"),
+                        format!("{} apps are open in the background. Close them from Automate on your phone.", found.len()));
+                    a.toast(&format!("Game boost: {} background apps use {gb:.1} GB", found.len()));
+                }
+                a.boost = found;
+                if let Some(ui) = &a.ui {
+                    push_boost(ui, &a.boost);
+                }
+                phone::push(a);
+            });
+        });
+    });
+}
+
+pub(crate) fn boost_keep(a: &mut App, exe: &str) {
+    let exe = exe.to_string();
+    a.edit(|st| {
+        if !st.boost_keep.contains(&exe) {
+            st.boost_keep.push(exe.clone());
+        }
+    });
+    a.boost.retain(|h| h.exe != exe);
+    if let Some(ui) = &a.ui {
+        push_boost(ui, &a.boost);
+    }
+    a.toast(&format!("Game boost will leave {} open", insights::pretty(&exe)));
+}
+
+/// Saves the lighting as it is now under `name` (replacing one with that name).
+pub(crate) fn save_preset(a: &mut App, name: &str) {
+    let mut name = name.chars().take(40).collect::<String>();
+    let st = a.settings();
+    if name.is_empty() {
+        let base = match st.lighting.effect {
+            Effect::Static => "Static colours".to_string(),
+            e => format!("{:?}", e).replace("ScreenGlow", "Screen glow").replace("AlbumArt", "Album art"),
+        };
+        name = base.clone();
+        let mut n = 2;
+        while st.presets.iter().any(|p| p.name == name) {
+            name = format!("{base} {n}");
+            n += 1;
+        }
+    }
+    let mut l = st.lighting.clone();
+    l.recent.clear();
+    a.edit(|st| {
+        st.presets.retain(|p| p.name != name);
+        st.presets.push(settings::Preset { name: name.clone(), lighting: l });
+    });
+    if let Some(ui) = &a.ui {
+        fill_settings(ui, &a.settings());
+    }
+    a.toast(&format!("Saved preset {name}"));
+}
+
+pub(crate) fn apply_preset(a: &mut App, name: &str) {
+    let Some(p) = a.settings().presets.into_iter().find(|p| p.name == name) else { return };
+    a.edit(|st| {
+        let recent = std::mem::take(&mut st.lighting.recent);
+        st.lighting = p.lighting.clone();
+        st.lighting.recent = recent;
+    });
+    let _ = a.tx.send(Cmd::ApplyGlowCfg);
+    let _ = a.tx.send(Cmd::ApplyLighting);
+    if let Some(ui) = &a.ui {
+        fill_settings(ui, &a.settings());
+    }
+    a.refresh_tray();
+    a.retarget_accent();
+    a.toast(&format!("{name} lighting"));
+}
+
+fn push_boost(ui: &AppWindow, list: &[actions::Heavy]) {
+    ui.global::<S>().set_boost_busy(false);
+    let s = ui.global::<S>();
+    s.set_boost(ModelRc::new(VecModel::from(
+        list.iter().map(|h| BoostApp { exe: h.exe.clone().into(), name: insights::pretty(&h.exe).into(), mb: h.mb as i32 }).collect::<Vec<_>>(),
+    )));
+}
+
+/// Closes heavy apps (asks them to close), then reports how much memory came back.
+pub(crate) fn boost_close(a: &mut App, exes: Vec<String>) {
+    if exes.is_empty() {
+        return;
+    }
+    if settings::NO_SAVE.load(std::sync::atomic::Ordering::Relaxed) {
+        // demo: never close real apps
+        a.boost.retain(|h| !exes.contains(&h.exe));
+        a.toast(&format!("Demo: would ask {} apps to close", exes.len()));
+        return;
+    }
+    let before = actions::ram_used_mb();
+    let mut asked = 0;
+    for e in &exes {
+        asked += actions::close_app(e);
+    }
+    a.boost.retain(|h| !exes.contains(&h.exe));
+    if let Some(ui) = &a.ui {
+        push_boost(ui, &a.boost);
+    }
+    a.toast(&format!("Asked {} apps to close", exes.len()));
+    if asked > 0 {
+        Timer::single_shot(Duration::from_secs(6), move || {
+            with_app(|a| {
+                let freed = before.saturating_sub(actions::ram_used_mb());
+                let n = exes.len();
+                a.insights.event("boost", format!("Freed {:.1} GB", freed as f32 / 1024.0),
+                    format!("{n} apps closed. Any that asked to save are still waiting on the laptop."));
+                a.toast(&format!("Game boost freed {:.1} GB", freed as f32 / 1024.0));
+                phone::push(a);
+            });
+        });
+    }
+}
+
+fn show_overlay(a: &mut App) {
+    if a.overlay.is_some() {
+        return;
+    }
+    // the attributes hook runs when the window object is made, so flag it around `new`
+    OVERLAY_NEXT.store(true, std::sync::atomic::Ordering::Relaxed);
+    let made = Overlay::new();
+    OVERLAY_NEXT.store(false, std::sync::atomic::Ordering::Relaxed);
+    let Ok(o) = made else { return };
+    a.overlay = Some(o);
+    push_overlay(a);
+    let o = a.overlay.as_ref().unwrap();
+    let _ = o.show();
+    for ms in [20u64, 200, 800] {
+        let w = o.as_weak();
+        Timer::single_shot(Duration::from_millis(ms), move || {
+            if let Some(o) = w.upgrade() {
+                style_overlay(&o);
+            }
+        });
+    }
+    tell_core_visible(a);
+}
+
+fn hide_overlay(a: &mut App) {
+    if let Some(o) = a.overlay.take() {
+        let _ = o.hide();
+        drop(o);
+        tell_core_visible(a);
+        trim_memory();
+    }
+}
+
+/// Click-through, no focus, top-right corner of the screen the app in front is on.
+fn style_overlay(o: &Overlay) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::{COLORREF, HWND};
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let Some(hwnd) = o.window().with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as *mut _)),
+        _ => None,
+    }).flatten() else {
+        return;
+    };
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let want = (ex | (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize) & !(WS_EX_APPWINDOW.0 as isize);
+        if ex != want {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+        }
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let fg = GetForegroundWindow();
+        let mon = MonitorFromWindow(if fg.is_invalid() { hwnd } else { fg }, MONITOR_DEFAULTTOPRIMARY);
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            let sz = o.window().size();
+            let m = (18.0 * o.window().scale_factor()) as i32;
+            let x = mi.rcMonitor.right - sz.width as i32 - m;
+            let y = mi.rcMonitor.top + m;
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+    }
+}
+
+fn toggle_overlay(a: &mut App) {
+    let on = !a.settings().overlay_on;
+    a.edit(|st| st.overlay_on = on);
+    if let Some(ui) = &a.ui {
+        ui.global::<S>().set_overlay_on(on);
+    }
+    if on {
+        a.overlay_timer.stop();
+        show_overlay(a);
+    } else {
+        hide_overlay(a);
+    }
+}
+
+// ---------------------------------------------------------------------- window
+fn hwnd_of(ui: &AppWindow) -> Option<windows::Win32::Foundation::HWND> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    ui.window().with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(windows::Win32::Foundation::HWND(h.hwnd.get() as *mut _)),
+        _ => None,
+    })?
+}
+
+fn style_window(ui: &AppWindow) {
+    use windows::Win32::Graphics::Dwm::*;
+    // DWM won't round a frameless window here and a see-through window costs twice the GPU
+    // work, so the window region itself is cut to the rounded panel's shape.
+    if let Some(hwnd) = hwnd_of(ui) {
+        unsafe {
+            use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+            let sz = ui.window().size();
+            if sz.width == 0 {
+                return;
+            }
+            keep_on_screen(hwnd);
+            let d = (28.0 * ui.window().scale_factor()).round() as i32;
+            let rgn = CreateRoundRectRgn(0, 0, sz.width as i32 + 1, sz.height as i32 + 1, d, d);
+            // the system owns the region from here on
+            let _ = SetWindowRgn(hwnd, Some(rgn), true);
+            let square = DWMWCP_DONOTROUND;
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &square as *const _ as *const _, 4);
+            let no_border: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &no_border as *const _ as *const _, 4);
+            let dark: i32 = 1;
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
+            // same id each time, so calling this again doesn't stack handlers
+            let _ = windows::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(frame_proc), 1, 0);
+        }
+    }
+}
+
+/// The window keeps a caption style (for snapping and the minimise animation) with no caption
+/// area. With a window region, Windows treats it as a classic window and would paint the old
+/// grey title bar over Pulse's content when the window is activated or its title or icon is
+/// set. These messages are handled without that painting.
+unsafe extern "system" fn frame_proc(
+    hwnd: windows::Win32::Foundation::HWND,
+    msg: u32,
+    wp: windows::Win32::Foundation::WPARAM,
+    lp: windows::Win32::Foundation::LPARAM,
+    _id: usize,
+    _data: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::{LPARAM, LRESULT};
+    use windows::Win32::UI::Shell::DefSubclassProc;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        match msg {
+            // -1: change the active state without repainting the frame
+            WM_NCACTIVATE => DefSubclassProc(hwnd, msg, wp, LPARAM(-1)),
+            WM_NCPAINT => LRESULT(0),
+            WM_SETTEXT | WM_SETICON => {
+                // the default handler paints the caption while the window is visible
+                let style = GetWindowLongW(hwnd, GWL_STYLE);
+                SetWindowLongW(hwnd, GWL_STYLE, style & !(WS_VISIBLE.0 as i32));
+                let r = DefSubclassProc(hwnd, msg, wp, lp);
+                SetWindowLongW(hwnd, GWL_STYLE, style);
+                r
+            }
+            _ => DefSubclassProc(hwnd, msg, wp, lp),
+        }
+    }
+}
+
+/// Moves the window back inside the work area of its monitor if any part of it hangs out.
+fn keep_on_screen(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
+    unsafe {
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_err() {
+            return;
+        }
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
+            return;
+        }
+        let wa = mi.rcWork;
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let x = r.left.min(wa.right - w).max(wa.left);
+        let y = r.top.min(wa.bottom - h).max(wa.top);
+        if x != r.left || y != r.top {
+            let _ = SetWindowPos(hwnd, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+}
+
+fn is_foreground(ui: &AppWindow) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    hwnd_of(ui).map(|h| unsafe { GetForegroundWindow() } == h).unwrap_or(false)
+}
+
+fn open_window(a: &mut App) {
+    if let Some(ui) = &a.ui {
+        let _ = ui.show();
+        ui.window().with_winit_window(|w| {
+            w.set_minimized(false);
+            w.focus_window();
+        });
+        return;
+    }
+    let ui = AppWindow::new().expect("create window");
+    let s = ui.global::<S>();
+    let st = a.settings();
+    fill_settings(&ui, &st);
+    s.set_keys(a.keys.clone());
+    s.set_sticky_keys(sys::sticky_keys_enabled());
+    s.set_autostart(sys::autostart_enabled());
+    s.set_accent(fcolor(a.accent_cur));
+    s.set_reduce_motion(!sys::animations_enabled());
+    if let Some(e) = &a.sh.hw_error {
+        s.set_hw_error(e.into());
+    }
+    let m = model::get();
+    s.set_model_name(m.name.clone().into());
+    s.set_kb_kind(m.keyboard.ui());
+    s.set_has_profiles(m.profiles);
+    s.set_acer_app(m.acer_app.into());
+    s.set_version(env!("CARGO_PKG_VERSION").into());
+    s.set_nitro_state(a.nitro_state.clone().into());
+    push_telemetry(&ui, &a.last, &a.hist);
+    a.shown = targets(&a.last);
+    set_shown(&ui, a.shown);
+    wire(&ui);
+    ui.window().on_close_requested(|| {
+        Timer::single_shot(Duration::ZERO, || {
+            with_app(close_window);
+        });
+        slint::CloseRequestResponse::KeepWindowShown
+    });
+    let _ = ui.show();
+    // the native window only exists once the event loop has run, so style it a moment later
+    // (and again in case the first frame came late)
+    for ms in [30u64, 250, 900] {
+        let w = ui.as_weak();
+        Timer::single_shot(Duration::from_millis(ms), move || {
+            if let Some(ui) = w.upgrade() {
+                style_window(&ui);
+            }
+        });
+    }
+    ui.window().with_winit_window(|w| w.focus_window());
+    a.anim_last = Instant::now();
+    a.anim.start(TimerMode::Repeated, Duration::from_millis(33), || {
+        with_app(|a| {
+            let Some(ui) = &a.ui else { return };
+            // nothing to draw while minimised; 2 fps while another window is in front
+            if ui.window().with_winit_window(|w| w.is_minimized().unwrap_or(false)).unwrap_or(false) {
+                return;
+            }
+            let since = a.anim_last.elapsed().as_secs_f32();
+            if since < 0.5 && !is_foreground(ui) {
+                return;
+            }
+            let dt = since.min(1.0);
+            a.anim_last = Instant::now();
+            let s = ui.global::<S>();
+            a.clock += dt;
+            s.set_t(a.clock);
+            // visual spin: ~2 turns per second at 3000 RPM
+            let vis = |rpm: u32| (rpm as f32 * 0.045).min(150.0);
+            a.angles.0 = (a.angles.0 + vis(a.last.sensors.cpu_rpm) * dt) % 360.0;
+            a.angles.1 = (a.angles.1 + vis(a.last.sensors.gpu_rpm) * dt) % 360.0;
+            s.set_cpu_fan_angle(a.angles.0);
+            s.set_gpu_fan_angle(a.angles.1);
+            // ease the readings here, at our own frame rate: a Slint `animate` on values that
+            // change every second would redraw at the display's full refresh rate
+            let goal = targets(&a.last);
+            let k = 1.0 - (-dt * 5.0).exp();
+            let mut moved = false;
+            for i in 0..4 {
+                let d = goal[i] - a.shown[i];
+                if d.abs() > 0.02 {
+                    a.shown[i] += d * k;
+                    moved = true;
+                }
+            }
+            if moved {
+                set_shown(ui, a.shown);
+            }
+        });
+    });
+    a.ui = Some(ui);
+    push_recent(a);
+    phone::fill(a);
+    phone::push(a);
+    tell_core_visible(a);
+}
+
+/// Closing destroys the whole window (renderer, GPU context, textures): the tray keeps ~nothing in memory.
+fn close_window(a: &mut App) {
+    if let Some(ui) = a.ui.take() {
+        let _ = ui.hide();
+        a.anim.stop();
+        a.accent_timer.stop();
+        a.toast_timer.stop();
+        drop(ui);
+        tell_core_visible(a);
+        trim_memory();
+    }
+}
+
+fn trim_memory() {
+    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    unsafe {
+        let _ = EmptyWorkingSet(GetCurrentProcess());
+    }
+}
+
+fn toggle_window() {
+    with_app(|a| {
+        let fg = a.ui.as_ref().map(is_foreground).unwrap_or(false);
+        if fg { close_window(a) } else { open_window(a) }
+    });
+}
+
+fn apply_lighting_from_ui(a: &mut App) {
+    let Some(ui) = &a.ui else { return };
+    let s = ui.global::<S>();
+    let on: Vec<bool> = s.get_zone_on().iter().collect();
+    a.edit(|st| {
+        let l = &mut st.lighting;
+        for z in 0..4 {
+            l.zone_on[z] = on.get(z).copied().unwrap_or(true);
+        }
+        l.speed = s.get_speed().round().clamp(1.0, 9.0) as u8;
+        l.direction = s.get_direction().clamp(1, 2) as u8;
+        l.brightness = s.get_brightness().round().clamp(0.0, 100.0) as u8;
+    });
+    let _ = a.tx.send(Cmd::ApplyLighting);
+    a.refresh_tray();
+    a.retarget_accent();
+}
+
+fn set_effect(a: &mut App, i: i32) {
+    let e = Effect::from_index(i);
+    a.edit(|st| st.lighting.effect = e);
+    if let Some(ui) = &a.ui {
+        ui.global::<S>().set_effect(i);
+    }
+    let _ = a.tx.send(Cmd::ApplyLighting);
+    a.refresh_tray();
+    a.retarget_accent();
+}
+
+fn set_profile(a: &mut App, i: i32) {
+    let p = profile_from(i);
+    a.edit(|st| st.profile = p);
+    if let Some(ui) = &a.ui {
+        ui.global::<S>().set_profile(i);
+    }
+    let _ = a.tx.send(Cmd::ApplyProfile);
+    a.refresh_tray();
+    let msg = if p == Profile::Performance && !a.last.power.on_ac {
+        "Performance unlocks when you plug in the charger".to_string()
+    } else {
+        format!("{} mode", ["Quiet", "Balanced", "Performance"][i.clamp(0, 2) as usize])
+    };
+    a.toast(&msg);
+}
+
+fn set_fan(a: &mut App, i: i32) {
+    a.edit(|st| {
+        st.fan_mode = fan_from(i.min(2));
+        st.fan_curve = i == 3;
+    });
+    if let Some(ui) = &a.ui {
+        ui.global::<S>().set_fan_mode(i);
+    }
+    let _ = a.tx.send(Cmd::ApplyFan);
+    a.refresh_tray();
+    a.toast(["Fans on Auto", "Fans on Max", "Custom fan speeds", "Fans follow your curves"][i.clamp(0, 3) as usize]);
+}
+
+fn wire(ui: &AppWindow) {
+    let s = ui.global::<S>();
+    // Windows' own window dragging runs a modal loop that freezes the UI; move it ourselves.
+    s.on_drag_begin(|| {
+        with_app(|a| {
+            if let Some(ui) = &a.ui {
+                let p = ui.window().position();
+                a.drag = Some((cursor_pos(), (p.x, p.y)));
+            }
+        });
+    });
+    s.on_drag_move(|| {
+        with_app(|a| {
+            if let (Some(ui), Some(((cx, cy), (wx, wy)))) = (&a.ui, a.drag) {
+                let (x, y) = cursor_pos();
+                ui.window().set_position(slint::PhysicalPosition::new(wx + x - cx, wy + y - cy));
+            }
+        });
+    });
+    s.on_drag_end(|| {
+        with_app(|a| a.drag = None);
+    });
+    s.on_replace_nitro_changed(|| {
+        with_app(|a| {
+            let Some(ui) = &a.ui else { return };
+            let on = ui.global::<S>().get_replace_nitro();
+            a.edit(|st| st.replace_nitrosense = on);
+            a.toast(if on { "Switching NitroSense off" } else { "NitroSense restored" });
+            apply_nitrosense(on);
+        });
+    });
+    s.on_minimize(|| {
+        with_app(|a| {
+            if let Some(ui) = &a.ui {
+                ui.window().with_winit_window(|w| w.set_minimized(true));
+            }
+        });
+    });
+    s.on_close(|| {
+        Timer::single_shot(Duration::ZERO, || {
+            with_app(close_window);
+        });
+    });
+    s.on_set_fan_mode(|i| {
+        with_app(|a| set_fan(a, i));
+    });
+    s.on_fan_speeds_done(|| {
+        with_app(|a| {
+            let Some(ui) = &a.ui else { return };
+            let s = ui.global::<S>();
+            let (c, g) = (s.get_fan_cpu().round() as u8, s.get_fan_gpu().round() as u8);
+            a.edit(|st| {
+                st.fan_cpu = c;
+                st.fan_gpu = g;
+            });
+            let _ = a.tx.send(Cmd::ApplyFan);
+        });
+    });
+    s.on_fan_guard_changed(|| {
+        with_app(|a| {
+            let v = a.ui.as_ref().map(|u| u.global::<S>().get_fan_guard()).unwrap_or(true);
+            a.edit(|st| st.fan_guard = v);
+        });
+    });
+    s.on_set_profile(|i| {
+        with_app(|a| set_profile(a, i));
+    });
+    s.on_sync_power_changed(|| {
+        with_app(|a| {
+            let v = a.ui.as_ref().map(|u| u.global::<S>().get_sync_power()).unwrap_or(true);
+            a.edit(|st| st.sync_windows_power = v);
+            let _ = a.tx.send(Cmd::ApplyProfile);
+        });
+    });
+    s.on_set_effect(|i| {
+        with_app(|a| {
+            set_effect(a, i);
+            if Effect::from_index(i) == Effect::ScreenGlow {
+                a.toast("Screen Glow on: your keyboard now follows the screen");
+            }
+        });
+    });
+    s.on_lighting_changed(|| {
+        with_app(apply_lighting_from_ui);
+    });
+    s.on_glow_changed(|| {
+        with_app(|a| {
+            let Some(ui) = &a.ui else { return };
+            let s = ui.global::<S>();
+            a.edit(|st| {
+                let g = &mut st.lighting.glow;
+                g.single = s.get_glow_single();
+                g.reaction = s.get_glow_reaction().clamp(0, 2) as u8;
+                g.punch = s.get_glow_punch().clamp(0, 2) as u8;
+                g.keep_lit = s.get_glow_keep_lit();
+                g.mirror = s.get_glow_mirror();
+                g.audio_style = s.get_audio_style().clamp(0, 2) as u8;
+                g.audio_sens = s.get_audio_sens().clamp(0, 2) as u8;
+                g.audio_idle = s.get_audio_idle();
+                g.thermal_mode = s.get_thermal_mode().clamp(0, 1) as u8;
+                g.thermal_lo = s.get_thermal_lo().clamp(20, 90) as u8;
+                g.thermal_hi = s.get_thermal_hi().clamp(g.thermal_lo as i32 + 10, 105) as u8;
+                g.thermal_breathe = s.get_thermal_breathe();
+            });
+            let _ = a.tx.send(Cmd::ApplyGlowCfg);
+        });
+    });
+    s.on_pick_color(|target, c| {
+        with_app(|a| {
+            let col = from_color(c);
+            a.edit(|st| {
+                let l = &mut st.lighting;
+                match target {
+                    -1 => l.color = col,
+                    4 => l.zone_colors = [col; 4],
+                    z => l.zone_colors[z.clamp(0, 3) as usize] = col,
+                }
+                l.push_recent(col);
+            });
+            if let Some(ui) = &a.ui {
+                fill_settings(ui, &a.settings());
+            }
+            apply_lighting_from_ui(a);
+        });
+    });
+    s.on_settings_changed(|| {
+        with_app(|a| {
+            let Some(ui) = &a.ui else { return };
+            let s = ui.global::<S>();
+            a.edit(|st| {
+                st.fahrenheit = s.get_fahrenheit();
+                st.block_win_keys = !s.get_win_keys();
+                st.backlight_timeout = s.get_backlight_timeout();
+                st.launch_block = s.get_launch_block();
+            });
+            let st = a.settings();
+            keys::BLOCK_WIN.store(st.block_win_keys, std::sync::atomic::Ordering::Relaxed);
+            keys::LAUNCH_BLOCK.store(st.launch_block, std::sync::atomic::Ordering::Relaxed);
+        });
+    });
+    s.on_sticky_changed(|| {
+        with_app(|a| {
+            if let Some(ui) = &a.ui {
+                sys::set_sticky_keys(ui.global::<S>().get_sticky_keys());
+            }
+        });
+    });
+    s.on_autostart_changed(|| {
+        with_app(|a| {
+            let Some(ui) = &a.ui else { return };
+            let want = ui.global::<S>().get_autostart();
+            match sys::set_autostart(want) {
+                Ok(()) => a.toast(if want { "Pulse will start with Windows" } else { "Pulse won't start with Windows" }),
+                Err(e) => {
+                    log(&format!("autostart: {e}"));
+                    ui.global::<S>().set_autostart(!want);
+                    a.toast("Couldn't change start-up setting");
+                }
+            }
+        });
+    });
+    s.on_learn_key(|| {
+        with_app(|a| {
+            keys::LEARNING.store(true, std::sync::atomic::Ordering::Relaxed);
+            a.learn_until = Some(Instant::now() + Duration::from_secs(20));
+            if let Some(ui) = &a.ui {
+                ui.global::<S>().set_learning(true);
+            }
+            a.toast("Press the NitroSense key now");
+        });
+    });
+    s.on_open_audio(|_| sys::launch_app(sys::AUDIO_APPS[0].1));
+    s.on_curve_set(|fan, i, v| {
+        with_app(|a| {
+            let (i, v) = (i.clamp(0, 4) as usize, v.round().clamp(0.0, 100.0) as u8);
+            let mut st = a.sh.settings.lock().unwrap();
+            let c = if fan == 0 { &mut st.curve_cpu } else { &mut st.curve_gpu };
+            c[i] = v;
+            // keep the curve rising: points to the right never sit lower, to the left never higher
+            for j in i + 1..5 {
+                c[j] = c[j].max(v);
+            }
+            for j in 0..i {
+                c[j] = c[j].min(v);
+            }
+            let (cc, gc) = (st.curve_cpu, st.curve_gpu);
+            drop(st);
+            if let Some(ui) = &a.ui {
+                let s = ui.global::<S>();
+                s.set_curve_cpu(ModelRc::new(VecModel::from(cc.iter().map(|v| *v as f32).collect::<Vec<_>>())));
+                s.set_curve_gpu(ModelRc::new(VecModel::from(gc.iter().map(|v| *v as f32).collect::<Vec<_>>())));
+            }
+        });
+    });
+    s.on_curve_done(|| {
+        with_app(|a| {
+            a.edit(|_| {}); // save
+            let _ = a.tx.send(Cmd::ApplyFan);
+        });
+    });
+    s.on_rule_cycle(|i, field| {
+        with_app(|a| {
+            a.edit(|st| {
+                let Some(r) = st.app_rules.get_mut(i as usize) else { return };
+                match field {
+                    0 => r.profile = if r.profile >= 2 { -1 } else { r.profile + 1 },
+                    1 => r.fan = if r.fan >= 3 { -1 } else { r.fan + 1 },
+                    _ => {}
+                }
+            });
+            if field == 2 {
+                // keep -> screen glow -> thermal -> audio -> album art -> wave -> static -> each preset -> keep
+                a.edit(|st| {
+                    let mut order: Vec<(i8, String)> = [-1i8, 6, 7, 8, 9, 3, 0].iter().map(|e| (*e, String::new())).collect();
+                    order.extend(st.presets.iter().map(|p| (-1, p.name.clone())));
+                    let Some(r) = st.app_rules.get_mut(i as usize) else { return };
+                    let at = order.iter().position(|(e, p)| *p == r.preset && (!p.is_empty() || *e == r.effect)).unwrap_or(0);
+                    let (e, p) = order[(at + 1) % order.len()].clone();
+                    r.effect = e;
+                    r.preset = p;
+                });
+            }
+            rules_edited(a);
+        });
+    });
+    s.on_rule_remove(|i| {
+        with_app(|a| {
+            a.edit(|st| {
+                if (i as usize) < st.app_rules.len() {
+                    st.app_rules.remove(i as usize);
+                }
+            });
+            rules_edited(a);
+        });
+    });
+    s.on_rule_add(|exe| {
+        with_app(|a| {
+            let exe = exe.to_string();
+            a.edit(|st| {
+                if !st.app_rules.iter().any(|r| r.exe == exe) {
+                    st.app_rules.push(AppRule { exe: exe.clone(), ..Default::default() });
+                }
+            });
+            rules_edited(a);
+            a.toast(&format!("{exe} gets Performance while it's in front"));
+        });
+    });
+    s.on_automate_changed(|| {
+        with_app(|a| {
+            let Some(ui) = &a.ui else { return };
+            let s = ui.global::<S>();
+            let was = a.settings().overlay_on;
+            let on = s.get_overlay_on();
+            a.edit(|st| {
+                st.alert_on = s.get_alert_on();
+                st.alert_temp = s.get_alert_temp().clamp(70, 100) as u8;
+                st.notify_flash = s.get_notify_flash();
+                st.notify_color = from_color(s.get_notify_color());
+                st.overlay_on = on;
+            });
+            if on && !was {
+                a.overlay_timer.stop();
+                show_overlay(a);
+                a.toast("Overlay on. Ctrl+Alt+O hides it");
+            } else if !on && was {
+                hide_overlay(a);
+            }
+        });
+    });
+    s.on_remote_toggled(|| {
+        with_app(|a| {
+            let Some(ui) = &a.ui else { return };
+            let on = ui.global::<S>().get_remote_on();
+            a.edit(|st| st.remote_on = on);
+            phone::sync(a, settings::NO_SAVE.load(std::sync::atomic::Ordering::Relaxed));
+        });
+    });
+    s.on_remote_new_key(|| {
+        with_app(|a| phone::new_key(a, settings::NO_SAVE.load(std::sync::atomic::Ordering::Relaxed)));
+    });
+    s.on_preset_apply(|i| {
+        with_app(|a| {
+            let name = a.settings().presets.get(i as usize).map(|p| p.name.clone());
+            if let Some(n) = name {
+                apply_preset(a, &n);
+            }
+        });
+    });
+    s.on_preset_save(|name| {
+        with_app(|a| save_preset(a, name.trim()));
+    });
+    s.on_preset_delete(|i| {
+        with_app(|a| {
+            a.edit(|st| {
+                if (i as usize) < st.presets.len() {
+                    st.presets.remove(i as usize);
+                }
+            });
+            if let Some(ui) = &a.ui {
+                fill_settings(ui, &a.settings());
+            }
+        });
+    });
+    s.on_boost_scan(|| {
+        with_app(|a| {
+            if let Some(ui) = &a.ui {
+                ui.global::<S>().set_boost_busy(true);
+            }
+            boost_scan(a, false);
+        });
+    });
+    s.on_boost_close(|exe| {
+        with_app(|a| boost_close(a, vec![exe.to_string()]));
+    });
+    s.on_boost_close_all(|| {
+        with_app(|a| {
+            let all = a.boost.iter().map(|h| h.exe.clone()).collect();
+            boost_close(a, all);
+        });
+    });
+    s.on_boost_keep(|exe| {
+        with_app(|a| boost_keep(a, exe.as_str()));
+    });
+    s.on_hex(|c| format!("#{:02X}{:02X}{:02X}", c.red(), c.green(), c.blue()).into());
+}
+
+fn learned(a: &mut App) {
+    let st = a.settings();
+    if let Some(ui) = &a.ui {
+        let s = ui.global::<S>();
+        s.set_learning(false);
+        s.set_launch_key(launch_desc(&st).into());
+    }
+    a.toast("Got it: that key now opens Pulse");
+}
+
+/// Switches NitroSense off (or back on) in the background, then reports the result in Settings.
+fn apply_nitrosense(replace: bool) {
+    std::thread::spawn(move || {
+        let installed = sys::nitrosense_installed();
+        if installed {
+            if replace {
+                if !sys::nitrosense_disabled() {
+                    sys::disable_nitrosense();
+                    log("NitroSense switched off");
+                }
+            } else if sys::nitrosense_disabled() {
+                sys::restore_nitrosense();
+                log("NitroSense restored");
+            }
+        }
+        let text = nitro_state_text(replace, installed, sys::nitrosense_disabled());
+        let _ = slint::invoke_from_event_loop(move || {
+            with_app(|a| {
+                a.nitro_state = text.clone();
+                if let Some(ui) = &a.ui {
+                    ui.global::<S>().set_nitro_state(text.into());
+                }
+            });
+        });
+    });
+}
+
+// ---------------------------------------------------------------------- single instance
+/// A Pulse started from a different file (an older build, or the build folder while the
+/// installed copy runs) closes the running one and takes over, so a new version always
+/// replaces the old one instead of just showing the old window.
+fn take_over_other_copies() {
+    close_other_pulses(false);
+}
+
+/// Ends every other Pulse process; `same_path_too` also ends ones started from this very file.
+pub(crate) fn close_other_pulses(same_path_too: bool) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::EnumProcesses;
+    use windows::Win32::System::Threading::*;
+    let me = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+    let my_pid = std::process::id();
+    let mut pids = vec![0u32; 4096];
+    let mut used = 0u32;
+    unsafe {
+        if EnumProcesses(pids.as_mut_ptr(), (pids.len() * 4) as u32, &mut used).is_err() {
+            return;
+        }
+    }
+    for &pid in &pids[..(used as usize / 4)] {
+        if pid == 0 || pid == my_pid {
+            continue;
+        }
+        unsafe {
+            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) else { continue };
+            let mut buf = [0u16; 1024];
+            let mut len = buf.len() as u32;
+            if QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len).is_ok() {
+                let path = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
+                let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+                let same = me.as_ref().is_some_and(|m| path.canonicalize().ok().as_ref() == Some(m));
+                if name.starts_with("pulse") && name.ends_with(".exe") && (same_path_too || !same) {
+                    log(&format!("closing the older Pulse running from {}", path.display()));
+                    let _ = TerminateProcess(h, 0);
+                    WaitForSingleObject(h, 3000);
+                }
+            }
+            let _ = CloseHandle(h);
+        }
+    }
+}
+
+const INSTANCE: windows::core::PCWSTR = windows::core::w!("Local\\PulseControlCenter.Instance");
+const SHOW: windows::core::PCWSTR = windows::core::w!("Local\\PulseControlCenter.Show");
+
+/// Lets a Pulse started without admin rights (from the Start menu) find the running Pulse
+/// and ask it to open its window: SYSTEM and admins get full access, the signed-in person
+/// may wait on and signal the objects, and the medium integrity label lets a
+/// non-elevated process reach them.
+fn shared_attributes() -> Option<windows::Win32::Security::SECURITY_ATTRIBUTES> {
+    use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+    use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            windows::core::w!("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100003;;;IU)S:(ML;;NW;;;ME)"),
+            SDDL_REVISION_1,
+            &mut sd,
+            None,
+        )
+        .ok()?;
+    }
+    // kept for the life of the process, like the objects it protects
+    Some(SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd.0, bInheritHandle: false.into() })
+}
+
+/// Another Pulse is running in this session.
+fn instance_running() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError};
+    use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    unsafe {
+        match OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, INSTANCE) {
+            Ok(h) => {
+                let _ = CloseHandle(h);
+                true
+            }
+            Err(_) => GetLastError() == ERROR_ACCESS_DENIED,
+        }
+    }
+}
+
+/// Asks the running Pulse to open its window. False if it isn't listening (yet).
+fn signal_show() -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
+    unsafe {
+        match OpenEventW(EVENT_MODIFY_STATE, false, SHOW) {
+            Ok(ev) => {
+                let ok = SetEvent(ev).is_ok();
+                let _ = CloseHandle(ev);
+                ok
+            }
+            Err(_) => false,
+        }
+    }
+}
+
+pub(crate) fn signal_show_pub() -> bool {
+    signal_show()
+}
+
+/// Opening the installed Pulse without admin rights (Start menu, taskbar, desktop): the
+/// running Pulse opens its window, or the start-up task starts Pulse as administrator
+/// (no UAC prompt) and then opens it. Only without the task does Windows ask.
+fn hand_over() {
+    if instance_running() {
+        for _ in 0..40 {
+            if signal_show() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        return;
+    }
+    if sys::task_exists() && sys::run_task() {
+        for _ in 0..120 {
+            std::thread::sleep(Duration::from_millis(250));
+            if signal_show() {
+                return;
+            }
+        }
+        return;
+    }
+    sys::relaunch_elevated("");
+}
+
+fn single_instance() -> bool {
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::*;
+    let sa = shared_attributes();
+    unsafe {
+        let m = CreateMutexW(sa.as_ref().map(|a| a as *const _), true, INSTANCE);
+        if m.is_err() || GetLastError() == ERROR_ALREADY_EXISTS {
+            signal_show();
+            return false;
+        }
+        std::mem::forget(m);
+        let ev = CreateEventW(sa.as_ref().map(|a| a as *const _), false, false, SHOW).unwrap();
+        let raw = ev.0 as usize;
+        std::thread::spawn(move || {
+            let ev = windows::Win32::Foundation::HANDLE(raw as *mut _);
+            loop {
+                WaitForSingleObject(ev, INFINITE);
+                let _ = slint::invoke_from_event_loop(|| {
+                    with_app(open_window);
+                });
+            }
+        });
+    }
+    true
+}
+
+/// "pulse.exe --uninstall" (Settings > Apps): removes Pulse and brings Acer's app back as it was.
+fn uninstall() {
+    use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNO, MessageBoxW};
+    if !sys::is_elevated() {
+        sys::relaunch_elevated("--uninstall");
+        return;
+    }
+    model::init(None);
+    let app = model::get().acer_app;
+    let ask = format!(
+        "Remove Pulse from this laptop?\n\n{app} is switched back on, set up the way it was before Pulse. Your Pulse settings stay in case you install it again."
+    );
+    let yes = unsafe { MessageBoxW(None, &windows::core::HSTRING::from(ask), windows::core::w!("Uninstall Pulse"), MB_YESNO | MB_ICONQUESTION) };
+    if yes != IDYES {
+        return;
+    }
+    close_other_pulses(true);
+    sys::restore_nitrosense();
+    sys::remove_task();
+    sys::remove_firewall_rule();
+    sys::remove_start_menu_entry();
+    sys::unregister_uninstall();
+    sys::remove_program_data();
+    log("uninstalled");
+    let done = format!("Pulse is removed.\n\n{app} starts again at your next sign-in, or when you press its key.");
+    unsafe {
+        MessageBoxW(None, &windows::core::HSTRING::from(done), windows::core::w!("Uninstall Pulse"), MB_OK | MB_ICONINFORMATION);
+    }
+    // the folder (with this exe) goes once this process has ended
+    if let Some(dir) = sys::installed_exe().parent() {
+        use std::os::windows::process::CommandExt;
+        let cmd = format!("ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{}\"", dir.display());
+        let _ = std::process::Command::new("cmd").args(["/c", &cmd]).creation_flags(0x0800_0000 | 0x0000_0008).spawn();
+    }
+}
+
+// ---------------------------------------------------------------------- main
+fn main() {
+    // dev: "--icons DIR" writes the icon as raw RGBA at several sizes and colourings
+    if let Some(dir) = std::env::args().skip_while(|a| a != "--icons").nth(1) {
+        let sets: [(&str, [[u8; 3]; 4]); 4] = [
+            ("app", [[63, 208, 255], [95, 240, 184], [255, 194, 75], [255, 45, 111]]),
+            ("wave", [[255, 40, 60], [255, 200, 30], [40, 220, 120], [60, 110, 255]]),
+            ("red", [[255, 0, 51]; 4]),
+            ("glow", [[40, 120, 60], [60, 200, 90], [30, 90, 200], [10, 10, 10]]),
+        ];
+        for (name, cols) in sets {
+            for n in [16u32, 20, 24, 32, 48, 64, 256] {
+                let px: Vec<u8> = pulse_icon(n, cols).into_iter().flatten().collect();
+                let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{name}_{n}.rgba")), px);
+            }
+        }
+        return;
+    }
+    // dev check: "--probe FILE" tests audio capture and the notification watcher, then exits
+    if let Some(out) = std::env::args().skip_while(|a| a != "--probe").nth(1) {
+        let (ntx, nrx) = std::sync::mpsc::channel::<()>();
+        notify::start(ntx);
+        let audio = audio::probe(4);
+        let t0 = Instant::now();
+        let mut events = Vec::new();
+        while t0.elapsed() < Duration::from_secs(14) {
+            if nrx.recv_timeout(Duration::from_millis(200)).is_ok() {
+                events.push(format!("{:.1}s", t0.elapsed().as_secs_f32() + 4.0));
+            }
+        }
+        let _ = std::fs::write(out, format!("{audio}
+notification events at: {}
+", events.join(", ")));
+        return;
+    }
+    // dev check: "--mem FILE" starts each background part in turn and records the memory it adds
+    if let Some(out) = std::env::args().skip_while(|a| a != "--mem").nth(1) {
+        let private = || {
+            use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+            use windows::Win32::System::Threading::GetCurrentProcess;
+            let mut c = PROCESS_MEMORY_COUNTERS_EX { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
+            unsafe {
+                let _ = GetProcessMemoryInfo(GetCurrentProcess(), &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb);
+            }
+            (c.PrivateUsage / 1048576, c.WorkingSetSize / 1048576)
+        };
+        let mut rep = vec![format!("start: private, working set MB {:?}", private())];
+        let zones = Arc::new(Mutex::new([[0u8; 3]; 4]));
+        let cfg = Arc::new(Mutex::new(settings::GlowCfg::default()));
+        let none: Arc<Mutex<Option<hw::Acer>>> = Arc::new(Mutex::new(None));
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        media::start();
+        std::thread::sleep(Duration::from_secs(4));
+        rep.push(format!("+ media: {:?}", private()));
+        {
+            let (a, c, s, z, p) = (none.clone(), cfg.clone(), stop.clone(), zones.clone(), paused.clone());
+            std::thread::spawn(move || audio::run(a, c, s, z, p));
+        }
+        std::thread::sleep(Duration::from_secs(4));
+        rep.push(format!("+ audio: {:?}", private()));
+        {
+            let (a, c, s, z, p) = (none.clone(), cfg.clone(), stop.clone(), zones.clone(), paused.clone());
+            std::thread::spawn(move || glow::run(a, c, s, z, p));
+        }
+        std::thread::sleep(Duration::from_secs(6));
+        rep.push(format!("+ screen glow: {:?}", private()));
+        paused.store(true, std::sync::atomic::Ordering::Relaxed);
+        std::thread::sleep(Duration::from_secs(4));
+        rep.push(format!("glow and audio paused: {:?}", private()));
+        trim_memory();
+        rep.push(format!("after trim: {:?}", private()));
+        let _ = std::fs::write(out, rep.join("
+"));
+        std::process::exit(0);
+    }
+    // dev: "--setup-preview" shows the setup window and walks through its steps without changing anything
+    let setup_preview = std::env::args().any(|a| a == "--setup-preview");
+    let dev_snapshot = std::env::args().any(|a| a == "--snapshot") || setup_preview;
+    if std::env::args().any(|a| a == "--uninstall") {
+        uninstall();
+        return;
+    }
+    // PULSE_NO_SETUP=1: run this build where it is (development), taking over from other copies
+    let dev_run = std::env::var_os("PULSE_NO_SETUP").is_some();
+    // not the installed copy: this is the setup (Pulse-Setup.exe)
+    let setup = !dev_snapshot && !dev_run && !sys::running_installed_copy();
+    if setup && !sys::is_elevated() {
+        sys::relaunch_elevated("");
+        return;
+    }
+    if !setup && !dev_snapshot && !sys::is_elevated() {
+        if dev_run {
+            sys::relaunch_elevated("");
+        } else {
+            hand_over();
+        }
+        return;
+    }
+    if dev_run {
+        take_over_other_copies();
+    }
+    if !setup && !dev_snapshot && !single_instance() {
+        return;
+    }
+    if !setup && !dev_snapshot {
+        // a crash of the main thread starts Pulse again through its task, so the
+        // NitroSense key keeps working (other threads' panics don't end Pulse)
+        std::panic::set_hook(Box::new(|info| {
+            log(&format!("crashed: {info}"));
+            if std::thread::current().name() == Some("main") {
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("cmd")
+                    .args(["/c", "ping -n 6 127.0.0.1 >nul & schtasks /Run /TN \"Pulse Control Center\""])
+                    .creation_flags(0x0800_0000 | 0x0000_0008)
+                    .spawn();
+            }
+        }));
+    }
+    log("Pulse starting");
+    // the overlay's window must never take focus from a game, nor show in the taskbar
+    // the software renderer keeps the GPU driver (~150 MB) out of Pulse; PULSE_RENDERER=femtovg uses the GPU
+    let renderer = std::env::var("PULSE_RENDERER").unwrap_or_else(|_| "software".into());
+    if let Ok(sel) = slint::BackendSelector::new()
+        .renderer_name(renderer)
+        .with_winit_window_attributes_hook(|attrs| {
+            if OVERLAY_NEXT.load(std::sync::atomic::Ordering::Relaxed) {
+                use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
+                attrs.with_active(false).with_skip_taskbar(true)
+            } else {
+                attrs
+            }
+        })
+        .select()
+    {
+        let _ = sel;
+    } else {
+        log("backend selector failed");
+    }
+    if setup || setup_preview {
+        setup::run(setup_preview);
+        return;
+    }
+    // the NitroSense / PredatorSense key arrives as a firmware event (see hw::enable_hotkeys),
+    // so no keyboard key is bound to it by default
+    let (settings, existed) = Settings::load();
+    // a snapshot without admin rights shows sample data only: no "access denied" line
+    let (acer, hw_error) = match hw::Acer::open() {
+        Ok(a) => (Some(a), None),
+        Err(_) if dev_snapshot && !sys::is_elevated() => (None, None),
+        Err(e) => {
+            log(&format!("hardware: {e}"));
+            (None, Some(e))
+        }
+    };
+    let hw_ok = hw_error.is_none();
+    model::init(acer.as_ref());
+    keys::LAUNCH_VK.store(settings.launch_vk, std::sync::atomic::Ordering::Relaxed);
+    keys::LAUNCH_SCAN.store(settings.launch_scan, std::sync::atomic::Ordering::Relaxed);
+    keys::LAUNCH_BLOCK.store(settings.launch_block, std::sync::atomic::Ordering::Relaxed);
+    keys::BLOCK_WIN.store(settings.block_win_keys, std::sync::atomic::Ordering::Relaxed);
+    let sh = Arc::new(Shared { settings: Mutex::new(settings), acer: Arc::new(Mutex::new(acer)), hw_error });
+
+    // keyboard hook -> UI thread
+    let (ktx, krx) = std::sync::mpsc::channel();
+    let ktx_hw = ktx.clone();
+    keys::start(ktx);
+    std::thread::spawn(move || {
+        while let Ok(ev) = krx.recv() {
+            let _ = slint::invoke_from_event_loop(move || match ev {
+                keys::KeyEvent::Launch => launch_pressed(),
+                keys::KeyEvent::Overlay => {
+                    with_app(toggle_overlay);
+                }
+                keys::KeyEvent::Learned(vk, scan) => {
+                    with_app(|a| {
+                        a.edit(|st| {
+                            st.launch_vk = vk;
+                            st.launch_scan = scan;
+                        });
+                        keys::LAUNCH_VK.store(vk, std::sync::atomic::Ordering::Relaxed);
+                        keys::LAUNCH_SCAN.store(scan, std::sync::atomic::Ordering::Relaxed);
+                        // a firmware event from the same key may follow within a moment
+                        a.learn_until = Some(Instant::now() + Duration::from_millis(800));
+                        a.last_launch = Instant::now();
+                        learned(a);
+                    });
+                }
+                keys::KeyEvent::Hardware(bytes) => {
+                    let hex = bytes.iter().take(8).map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ");
+                    log(&format!("hardware key event: {hex}"));
+                    if !acpi::is_key_like(&bytes) {
+                        return;
+                    }
+                    let sig = acpi::signature(&bytes);
+                    let learning = with_app(|a| a.learn_until.is_some_and(|t| Instant::now() < t)).unwrap_or(false);
+                    if learning {
+                        with_app(|a| {
+                            let key_part = !keys::LEARNING.load(std::sync::atomic::Ordering::Relaxed);
+                            a.edit(|st| {
+                                st.launch_hw = sig.clone();
+                                if !key_part {
+                                    // only a firmware event so far: drop any old key code
+                                    st.launch_vk = 0;
+                                    st.launch_scan = 0;
+                                }
+                            });
+                            if !key_part {
+                                keys::LAUNCH_VK.store(0, std::sync::atomic::Ordering::Relaxed);
+                                // give a key press from the same key a moment to arrive, then stop listening
+                                Timer::single_shot(Duration::from_millis(800), || {
+                                    keys::LEARNING.store(false, std::sync::atomic::Ordering::Relaxed);
+                                    with_app(|a| {
+                                        a.learn_until = None;
+                                        learned(a);
+                                    });
+                                });
+                            } else {
+                                a.learn_until = None;
+                                learned(a);
+                            }
+                            a.last_launch = Instant::now();
+                        });
+                    } else if with_app(|a| a.settings().launch_hw == sig).unwrap_or(false) {
+                        launch_pressed();
+                    }
+                }
+            });
+        }
+    });
+
+    let snapshot = std::env::args().skip_while(|a| a != "--snapshot").nth(1);
+    if snapshot.is_none() {
+        acpi::start(ktx_hw);
+        // notification flash: chat apps flashing in the taskbar, Windows notification pop-ups
+        let (ntx, nrx) = std::sync::mpsc::channel::<()>();
+        notify::start(ntx);
+        std::thread::spawn(move || {
+            while nrx.recv().is_ok() {
+                let _ = slint::invoke_from_event_loop(|| {
+                    with_app(|a| {
+                        let st = a.settings();
+                        if st.notify_flash {
+                            let _ = a.tx.send(Cmd::Flash(st.notify_color, 2));
+                        }
+                    });
+                });
+            }
+        });
+    }
+    let (tx, core_thread) = if snapshot.is_some() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        std::mem::forget(_rx);
+        (tx, std::thread::spawn(|| {}))
+    } else {
+        core::spawn(sh.clone(), !existed, |t| {
+            let _ = slint::invoke_from_event_loop(move || on_telemetry(t));
+        })
+    };
+
+    let tray = Tray::new().expect("tray");
+    tray.on_open(|| {
+        with_app(open_window);
+    });
+    tray.on_set_profile(|i| {
+        with_app(|a| set_profile(a, i));
+    });
+    tray.on_set_fan(|i| {
+        with_app(|a| set_fan(a, i));
+    });
+    tray.on_set_effect(|i| {
+        with_app(|a| set_effect(a, i));
+    });
+    tray.on_quit(|| {
+        with_app(close_window);
+        let _ = slint::quit_event_loop();
+    });
+
+    let app = App {
+        ui: None,
+        tray,
+        sh,
+        tx: tx.clone(),
+        last: Telemetry::default(),
+        hist: History::default(),
+        keys: ModelRc::from(Rc::new(VecModel::from(key_layout()))),
+        anim: Timer::default(),
+        accent_timer: Timer::default(),
+        toast_timer: Timer::default(),
+        accent_cur: [1.0, 0.2, 0.345],
+        accent_from: [1.0, 0.2, 0.345],
+        accent_to: [1.0, 0.2, 0.345],
+        accent_t0: Instant::now(),
+        angles: (0.0, 0.0),
+        anim_last: Instant::now(),
+        clock: 0.0,
+        drag: None,
+        last_launch: Instant::now() - Duration::from_secs(5),
+        learn_until: None,
+        nitro_state: String::new(),
+        tray_cols: [[0; 3]; 4],
+        shown: [0.0; 4],
+        overlay: None,
+        overlay_timer: Timer::default(),
+        alert_text: String::new(),
+        recent: Vec::new(),
+        remote: None,
+        insights: insights::Insights::load(),
+        last_tick: Instant::now(),
+        fps: None,
+        fps_hist: VecDeque::new(),
+        boost: Vec::new(),
+        boost_scanning: false,
+    };
+    APP.with(|a| *a.borrow_mut() = Some(app));
+    with_app(|a| {
+        let replace = a.settings().replace_nitrosense;
+        a.nitro_state = nitro_state_text(replace, false, false);
+    });
+    with_app(|a| {
+        a.accent_cur = accent_for(&a.settings(), &a.last.zones);
+        a.accent_to = a.accent_cur;
+        a.tray_cols = [[1; 3]; 4];
+        a.refresh_tray();
+    });
+
+    if snapshot.is_none() && hw_ok {
+        let replace = with_app(|a| a.settings().replace_nitrosense).unwrap_or(false);
+        std::thread::spawn(sys::cleanup_leftovers);
+        apply_nitrosense(replace);
+    }
+    if snapshot.is_some() {
+        settings::NO_SAVE.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    media::start();
+    if snapshot.is_none() {
+        with_app(|a| phone::sync(a, false));
+        fps::start();
+    }
+    if snapshot.is_none() && with_app(|a| a.settings().overlay_on).unwrap_or(false) {
+        with_app(show_overlay);
+    }
+    if let Some(dir) = snapshot {
+        snapshot_mode(std::path::PathBuf::from(dir));
+    } else if !std::env::args().any(|a| a == "--tray") {
+        with_app(open_window);
+    }
+    let _ = slint::run_event_loop_until_quit();
+    let _ = tx.send(Cmd::Quit);
+    fps::stop();
+    let _ = core_thread.join();
+    log("Pulse stopped");
+}
+
+// ---------------------------------------------------------------------- dev: render pages to images
+pub(crate) fn save_bmp(path: &std::path::Path, buf: &SharedPixelBuffer<Rgba8Pixel>) {
+    let (w, h) = (buf.width(), buf.height());
+    let mut out = Vec::with_capacity(54 + (w * h * 4) as usize);
+    let size = 54 + w * h * 4;
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&size.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&54u32.to_le_bytes());
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(w as i32).to_le_bytes());
+    out.extend_from_slice(&(-(h as i32)).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    out.extend_from_slice(&[0; 24]);
+    for p in buf.as_slice() {
+        out.extend_from_slice(&[p.b, p.g, p.r, 255]);
+    }
+    let _ = std::fs::write(path, out);
+}
+
+fn snapshot_mode(dir: std::path::PathBuf) {
+    if dir.as_os_str() != "demo" {
+        let _ = std::fs::create_dir_all(&dir);
+    }
+    with_app(|a| {
+        for i in 0..HIST {
+            let f = i as f32 / HIST as f32;
+            let mut t = Telemetry::default();
+            t.sensors.cpu_temp = 55.0 + 14.0 * (f * 9.0).sin() + 6.0 * (f * 23.0).sin();
+            t.sensors.gpu_temp = 48.0 + 9.0 * (f * 5.0).cos();
+            t.stats = Some(stats::Stats { cpu_load: 25.0 + 20.0 * (f * 13.0).sin().abs(), gpu_load: 35.0 + 30.0 * (f * 7.0).sin().abs(), ..Default::default() });
+            a.hist.push(&t);
+        }
+        let mut t = Telemetry::default();
+        t.sensors = hw::Sensors { cpu_temp: 68.0, gpu_temp: 54.0, sys_temp: 47.0, cpu_rpm: 3120, gpu_rpm: 3410 };
+        t.stats = Some(stats::Stats { cpu_load: 23.0, cpu_mhz: 3420.0, gpu_load: 41.0, gpu_mhz: Some(1485.0), ram_used_gb: 9.6, ram_total_gb: 15.7 });
+        t.power = stats::Power { on_ac: true, battery_pct: 87, charging: true };
+        t.zones = [[255, 40, 90], [255, 120, 30], [40, 200, 255], [130, 60, 255]];
+        t.effective_profile = Profile::Balanced;
+        a.last = t;
+        a.angles = (20.0, 60.0);
+        a.recent = vec!["obs64.exe".into(), "spotify.exe".into()];
+        if let Some(v) = std::env::var_os("PULSE_OVERLAY_ONLY") {
+            show_overlay(a);
+            // "PULSE_OVERLAY_ONLY=path.bmp": also render the overlay to an image
+            let path = std::path::PathBuf::from(v);
+            if path.extension().is_some_and(|e| e == "bmp") {
+                Timer::single_shot(Duration::from_millis(1500), move || {
+                    with_app(|a| {
+                        if let Some(o) = &a.overlay {
+                            if let Ok(buf) = o.window().take_snapshot() {
+                                save_bmp(&path, &buf);
+                            }
+                        }
+                    });
+                });
+            }
+            return;
+        }
+        open_window(a);
+        // sample game profiles for the renders (shown only, never saved)
+        if let Some(ui) = &a.ui {
+            let sample = Settings {
+                app_rules: vec![
+                    AppRule { exe: "valorant.exe".into(), profile: 2, fan: 1, effect: 6, preset: String::new() },
+                    AppRule { exe: "cyberpunk2077.exe".into(), profile: 2, fan: 3, effect: -1, preset: "Night".into() },
+                    AppRule { exe: "vlc.exe".into(), profile: 0, fan: -1, effect: 8, preset: String::new() },
+                ],
+                ..Default::default()
+            };
+            let s = ui.global::<S>();
+            s.set_rules(rules_model(&sample));
+            s.set_active_rule("valorant.exe".into());
+        }
+    });
+    let step = Rc::new(std::cell::Cell::new(0));
+    let timer = Box::leak(Box::new(Timer::default()));
+    // "--snapshot demo": keep the window up with sample data (for measuring), no captures
+    let demo = dir.as_os_str() == "demo";
+    if demo && std::env::var_os("PULSE_REMOTE").is_some() {
+        with_app(|a| {
+            a.edit(|st| {
+                st.remote_on = true;
+                if let Ok(k) = std::env::var("PULSE_REMOTE_KEY") {
+                    st.remote_key = k;
+                }
+            });
+            // sample reports, alerts, presets, boost list and track for the demo (never saved)
+            a.edit(|st| {
+                let mut night = st.lighting.clone();
+                night.effect = Effect::Static;
+                night.zone_colors = [[90, 40, 255], [40, 80, 255], [0, 150, 255], [0, 200, 220]];
+                night.brightness = 35;
+                let mut fire = st.lighting.clone();
+                fire.effect = Effect::Thermal;
+                st.presets = vec![settings::Preset { name: "Night".into(), lighting: night }, settings::Preset { name: "Heat map".into(), lighting: fire }];
+            });
+            a.boost = vec![
+                actions::Heavy { exe: "chrome.exe".into(), mb: 2380, windows: 2 },
+                actions::Heavy { exe: "discord.exe".into(), mb: 610, windows: 1 },
+                actions::Heavy { exe: "code.exe".into(), mb: 540, windows: 1 },
+            ];
+            a.fps = Some(144.0);
+            if let Some(ui) = &a.ui {
+                fill_settings(ui, &a.settings());
+            }
+            *media::DEMO.lock().unwrap() = Some(media::Now {
+                has: true, playing: true, title: "Midnight City".into(), artist: "M83".into(),
+                palette: Some([[255, 40, 140], [120, 60, 255], [0, 170, 255], [255, 150, 40]]), volume: 46, muted: false,
+            });
+            let t0 = remote::now();
+            a.insights.sessions.push_front(insights::Session { exe: "cyberpunk2077.exe".into(), start: t0 - 26 * 3600, secs: 5520, cpu_avg: 78.0, cpu_peak: 91.0, gpu_avg: 74.0, gpu_peak: 83.0, gpu_load: 94.0, hot_secs: 640, rpm_avg: 4870.0, rpm_peak: 5600, fps_avg: 71.0, fps_low: 48.0 });
+            a.insights.sessions.push_front(insights::Session { exe: "valorant.exe".into(), start: t0 - 3 * 3600, secs: 2580, cpu_avg: 71.0, cpu_peak: 84.0, gpu_avg: 63.0, gpu_peak: 72.0, gpu_load: 58.0, hot_secs: 0, rpm_avg: 3920.0, rpm_peak: 4700, fps_avg: 212.0, fps_low: 141.0 });
+            a.insights.event("session", "Valorant session report".into(), "43 min. Peak CPU 84°, GPU 72°. Never above 85°.".into());
+            a.insights.event("battery", "Battery at 15%".into(), "Plug in the charger soon.".into());
+            if std::env::var_os("PULSE_DEMO_ALERT").is_some() {
+                Timer::single_shot(Duration::from_secs(8), || {
+                    with_app(|a| a.insights.event("hot", "CPU at 91°C".into(), "Pulse flashed the keyboard red. Check the fans or switch to Max.".into()));
+                });
+            }
+            phone::sync(a, true);
+            if let Some(ui) = &a.ui {
+                ui.global::<S>().set_phone_open(std::env::var_os("PULSE_PHONE_SHEET").is_some());
+            }
+        });
+    }
+    // "PULSE_DEMO_TRAY=1": close the window to the tray after a few seconds (memory checks)
+    if demo && std::env::var_os("PULSE_DEMO_TRAY").is_some() {
+        Timer::single_shot(Duration::from_secs(4), || { with_app(close_window); });
+    }
+    // "PULSE_WINDOW_BMP=path.bmp": render the window to an image once it has settled
+    if let Some(path) = std::env::var_os("PULSE_WINDOW_BMP").filter(|_| demo) {
+        // "PULSE_DEMO_VIEW=page:effect:sheet", e.g. 2:8 or 4:-1:boost
+        if let Ok(v) = std::env::var("PULSE_DEMO_VIEW") {
+            with_app(|a| {
+                let Some(ui) = &a.ui else { return };
+                let s = ui.global::<S>();
+                let p: Vec<&str> = v.split(':').collect();
+                if let Some(n) = p.first().and_then(|x| x.parse().ok()) { s.set_page(n); }
+                if let Some(e) = p.get(1).and_then(|x| x.parse::<i32>().ok()).filter(|e| *e >= 0) { s.set_effect(e); }
+                match p.get(2).copied() {
+                    Some("boost") => { push_boost(ui, &a.boost); s.set_boost_open(true); }
+                    Some("presets") => s.set_presets_open(true),
+                    _ => {}
+                }
+            });
+        }
+        Timer::single_shot(Duration::from_millis(3000), move || {
+            with_app(|a| {
+                if let Some(Ok(buf)) = a.ui.as_ref().map(|ui| ui.window().take_snapshot()) {
+                    save_bmp(std::path::Path::new(&path), &buf);
+                }
+            });
+        });
+    }
+    if demo {
+        let live = Box::leak(Box::new(Timer::default()));
+        let n = Rc::new(std::cell::Cell::new(0u32));
+        live.start(TimerMode::Repeated, Duration::from_millis(1000), move || {
+            let i = n.get() as f32;
+            n.set(n.get() + 1);
+            let mut t = with_app(|a| a.last.clone()).unwrap_or_default();
+            t.sensors.cpu_temp = 66.0 + 5.0 * (i * 0.7).sin();
+            t.sensors.gpu_temp = 54.0 + 3.0 * (i * 0.4).cos();
+            t.sensors.cpu_rpm = 3100 + (200.0 * (i * 0.3).sin()) as u32;
+            if let Some(st) = t.stats.as_mut() {
+                st.cpu_load = 25.0 + 15.0 * (i * 0.9).sin().abs();
+                st.gpu_load = 40.0 + 20.0 * (i * 0.5).sin().abs();
+                st.ram_used_gb = 9.6 + 0.3 * (i * 0.2).sin();
+            }
+            on_telemetry(t);
+        });
+    }
+    timer.start(TimerMode::Repeated, Duration::from_millis(2300), move || {
+        let n = step.get();
+        if demo {
+            step.set(n + 1);
+            let limit = std::env::var("PULSE_DEMO_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
+            if n > limit { let _ = slint::quit_event_loop(); }
+            return;
+        }
+        step.set(n + 1);
+        with_app(|a| {
+            let Some(ui) = &a.ui else { return };
+            let s = ui.global::<S>();
+            if n > 0 {
+                if let Ok(buf) = ui.window().take_snapshot() {
+                    save_bmp(&dir.join(format!("page{}.bmp", n - 1)), &buf);
+                }
+            }
+            // 0..5 pages, 6 = lighting static, 7 = lighting glow, 8 = colour picker, 9 = fan curve
+            match n {
+                0..=5 => s.set_page(n as i32),
+                6 => { s.set_page(2); s.set_effect(0); }
+                7 => { s.set_effect(6); }
+                8 => { s.set_effect(0); s.set_picker_open(true); }
+                9 => { s.set_picker_open(false); s.set_page(0); s.set_fan_mode(3); }
+                _ => { let _ = slint::quit_event_loop(); }
+            }
+        });
+    });
+}

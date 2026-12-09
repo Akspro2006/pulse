@@ -1,0 +1,1872 @@
+// Pulse - "the machine, x-rayed".
+// The hero is a live top-down cutaway of the laptop: fans spin at real RPM, heat pipes
+// carry the real temperature, the dies fill with load and the keyboard shows the real light.
+// Temperature is the colour system; glacier blue is the only interactive colour.
+// All state lives in the global `S`; Rust fills it and handles its callbacks.
+
+export struct KeyCap { x: float, y: float, w: float, h: float, zone: int }
+
+export struct Rule {
+    exe: string,
+    profile: int,
+    fan: int,
+    effect: int,
+    preset: string,
+}
+
+export struct BoostApp {
+    exe: string,
+    name: string,
+    mb: int,
+}
+
+export global S {
+    // ---- palette
+    out property <color> night: #0c1322;
+    out property <color> deck: #121b2e;
+    out property <color> wire: #2a3a5c;
+    out property <color> frost: #e4ebf8;
+    out property <color> haze: #8391ae;
+    out property <color> glacier: #3fd0ff;
+    in-out property <color> accent: #3fd0ff;   // set by Rust; unused by this design
+
+    // ---- navigation / chrome
+    in-out property <int> page: 0;             // 0 cooling, 1 power, 2 lighting, 3 history, 4 settings
+    in-out property <string> toast;
+    in-out property <bool> toast-shown;
+    in property <string> hw-error;
+    // the laptop Pulse found: name, keyboard (0 colour zones, 1 one colour, 2 none), power modes, Acer app
+    in property <string> model-name: "Acer gaming laptop";
+    in property <int> kb-kind;
+    in property <bool> has-profiles: true;
+    in property <string> acer-app: "NitroSense";
+    in property <string> version: "1.6.0";
+    in property <float> t;                     // seconds, ticked by Rust at 30 fps while the window is open
+    in property <bool> reduce-motion;
+
+    // ---- telemetry
+    in property <float> cpu-temp;
+    in property <float> gpu-temp;
+    in property <float> sys-temp;
+    in property <float> cpu-load;
+    in property <float> gpu-load;
+    in property <float> cpu-mhz;
+    in property <float> gpu-mhz: -1;
+    in property <int> cpu-rpm;
+    in property <int> gpu-rpm;
+    in property <float> ram-used;
+    in property <float> ram-total: 16;
+    in property <int> battery: -1;
+    in property <bool> on-ac: true;
+    in property <bool> charging;
+    in property <bool> guard-active;
+    in property <bool> kb-idle-off;
+    in property <float> cpu-min; in property <float> cpu-max;
+    in property <float> gpu-min; in property <float> gpu-max;
+    in property <string> cpu-temp-path; in property <string> cpu-temp-fill; in property <string> cpu-load-path;
+    in property <string> gpu-temp-path; in property <string> gpu-temp-fill; in property <string> gpu-load-path;
+    in property <float> cpu-fan-angle;
+    in property <float> gpu-fan-angle;
+
+    // ---- cooling & power
+    in-out property <int> fan-mode;            // 0 auto, 1 max, 2 custom
+    in-out property <float> fan-cpu: 50;
+    in-out property <float> fan-gpu: 50;
+    in-out property <bool> fan-guard: true;
+    // fan curves: fan % at 40, 55, 70, 80, 90 °C
+    in property <[float]> curve-cpu: [25, 35, 55, 75, 100];
+    in property <[float]> curve-gpu: [25, 35, 55, 75, 100];
+    callback curve-set(int, int, float);   // fan (0 cpu, 1 gpu), point, percent
+    callback curve-done();
+    // automation
+    in property <[Rule]> rules;
+    in property <[string]> recent-apps;
+    in property <string> active-rule;
+    callback rule-cycle(int, int);         // rule, field (0 power, 1 fans, 2 lights)
+    callback rule-remove(int);
+    callback rule-add(string);
+    in-out property <bool> alert-on: true;
+    in-out property <int> alert-temp: 90;
+    in-out property <bool> notify-flash: true;
+    in-out property <color> notify-color: #ffffff;
+    in-out property <bool> overlay-on;
+    callback automate-changed();
+    public pure function curve-at(c: [float], t: float) -> float {
+        if (t <= 40) { return c[0]; }
+        if (t <= 55) { return c[0] + (c[1] - c[0]) * (t - 40) / 15; }
+        if (t <= 70) { return c[1] + (c[2] - c[1]) * (t - 55) / 15; }
+        if (t <= 80) { return c[2] + (c[3] - c[2]) * (t - 70) / 10; }
+        if (t <= 90) { return c[3] + (c[4] - c[3]) * (t - 80) / 10; }
+        return c[4];
+    }
+    in-out property <int> profile: 1;          // 0 quiet, 1 balanced, 2 performance
+    in property <int> effective-profile: 1;
+    in-out property <bool> sync-power: true;
+
+    // ---- lighting
+    in-out property <int> effect: 3;           // 0 static 1 breathing 2 neon 3 wave 4 shifting 5 zoom 6 screen glow 7 thermal
+    in-out property <[color]> zone-colors: [#ff0033, #ff0033, #ff0033, #ff0033];
+    in-out property <[bool]> zone-on: [true, true, true, true];
+    in-out property <int> sel-zone: 0;
+    in-out property <color> fx-color: #ff0033;
+    in-out property <float> speed: 5;
+    in-out property <int> direction: 2;        // 1 right-to-left, 2 left-to-right
+    in-out property <float> brightness: 100;
+    in property <[color]> recent: [];
+    in property <[color]> live-zones: [#000, #000, #000, #000];
+    in-out property <bool> glow-single;
+    in-out property <int> glow-reaction: 1;
+    in-out property <int> glow-punch: 1;
+    in-out property <bool> glow-keep-lit;
+    in-out property <bool> glow-mirror;
+    in property <[KeyCap]> keys;
+
+    // ---- settings
+    in-out property <bool> fahrenheit;
+    in-out property <bool> sticky-keys;
+    in-out property <bool> win-keys: true;
+    in-out property <bool> backlight-timeout;
+    in-out property <bool> autostart;
+    in-out property <bool> launch-block;
+    in-out property <bool> replace-nitro: true;
+    in property <string> nitro-state;
+    in property <string> launch-key: "Not set";
+    in property <bool> learning;
+
+    // ---- colour picker
+    in-out property <bool> picker-open;
+    in-out property <int> picker-target;       // -1 effect colour, 0..3 zone
+    in-out property <float> ph;
+    in-out property <float> ps: 1;
+    in-out property <float> pv: 1;
+
+    callback drag-begin();
+    callback drag-move();
+    callback drag-end();
+    callback replace-nitro-changed();
+    callback minimize();
+    callback close();
+    callback set-fan-mode(int);
+    callback fan-speeds-done();
+    callback fan-guard-changed();
+    callback set-profile(int);
+    callback sync-power-changed();
+    callback set-effect(int);
+    callback lighting-changed();
+    callback glow-changed();
+    callback pick-color(int, color);
+    callback settings-changed();
+    callback sticky-changed();
+    callback autostart-changed();
+    callback learn-key();
+    callback open-audio(int);
+    // phone remote
+    in-out property <bool> phone-open;
+    in-out property <bool> remote-on;
+    in property <image> remote-qr;
+    in property <string> remote-url;
+    in property <string> remote-status;
+    in property <bool> remote-linked;
+    callback remote-toggled();
+    callback remote-new-key();
+    // audio and thermal lighting options (saved with the Screen glow options)
+    in-out property <int> audio-style;
+    in-out property <int> audio-sens: 1;
+    in-out property <bool> audio-idle: true;
+    in-out property <int> thermal-mode;
+    in-out property <int> thermal-lo: 45;
+    in-out property <int> thermal-hi: 90;
+    in-out property <bool> thermal-breathe: true;
+    // what's playing, for Album art lighting
+    in property <string> media-title;
+    in property <[color]> media-palette;
+    // lighting presets
+    in property <[string]> presets;
+    in-out property <bool> presets-open;
+    callback preset-apply(int);
+    callback preset-save(string);
+    callback preset-delete(int);
+    // game boost
+    in property <[BoostApp]> boost;
+    in property <bool> boost-busy;
+    in-out property <bool> boost-open;
+    callback boost-scan();
+    callback boost-close(string);
+    callback boost-close-all();
+    callback boost-keep(string);
+    pure callback hex(color) -> string;
+
+    public pure function deg(c: float) -> string {
+        if (c <= 0) { return "--"; }
+        return fahrenheit ? "\{Math.round(c * 9 / 5 + 32)}°" : "\{Math.round(c)}°";
+    }
+    // glacier 40 -> mint 55 -> amber 68 -> ember 80 -> magma 92
+    public pure function heat(c: float) -> color {
+        if (c <= 40) { return #3fd0ff; }
+        if (c <= 55) { return #5ff0b8.mix(#3fd0ff, (c - 40) / 15); }
+        if (c <= 68) { return #ffc24b.mix(#5ff0b8, (c - 55) / 13); }
+        if (c <= 80) { return #ff6a3d.mix(#ffc24b, (c - 68) / 12); }
+        if (c <= 92) { return #ff2d6f.mix(#ff6a3d, (c - 80) / 12); }
+        return #ff2d6f;
+    }
+    public pure function swatch(i: int) -> color {
+        return [#ff1f3d, #ff7a1a, #ffd21a, #2bd94b, #19d3c5, #2a6bff, #8f45ff, #ff3bc4, #ffffff][i];
+    }
+    public pure function effect-name(e: int) -> string {
+        return ["Static", "Breathing", "Neon", "Wave", "Shifting", "Zoom", "Screen glow", "Thermal", "Audio", "Album art"][e];
+    }
+    // each power mode has its own colour: calm blue, the Pulse cyan, ember red
+    public pure function mode-col(p: int) -> color { return p == 0 ? #8b9dff : (p == 1 ? #3fd0ff : #ff5a3c); }
+    public pure function profile-name(p: int) -> string {
+        return ["Quiet", "Balanced", "Performance"][p];
+    }
+    public pure function fan-name(m: int) -> string {
+        return ["auto", "max", "custom", "curve"][m];
+    }
+}
+
+// ======================================================================= controls
+// Discrete hardware states are slide switches: a frost cap slides between positions.
+component SlideSwitch inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> index;
+    in property <bool> manual;      // true: the owner updates `index` itself
+    callback selected(int);
+    height: 42px;
+    border-radius: self.height / 2;
+    background: #0a1120;
+    border-width: 1px;
+    border-color: S.wire;
+    property <length> cell: (self.width - 8px) / options.length;
+    Rectangle {
+        x: 4px + root.cell * root.index; y: 4px;
+        width: root.cell; height: root.height - 8px;
+        border-radius: self.height / 2;
+        background: S.frost;
+        drop-shadow-blur: 14px; drop-shadow-color: #3fd0ff55;
+        animate x { duration: S.reduce-motion ? 0ms : 360ms; easing: ease-out-back; }
+    }
+    for o[i] in options : Rectangle {
+        x: 4px + root.cell * i; width: root.cell; height: root.height;
+        Text {
+            text: o;
+            color: i == root.index ? S.night : (ta.has-hover ? S.frost : S.haze);
+            font-size: 14px; font-weight: i == root.index ? 600 : 400;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { if (!root.manual) { root.index = i; } root.selected(i); }
+        }
+    }
+}
+
+// The power-mode switch: each mode has an icon and its own colour, and the pill takes it on.
+component ModeSwitch inherits Rectangle {
+    height: 42px;
+    opacity: S.has-profiles ? 1 : 0.4;
+    border-radius: self.height / 2;
+    property <color> mc: S.mode-col(S.profile);
+    animate mc { duration: S.reduce-motion ? 0ms : 420ms; }
+    background: #0a1120;
+    border-width: 1px;
+    border-color: S.wire.mix(root.mc, 0.65);
+    property <length> cell: (self.width - 8px) / 3;
+    Rectangle {
+        x: 4px + root.cell * S.profile; y: 4px;
+        width: root.cell; height: root.height - 8px;
+        border-radius: self.height / 2;
+        background: @linear-gradient(90deg, root.mc.mix(#ffffff, 0.62) 0%, root.mc.mix(#ffffff, 0.88) 100%);
+        drop-shadow-blur: 18px; drop-shadow-color: root.mc.transparentize(0.4);
+        animate x { duration: S.reduce-motion ? 0ms : 360ms; easing: ease-out-back; }
+    }
+    for o[i] in ["Quiet", "Balanced", "Performance"] : Rectangle {
+        x: 4px + root.cell * i; width: root.cell; height: root.height;
+        HorizontalLayout {
+            alignment: center; spacing: 7px;
+            Image {
+                width: 15px; image-fit: contain;
+                source: i == 0 ? @image-url("icons/mode_quiet.svg") : (i == 1 ? @image-url("icons/mode_balanced.svg") : @image-url("icons/mode_perf.svg"));
+                colorize: i == S.profile ? S.night : (ta.has-hover ? S.mode-col(i) : S.mode-col(i).mix(S.haze, 0.45));
+            }
+            Text {
+                text: o; vertical-alignment: center;
+                color: i == S.profile ? S.night : (ta.has-hover ? S.frost : S.haze);
+                font-size: 14px; font-weight: i == S.profile ? 600 : 400;
+            }
+        }
+        if i == S.effective-profile && i != S.profile : Rectangle {
+            x: (parent.width - 18px) / 2; y: parent.height - 8px; width: 18px; height: 3px; border-radius: 1.5px;
+            background: S.mode-col(i);
+        }
+        ta := TouchArea { enabled: S.has-profiles; mouse-cursor: pointer; clicked => { S.set-profile(i); } }
+    }
+}
+
+// Continuous values are faders: a hairline track and a slim cap.
+component Fader inherits Rectangle {
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in-out property <float> value;
+    in property <bool> enabled: true;
+    in property <color> tint: S.glacier;
+    callback committed(float);
+    height: 30px;
+    opacity: enabled ? 1 : 0.35;
+    property <float> frac: (value - minimum) / (maximum - minimum);
+    function set-from(px: length) {
+        root.value = root.minimum + Math.round(Math.clamp(px / root.width, 0, 1) * (root.maximum - root.minimum) / root.step) * root.step;
+    }
+    Rectangle { y: (parent.height - 2px) / 2; height: 2px; background: S.wire; }
+    Rectangle {
+        x: 0px; y: (parent.height - 2px) / 2; height: 2px;
+        width: root.width * root.frac;
+        background: root.tint;
+    }
+    for i in 5 : Rectangle { x: root.width * i / 4 - 0.5px; y: parent.height / 2 + 7px; width: 1px; height: 4px; background: S.wire; }
+    Rectangle {
+        x: (root.width - self.width) * root.frac;
+        y: (parent.height - self.height) / 2;
+        width: 8px; height: 22px; border-radius: 3px;
+        background: ta.pressed ? root.tint : S.frost;
+        drop-shadow-blur: ta.has-hover || ta.pressed ? 12px : 0px;
+        drop-shadow-color: root.tint;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.set-from(self.mouse-x); }
+            if (e.kind == PointerEventKind.up) { root.committed(root.value); }
+        }
+        moved => { if (self.pressed) { root.set-from(self.mouse-x); } }
+    }
+}
+
+component Toggle inherits Rectangle {
+    in-out property <bool> checked;
+    in property <bool> manual;      // true: the owner updates `checked` itself
+    callback toggled(bool);
+    width: 44px; height: 24px;
+    border-radius: 12px;
+    background: checked ? S.glacier : #0a1120;
+    border-width: 1px;
+    border-color: checked ? S.glacier : S.wire;
+    animate background, border-color { duration: S.reduce-motion ? 0ms : 180ms; }
+    Rectangle {
+        width: 16px; height: 16px; y: 4px;
+        border-radius: 8px;
+        background: root.checked ? S.night : S.haze;
+        x: root.checked ? root.width - self.width - 4px : 4px;
+        animate x { duration: S.reduce-motion ? 0ms : 260ms; easing: ease-out-back; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            if (root.manual) { root.toggled(!root.checked); } else { root.checked = !root.checked; root.toggled(root.checked); }
+        }
+    }
+}
+
+// A setting: label on the left, its explanation under it, control on the right.
+component Stepper inherits Rectangle {
+    in-out property <int> value;
+    in property <int> lo;
+    in property <int> hi;
+    in property <int> step: 5;
+    callback changed();
+    width: 104px; height: 30px;
+    Text { x: 0px; width: 24px; horizontal-alignment: center; text: "−"; color: ma.has-hover ? S.frost : S.haze; font-size: 18px; }
+    ma := TouchArea { x: 0px; width: 28px; mouse-cursor: pointer; clicked => { root.value = Math.max(root.lo, root.value - root.step); root.changed(); } }
+    Text { x: 28px; width: 48px; horizontal-alignment: center; text: S.deg(root.value); color: S.frost; font-size: 15px; }
+    Text { x: 80px; width: 24px; horizontal-alignment: center; text: "+"; color: pa.has-hover ? S.frost : S.haze; font-size: 18px; }
+    pa := TouchArea { x: 76px; width: 28px; mouse-cursor: pointer; clicked => { root.value = Math.min(root.hi, root.value + root.step); root.changed(); } }
+}
+
+component Setting inherits Rectangle {
+    in property <string> label;
+    in property <string> note;
+    height: root.note == "" ? 44px : 58px;
+    Text { x: 0px; y: root.note == "" ? (parent.height - self.height) / 2 : 8px; text: root.label; color: S.frost; font-size: 15px; }
+    if root.note != "" : Text { x: 0px; y: 31px; width: parent.width - 80px; text: root.note; color: S.haze; font-size: 12.5px; overflow: elide; }
+    @children
+}
+
+component TextButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary;
+    callback clicked();
+    height: 34px;
+    width: txt.preferred-width + 32px;
+    border-radius: 17px;
+    background: primary ? (ta.has-hover ? #7fe0ff : S.glacier) : transparent;
+    border-width: primary ? 0px : 1px;
+    border-color: ta.has-hover ? S.frost : S.wire;
+    txt := Text { text: root.label; color: root.primary ? S.night : S.frost; font-size: 13.5px; font-weight: root.primary ? 600 : 400; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Swatch inherits Rectangle {
+    in property <color> c;
+    in property <bool> selected;
+    callback clicked();
+    width: 26px; height: 26px;
+    border-radius: 13px;
+    background: c;
+    Rectangle {
+        width: parent.width + 8px; height: self.width; border-radius: self.width / 2;
+        border-width: 1.5px; border-color: root.selected ? S.frost : transparent;
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// A large reading: the number is the design.
+component Reading inherits Rectangle {
+    in property <string> value;
+    in property <string> unit;
+    in property <string> label;
+    in property <color> tint: S.frost;
+    in property <length> size: 40px;
+    height: v.preferred-height + 20px;
+    v := Text { x: 0px; y: 0px; text: root.value; color: root.tint; font-size: root.size; font-weight: 300; }
+    Text { x: v.preferred-width + 6px; y: v.preferred-height - self.preferred-height - root.size * 0.14; text: root.unit; color: S.haze; font-size: 14px; }
+    Text { x: 0px; y: v.preferred-height; text: root.label; color: S.haze; font-size: 12.5px; }
+}
+
+// ======================================================================= the x-ray
+component Fan inherits Rectangle {
+    in property <float> angle;
+    in property <color> heat;
+    in property <int> rpm;
+    in property <float> rise;      // boot progress 0..1
+    in property <bool> mirror;     // the GPU fan turns the other way
+    property <float> spin: Math.clamp(root.rpm / 5500, 0, 1);
+    property <float> turn: (root.mirror ? -1 : 1) * (root.angle + (1 - root.rise) * 240);
+    property <image> blades: root.mirror ? @image-url("icons/impeller_r.svg") : @image-url("icons/impeller.svg");
+    // warm air inside the scroll
+    Rectangle {
+        width: parent.width * 0.96; height: self.width; border-radius: self.width / 2;
+        background: @radial-gradient(circle, root.heat.transparentize(0.78) 0%, #0c132200 72%);
+    }
+    // swept disc: the faster the fan, the more the blades smear into a disc
+    Rectangle {
+        width: parent.width * 0.86; height: self.width; border-radius: self.width / 2;
+        background: @radial-gradient(circle, #e4ebf800 38%, S.frost.transparentize(1 - 0.10 * root.spin) 62%, #e4ebf800 100%);
+        opacity: root.rise;
+    }
+    // motion trails behind the blades
+    for k in 3 : Image {
+        width: parent.width * 0.86; height: self.width;
+        source: root.blades;
+        colorize: S.frost;
+        opacity: root.rise * root.spin * (0.26 - k * 0.07);
+        transform-rotation: (root.turn - (root.mirror ? -1 : 1) * (k + 1) * 3.2) * 1deg;
+    }
+    Image {
+        width: parent.width * 0.86; height: self.width;
+        source: root.blades;
+        colorize: root.rpm > 0 ? S.frost : S.haze;
+        opacity: root.rise * (1 - 0.3 * root.spin);
+        transform-rotation: root.turn * 1deg;
+    }
+    // hub cap: does not turn, carries the temperature colour
+    Rectangle {
+        width: parent.width * 0.2; height: self.width; border-radius: self.width / 2;
+        background: S.deck;
+        border-width: 2px; border-color: root.heat;
+        opacity: root.rise;
+    }
+    Rectangle { width: 4px; height: 4px; border-radius: 2px; background: root.heat; opacity: root.rise; }
+}
+
+// A copper heat pipe: from a die (x0, y0) out to xt, up to the fin row yf, then along the
+// fins to xe. Bright slugs carry heat towards the fins at a pace set by the load.
+component HeatPipe inherits Rectangle {
+    in property <float> x0;
+    in property <float> y0;
+    in property <float> xt;
+    in property <float> yf;
+    in property <float> xe;
+    in property <color> heat;
+    in property <float> flow;      // 0..1 load
+    in property <float> lit;       // boot 0..1
+    property <string> cmd: "M \{root.x0} \{root.y0} L \{root.xt} \{root.y0} L \{root.xt} \{root.yf} L \{root.xe} \{root.yf}";
+    property <float> l1: Math.abs(root.xt - root.x0);
+    property <float> l2: Math.abs(root.yf - root.y0);
+    property <float> l3: Math.abs(root.xe - root.xt);
+    property <float> len: root.l1 + root.l2 + root.l3;
+    pure function px(f: float) -> float {
+        if (f * root.len <= root.l1) { return root.x0 + (root.xt - root.x0) * f * root.len / root.l1; }
+        if (f * root.len <= root.l1 + root.l2) { return root.xt; }
+        return root.xt + (root.xe - root.xt) * (f * root.len - root.l1 - root.l2) / root.l3;
+    }
+    pure function py(f: float) -> float {
+        if (f * root.len <= root.l1) { return root.y0; }
+        if (f * root.len <= root.l1 + root.l2) { return root.y0 + (root.yf - root.y0) * (f * root.len - root.l1) / root.l2; }
+        return root.yf;
+    }
+    property <color> copper: #c4865a.mix(root.heat, 0.45);
+    Path { width: root.width; height: root.height; viewbox-width: root.width / 1px; viewbox-height: root.height / 1px; commands: root.cmd; stroke: root.heat.transparentize(0.84); stroke-width: 15px; opacity: root.lit; }
+    Path { width: root.width; height: root.height; viewbox-width: root.width / 1px; viewbox-height: root.height / 1px; commands: root.cmd; stroke: root.copper.mix(#000000, 0.55); stroke-width: 7px; opacity: root.lit; }
+    Path { width: root.width; height: root.height; viewbox-width: root.width / 1px; viewbox-height: root.height / 1px; commands: root.cmd; stroke: root.copper; stroke-width: 4.5px; opacity: root.lit; }
+    Path { width: root.width; height: root.height; viewbox-width: root.width / 1px; viewbox-height: root.height / 1px; commands: root.cmd; stroke: #ffffff59; stroke-width: 1.2px; opacity: root.lit; }
+    if !S.reduce-motion : Rectangle {
+        for i in 3 : Rectangle {
+            property <float> f: Math.mod(S.t * (0.16 + root.flow * 0.55) + i / 3, 1);
+            x: (root.px(self.f) - 4) * 1px;
+            y: (root.py(self.f) - 4) * 1px;
+            width: 8px; height: 8px; border-radius: 4px;
+            background: @radial-gradient(circle, #ffffffee 0%, root.heat.transparentize(0.3) 45%, #00000000 100%);
+            opacity: root.lit * Math.sin(self.f * 180deg);
+        }
+    }
+}
+
+// A processor package: substrate with capacitors, the die on top filling with load.
+component Chip inherits Rectangle {
+    in property <string> name;
+    in property <float> temp;
+    in property <float> load;
+    in property <float> lit;
+    in property <length> die-w;
+    in property <length> die-h;
+    property <color> h: S.heat(root.temp);
+    border-radius: 6px;
+    background: @linear-gradient(160deg, #182640 0%, #111b2e 100%);
+    border-width: 1px;
+    border-color: S.wire;
+    for i in 9 : Rectangle { x: 10px + i * (root.width - 26px) / 8; y: 5px; width: 6px; height: 3px; border-radius: 1px; background: #3a4a6a; }
+    for i in 9 : Rectangle { x: 10px + i * (root.width - 26px) / 8; y: root.height - 8px; width: 6px; height: 3px; border-radius: 1px; background: #3a4a6a; }
+    Rectangle {
+        width: root.die-w; height: root.die-h;
+        border-radius: 4px;
+        background: S.night;
+        border-width: 1.5px;
+        border-color: root.h.transparentize(1 - 0.9 * root.lit);
+        drop-shadow-blur: 20px * root.lit; drop-shadow-color: root.h.transparentize(0.5);
+        clip: true;
+        Rectangle {
+            y: parent.height * (1 - Math.clamp(root.load / 100, 0.03, 1));
+            height: parent.height * Math.clamp(root.load / 100, 0.03, 1);
+            background: @linear-gradient(0deg, root.h.transparentize(0.45) 0%, root.h.transparentize(0.88) 100%);
+        }
+        // polished silicon sheen
+        Rectangle { background: @linear-gradient(135deg, #ffffff17 0%, #ffffff00 42%); }
+        Rectangle {
+            opacity: root.lit;
+            VerticalLayout {
+                alignment: center; spacing: 0px;
+                Text { text: S.deg(root.temp); color: S.frost; font-size: 24px; font-weight: 300; horizontal-alignment: center; }
+                Text { text: root.name; color: S.haze; font-size: 11.5px; horizontal-alignment: center; }
+            }
+        }
+    }
+}
+
+component Keyboard inherits Rectangle {
+    in property <float> lit: 1;          // boot progress
+    in property <bool> pickable;         // static mode: zones can be clicked
+    property <float> ux: self.width / 19.25 / 1px;
+    property <float> uy: self.height / 5.8 / 1px;
+    property <float> rate: 0.12 + S.speed * 0.09;
+    property <float> dir: S.direction == 2 ? 1 : -1;
+    pure function on(z: int) -> float { return Math.clamp((root.lit - 0.55 - z * 0.08) / 0.14, 0, 1); }
+    pure function zc(z: int) -> color {
+        if (S.kb-idle-off) { return #000; }
+        if (S.effect == 0) { return S.zone-on[z] ? S.zone-colors[z].mix(#000, S.brightness / 100) : #000; }
+        if (S.effect >= 6) { return S.live-zones[z]; }
+        if (S.effect == 1) { return S.fx-color.mix(#000, (0.55 - 0.45 * Math.cos(S.t * root.rate * 360deg)) * S.brightness / 100); }
+        if (S.effect == 2) { return hsv(Math.mod(S.t * root.rate * 90, 360), 1, S.brightness / 100); }
+        if (S.effect == 3) { return hsv(Math.mod(S.t * root.rate * 120 - root.dir * z * 70 + 720, 360), 1, S.brightness / 100); }
+        if (S.effect == 4) {
+            return S.fx-color.mix(#000, Math.max(0.05, 1 - Math.abs((root.dir > 0 ? z : 3 - z) - Math.mod(S.t * root.rate * 2, 5) + 0.5)) * S.brightness / 100);
+        }
+        return S.fx-color.mix(#000, (0.55 + 0.45 * Math.cos(S.t * root.rate * 360deg - Math.abs(z - 1.5) * 120deg)) * S.brightness / 100);
+    }
+    property <[color]> zcol: [zc(0).mix(#000, on(0)), zc(1).mix(#000, on(1)), zc(2).mix(#000, on(2)), zc(3).mix(#000, on(3))];
+    // light spilling onto the deck
+    for zz in 4 : Rectangle {
+        x: (zz < 3 ? zz * 5 : 15.25) * root.ux * 1px - 30px;
+        width: (zz < 3 ? 5 : 4) * root.ux * 1px + 60px;
+        y: -26px; height: root.height + 52px;
+        background: @radial-gradient(circle, root.zcol[zz].transparentize(0.6) 0%, #00000000 68%);
+    }
+    for k in S.keys : Rectangle {
+        x: k.x * root.ux * 1px + 1.5px;
+        y: k.y * root.uy * 1px + 1.5px;
+        width: k.w * root.ux * 1px - 3px;
+        height: k.h * root.uy * 1px - 3px;
+        property <bool> wasd: (k.y == 1.8 && k.x == 2.5) || (k.y == 2.8 && (k.x == 1.75 || k.x == 2.75 || k.x == 3.75));
+        border-radius: 3.5px;
+        background: @linear-gradient(180deg, root.zcol[k.zone].transparentize(0.74) 0%, root.zcol[k.zone].transparentize(0.9) 100%);
+        border-width: self.wasd ? 1.5px : 1px;
+        border-color: self.wasd ? root.zcol[k.zone].mix(#ffffff, 0.55) : root.zcol[k.zone].transparentize(0.15);
+        // top edge catches the light
+        Rectangle { x: 3px; y: 1px; width: parent.width - 6px; height: 1px; background: #ffffff14; }
+    }
+    if root.pickable : Rectangle {
+        for zz in 4 : Rectangle {
+            x: (zz < 3 ? zz * 5 : 15.25) * root.ux * 1px - 3px;
+            width: (zz < 3 ? 5 : 4) * root.ux * 1px + 6px;
+            y: -4px; height: root.height + 8px;
+            border-radius: 6px;
+            border-width: S.sel-zone == zz ? 1.5px : (zta.has-hover ? 1px : 0px);
+            border-color: S.sel-zone == zz ? S.frost : S.haze;
+            zta := TouchArea { mouse-cursor: pointer; clicked => { S.sel-zone = zz; } }
+        }
+    }
+}
+
+component XRay inherits Rectangle {
+    in property <float> boot;
+    property <float> pipes: Math.clamp((root.boot - 0.25) / 0.3, 0, 1);
+    property <float> dies: Math.clamp((root.boot - 0.4) / 0.2, 0, 1);
+    property <float> fans: Math.clamp((root.boot - 0.08) / 0.4, 0, 1);
+    // the part of the machine the open tab is about stays bright, the rest steps back
+    property <float> f-cool: S.page == 0 || S.page == 3 ? 1 : 0.4;
+    property <float> f-power: S.page == 0 || S.page == 1 || S.page == 3 ? 1 : 0.4;
+    property <float> f-keys: S.page == 2 || S.page == 3 ? 1 : 0.36;
+    animate f-cool, f-power, f-keys { duration: S.reduce-motion ? 0ms : 450ms; easing: ease-in-out; }
+    property <color> ch: S.heat(S.cpu-temp);
+    property <color> gh: S.heat(S.gpu-temp);
+    property <float> cspin: Math.clamp(S.cpu-rpm / 5500, 0, 1);
+    property <float> gspin: Math.clamp(S.gpu-rpm / 5500, 0, 1);
+    property <float> ram: S.ram-total > 0 ? Math.clamp(S.ram-used / S.ram-total, 0, 1) : 0;
+    property <float> batt: S.battery < 0 ? 0 : S.battery / 100;
+    // the mode the machine is actually running (Performance waits for the charger)
+    property <int> mode: S.effective-profile;
+    property <color> mc: S.mode-col(root.mode);
+    animate mc { duration: S.reduce-motion ? 0ms : 600ms; }
+    property <float> flash-at: -10;
+    property <float> flash: Math.clamp((S.t - root.flash-at) / 1.1, 0, 1);
+    changed mode => { root.flash-at = S.t; }
+    property <color> batt-c: S.battery >= 0 && S.battery < 20 && !S.on-ac ? #ff6a3d : (S.charging ? S.glacier : #5ff0b8);
+
+    // hot air leaving the rear exhaust, as fast as the fans spin
+    if !S.reduce-motion : Rectangle {
+        opacity: root.fans * root.f-cool;
+        for i in 14 : Rectangle {
+            property <bool> gpu: i >= 7;
+            property <float> spin: self.gpu ? root.gspin : root.cspin;
+            property <float> f: Math.mod(S.t * (0.35 + self.spin * 1.3) + Math.mod(i * 0.381, 1), 1);
+            x: (self.gpu ? 818px : 196px) + Math.mod(i * 37, 7) * 15px;
+            y: 18px - self.f * 34px;
+            width: 2px; height: 10px; border-radius: 1px;
+            background: @linear-gradient(0deg, (self.gpu ? root.gh : root.ch).transparentize(0.2) 0%, #00000000 100%);
+            opacity: self.spin * (1 - self.f) * 0.85;
+        }
+    }
+
+    // chassis
+    Rectangle {
+        x: 150px; y: 6px; width: 812px; height: 386px;
+        border-radius: 24px;
+        background: @linear-gradient(180deg, #142036 0%, #0f1829 70%, #0d1525 100%);
+        border-width: 1.5px; border-color: S.wire.mix(root.mc, 0.58);
+        // the chassis glows in the mode's colour, more as the mode gets stronger
+        drop-shadow-blur: 22px + root.mode * 10px;
+        drop-shadow-color: root.mc.transparentize(0.86 - root.mode * 0.05);
+        opacity: Math.clamp(root.boot * 4, 0, 1);
+        clip: true;
+        // a sweep of light across the machine when the mode changes
+        if root.flash < 1 && !S.reduce-motion : Rectangle {
+            x: root.flash * (parent.width + 160px) - 160px; width: 160px;
+            background: @linear-gradient(90deg, #00000000 0%, root.mc.transparentize(0.75) 70%, root.mc.transparentize(0.5) 100%);
+        }
+        // bevel highlight along the rear edge
+        Rectangle { x: 24px; y: 1px; width: parent.width - 48px; height: 1px; background: #ffffff1c; }
+        // rear vents between the fin stacks
+        for i in 40 : Rectangle { x: 170px + i * 11.8px; y: 0px; width: 5px; height: 8px; border-radius: 1.5px; background: #1c2944; }
+        // palm rest line and touchpad
+        Rectangle { x: 20px; y: 340px; width: parent.width - 40px; height: 1px; background: S.wire.transparentize(0.5); }
+    }
+    // hinges
+    for side in 2 : Rectangle {
+        x: side == 0 ? 168px : 876px; y: 0px; width: 68px; height: 11px; border-radius: 5px;
+        background: @linear-gradient(180deg, #24324f 0%, #151f33 100%);
+        border-width: 1px; border-color: S.wire;
+        opacity: Math.clamp(root.boot * 4, 0, 1);
+    }
+
+    // motherboard under the chips: a slightly lighter board with traces and screw posts
+    Rectangle {
+        x: 334px; y: 46px; width: 444px; height: 130px;
+        border-radius: 10px;
+        background: #ffffff05;
+        border-width: 1px; border-color: S.wire.transparentize(0.55);
+        opacity: root.dies * root.f-power;
+        for c in 4 : Rectangle {
+            x: Math.mod(c, 2) == 0 ? 8px : parent.width - 16px; y: c < 2 ? 8px : parent.height - 16px;
+            width: 8px; height: 8px; border-radius: 4px; border-width: 1px; border-color: S.wire;
+        }
+        for i in 6 : Rectangle { x: 120px + i * 14px; y: 104px; width: 1px; height: 8px; background: S.wire.transparentize(0.3); }
+        for i in 6 : Rectangle { x: 248px + i * 14px; y: 104px; width: 1px; height: 8px; background: S.wire.transparentize(0.3); }
+        Rectangle { x: 230px; y: 60px; width: 22px; height: 1px; background: S.wire.transparentize(0.3); }
+        Rectangle { x: 230px; y: 66px; width: 22px; height: 1px; background: S.wire.transparentize(0.3); }
+    }
+
+    // heat pipes: two from each chip, across the fans and into that side's fins
+    Rectangle {
+        opacity: root.f-cool;
+        HeatPipe { width: root.width; height: root.height; x0: 474; y0: 94; xt: 352; yf: 27; xe: 194; heat: root.ch; flow: S.cpu-load / 100; lit: root.pipes; }
+        HeatPipe { width: root.width; height: root.height; x0: 474; y0: 118; xt: 338; yf: 35; xe: 194; heat: root.ch; flow: S.cpu-load / 100; lit: root.pipes; }
+        HeatPipe { width: root.width; height: root.height; x0: 640; y0: 94; xt: 760; yf: 27; xe: 918; heat: root.gh; flow: S.gpu-load / 100; lit: root.pipes; }
+        HeatPipe { width: root.width; height: root.height; x0: 640; y0: 118; xt: 774; yf: 35; xe: 918; heat: root.gh; flow: S.gpu-load / 100; lit: root.pipes; }
+    }
+
+    // cooling: radiator fins, scroll housings, fans
+    Rectangle {
+        opacity: root.f-cool;
+        for side in 2 : Rectangle {
+            x: side == 0 ? 188px : 810px; y: 20px; width: 114px; height: 22px;
+            border-radius: 3px; border-width: 1px; border-color: S.wire;
+            background: #0c132288;
+            opacity: root.fans;
+            for i in 19 : Rectangle { x: 4px + i * 5.9px; y: 2px; width: 1px; height: parent.height - 4px; background: (side == 0 ? root.ch : root.gh).transparentize(0.4); }
+        }
+        Image { x: 186px; y: 40px; width: 136px; height: 136px; source: @image-url("icons/housing.svg"); colorize: S.wire.mix(root.ch, 0.72); opacity: root.fans; }
+        Image { x: 790px; y: 40px; width: 136px; height: 136px; source: @image-url("icons/housing_r.svg"); colorize: S.wire.mix(root.gh, 0.72); opacity: root.fans; }
+        Fan { x: 196px; y: 50px; width: 116px; height: 116px; angle: S.cpu-fan-angle; heat: root.ch; rpm: S.cpu-rpm; rise: root.fans; }
+        Fan { x: 800px; y: 50px; width: 116px; height: 116px; angle: S.gpu-fan-angle; heat: root.gh; rpm: S.gpu-rpm; rise: root.fans; mirror: true; }
+    }
+
+    // solid footprints so dimmed chips never show the pipes beneath them
+    Rectangle { x: 444px; y: 60px; width: 122px; height: 88px; border-radius: 6px; background: S.night; opacity: root.dies; }
+    Rectangle { x: 584px; y: 60px; width: 92px; height: 88px; border-radius: 6px; background: S.night; opacity: root.dies; }
+    // silicon, memory
+    Rectangle {
+        opacity: root.f-power;
+        Chip { x: 444px; y: 60px; width: 122px; height: 88px; die-w: 80px; die-h: 58px; name: "CPU"; temp: S.cpu-temp; load: S.cpu-load; lit: root.dies; }
+        Chip { x: 584px; y: 60px; width: 92px; height: 88px; die-w: 62px; die-h: 62px; name: "GPU"; temp: S.gpu-temp; load: S.gpu-load; lit: root.dies; }
+        // graphics memory around the GPU, brighter as the GPU works
+        for i in 4 : Rectangle {
+            x: 584px + Math.mod(i, 2) * 70px; y: i < 2 ? 40px : 152px; width: 22px; height: 15px; border-radius: 2px;
+            background: S.glacier.transparentize(1 - 0.08 - 0.3 * S.gpu-load / 100);
+            border-width: 1px; border-color: S.wire;
+            opacity: root.dies;
+        }
+        // memory module: chips light up with the RAM in use
+        Rectangle {
+            x: 382px; y: 156px; width: 190px; height: 13px; border-radius: 2px;
+            background: #0c1322; border-width: 1px; border-color: S.wire;
+            opacity: root.dies;
+            for i in 8 : Rectangle {
+                x: 5px + i * 22.6px; y: 3px; width: 18px; height: parent.height - 6px; border-radius: 1px;
+                background: (i + 0.5) / 8 <= root.ram ? S.glacier.transparentize(0.25) : #2a3a5c66;
+            }
+        }
+        Text { x: 374px - self.width; y: 155px; text: "RAM \{Math.round(S.ram-used * 10) / 10} GB"; color: S.haze; font-size: 11px; opacity: root.dies; }
+    }
+
+    Keyboard {
+        x: 216px; y: 180px; width: 680px; height: 160px;
+        lit: root.boot;
+        opacity: root.f-keys;
+        pickable: S.page == 2 && S.effect == 0;
+    }
+
+    // palm rest x-ray: battery pack under it, speakers at the corners, touchpad on top
+    Rectangle {
+        opacity: root.dies * root.f-power;
+        Rectangle {
+            x: 312px; y: 354px; width: 488px; height: 24px; border-radius: 5px;
+            border-width: 1px; border-color: S.wire;
+            clip: true;
+            Rectangle {
+                x: 0px; width: parent.width * root.batt; height: parent.height;
+                background: @linear-gradient(90deg, root.batt-c.transparentize(0.92) 0%, root.batt-c.transparentize(0.72) 100%);
+            }
+            // charging: a bright band sweeps into the cells
+            if S.charging && !S.reduce-motion : Rectangle {
+                x: parent.width * root.batt * Math.mod(S.t * 0.4, 1) - 30px; width: 30px;
+                background: @linear-gradient(90deg, #00000000 0%, root.batt-c.transparentize(0.65) 100%);
+            }
+            for i in 3 : Rectangle { x: parent.width * (i + 1) / 4; width: 1px; background: S.wire.transparentize(0.3); }
+        }
+        Text { x: 806px; y: 357px; text: S.battery < 0 ? "" : "\{S.battery}%"; color: root.batt-c; font-size: 12.5px; }
+        Rectangle { x: 476px; y: 348px; width: 160px; height: 38px; border-radius: 8px; background: #ffffff06; border-width: 1px; border-color: #ffffff10; }
+        for side in 2 : Rectangle {
+            x: side == 0 ? 186px : 870px; y: 353px; width: 56px; height: 26px;
+            for d in 24 : Rectangle {
+                x: Math.mod(d, 8) * 7px + 1px; y: Math.floor(d / 8) * 8px + 3px;
+                width: 3px; height: 3px; border-radius: 1.5px; background: #2a3a5c;
+            }
+        }
+    }
+
+    // front light bar: breathes in Quiet, glows in Balanced, races in Performance
+    Rectangle {
+        x: 486px; y: 389px; width: 140px; height: 4px; border-radius: 2px;
+        background: #0a1120;
+        opacity: Math.clamp(root.boot * 3, 0, 1);
+        property <float> lvl: S.reduce-motion ? 0.8
+            : (root.mode == 0 ? 0.45 + 0.3 * Math.sin(S.t * 70deg)
+            : (root.mode == 1 ? 0.8 : 0.75 + 0.25 * Math.sin(S.t * 540deg)));
+        Rectangle {
+            border-radius: 2px;
+            background: root.mc.transparentize(1 - parent.lvl);
+            drop-shadow-blur: 10px; drop-shadow-color: root.mc.transparentize(1 - parent.lvl);
+        }
+        if root.mode == 2 && !S.reduce-motion : Rectangle {
+            x: Math.mod(S.t * 1.6, 1) * (parent.width - 30px); width: 30px; border-radius: 2px;
+            background: @linear-gradient(90deg, #ffffff00 0%, #ffffffcc 50%, #ffffff00 100%);
+        }
+    }
+    // power mode readout, under the CPU figures
+    Rectangle {
+        x: 0px; y: 322px; width: 136px; height: 64px;
+        opacity: root.dies;
+        HorizontalLayout {
+            y: 0px; width: parent.width; height: 26px;
+            alignment: end; spacing: 7px;
+            Image {
+                width: 18px; image-fit: contain; colorize: root.mc;
+                source: root.mode == 0 ? @image-url("icons/mode_quiet.svg") : (root.mode == 1 ? @image-url("icons/mode_balanced.svg") : @image-url("icons/mode_perf.svg"));
+            }
+            Text { text: S.profile-name(root.mode); color: root.mc; font-size: 17px; font-weight: 600; vertical-alignment: center; }
+        }
+        Text {
+            y: 30px; width: parent.width; horizontal-alignment: right;
+            text: S.effective-profile != S.profile ? "until you plug in" : "power mode";
+            color: S.effective-profile != S.profile ? #ffc24b : S.haze; font-size: 12px;
+        }
+    }
+
+    // fan speeds sit outside the chassis, level with their fans
+    Rectangle {
+        opacity: root.fans * root.f-cool;
+        Rectangle { x: 124px; y: 108px; width: 64px; height: 1px; background: S.wire; }
+        Text { x: 0px; y: 80px; width: 112px; horizontal-alignment: right; text: "\{S.cpu-rpm}"; color: S.frost; font-size: 30px; font-weight: 300; }
+        Text { x: 0px; y: 116px; width: 112px; horizontal-alignment: right; text: "rpm, CPU fan"; color: S.haze; font-size: 12.5px; }
+        Rectangle { x: 924px; y: 108px; width: 64px; height: 1px; background: S.wire; }
+        Text { x: 1000px; y: 80px; width: 112px; text: "\{S.gpu-rpm}"; color: S.frost; font-size: 30px; font-weight: 300; }
+        Text { x: 1000px; y: 116px; width: 112px; text: "rpm, GPU fan"; color: S.haze; font-size: 12.5px; }
+    }
+    // load and clocks, level with the keyboard
+    Rectangle {
+        opacity: root.dies * root.f-power;
+        Text { x: 0px; y: 222px; width: 136px; horizontal-alignment: right; text: "\{Math.round(S.cpu-load)}%"; color: S.frost; font-size: 22px; font-weight: 300; }
+        Text { x: 0px; y: 250px; width: 136px; horizontal-alignment: right; text: "CPU load"; color: S.haze; font-size: 12.5px; }
+        Text { x: 0px; y: 270px; width: 136px; horizontal-alignment: right; text: "\{Math.round(S.cpu-mhz)} MHz"; color: S.haze; font-size: 12.5px; }
+        Text { x: 976px; y: 222px; width: 136px; text: "\{Math.round(S.gpu-load)}%"; color: S.frost; font-size: 22px; font-weight: 300; }
+        Text { x: 976px; y: 250px; width: 136px; text: "GPU load"; color: S.haze; font-size: 12.5px; }
+        Text { x: 976px; y: 270px; width: 136px; text: S.gpu-mhz < 0 ? "GPU resting" : "\{Math.round(S.gpu-mhz)} MHz"; color: S.haze; font-size: 12.5px; }
+    }
+}
+
+// ======================================================================= panels
+// A small pill that is clicked to step through choices.
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <color> tint: S.glacier;
+    callback clicked();
+    height: 26px;
+    width: ct.preferred-width + 22px;
+    border-radius: 13px;
+    background: root.on ? root.tint.transparentize(0.82) : transparent;
+    border-width: 1px;
+    border-color: root.on ? root.tint.transparentize(0.35) : (cta.has-hover ? S.haze : S.wire);
+    ct := Text { text: root.text; color: root.on || cta.has-hover ? S.frost : S.haze; font-size: 12.5px; }
+    cta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Fan curves: temperature across, fan speed up. Drag a point up or down.
+component CurveEditor inherits Rectangle {
+    in-out property <int> fan;
+    property <[float]> temps: [40, 55, 70, 80, 90];
+    property <length> gx: 38px;
+    property <length> gw: root.width - root.gx - 8px;
+    property <length> gh: root.height - 24px;
+    property <[float]> cur: root.fan == 0 ? S.curve-cpu : S.curve-gpu;
+    property <[float]> other: root.fan == 0 ? S.curve-gpu : S.curve-cpu;
+    property <color> ink: root.fan == 0 ? S.glacier : #b68cff;
+    property <color> other-ink: root.fan == 0 ? #b68cff : S.glacier;
+    pure function px(t: float) -> float { return (root.gx + root.gw * (Math.clamp(t, 40, 90) - 40) / 50) / 1px; }
+    pure function py(v: float) -> float { return (root.gh * (1 - v / 100)) / 1px; }
+    pure function line(c: [float]) -> string {
+        return "M \{px(40)} \{py(c[0])} L \{px(55)} \{py(c[1])} L \{px(70)} \{py(c[2])} L \{px(80)} \{py(c[3])} L \{px(90)} \{py(c[4])}";
+    }
+    // grid
+    for g in 3 : Rectangle { x: root.gx; y: root.gh * g / 2; width: root.gw; height: 1px; background: S.wire.transparentize(0.4); }
+    for g in 3 : Text { x: 0px; y: root.gh * g / 2 - 7px; width: root.gx - 8px; horizontal-alignment: right; text: ["100%", "50%", "0%"][g]; color: S.haze; font-size: 11px; }
+    for t[i] in root.temps : Text { x: root.px(t) * 1px - 12px; y: root.gh + 6px; width: 24px; horizontal-alignment: center; text: S.deg(t); color: S.haze; font-size: 11px; }
+    // the other fan's curve, faint
+    Path { width: root.width; height: root.height; viewbox-width: root.width / 1px; viewbox-height: root.height / 1px; commands: root.line(root.other); stroke: root.other-ink.transparentize(0.7); stroke-width: 1.5px; }
+    Path { width: root.width; height: root.height; viewbox-width: root.width / 1px; viewbox-height: root.height / 1px; commands: root.line(root.cur); stroke: root.ink; stroke-width: 2.5px; }
+    // where each fan is now
+    Rectangle {
+        property <float> t: root.fan == 0 ? S.cpu-temp : S.gpu-temp;
+        x: root.px(self.t) * 1px - 1px; y: 0px; width: 1px; height: root.gh;
+        background: S.heat(self.t).transparentize(0.5);
+    }
+    Rectangle {
+        property <float> t: root.fan == 0 ? S.cpu-temp : S.gpu-temp;
+        x: root.px(self.t) * 1px - 5px; y: root.py(S.curve-at(root.cur, self.t)) * 1px - 5px;
+        width: 10px; height: 10px; border-radius: 5px;
+        background: S.heat(self.t);
+        drop-shadow-blur: 8px; drop-shadow-color: S.heat(self.t);
+    }
+    // draggable points
+    for t[i] in root.temps : Rectangle {
+        x: root.px(t) * 1px - 9px; y: root.py(root.cur[i]) * 1px - 9px;
+        width: 18px; height: 18px;
+        Rectangle {
+            width: pa.pressed || pa.has-hover ? 14px : 11px; height: self.width; border-radius: self.width / 2;
+            background: S.night; border-width: 2.5px; border-color: root.ink;
+        }
+        if pa.pressed : Text { y: -18px; text: "\{Math.round(root.cur[i])}%"; color: S.frost; font-size: 12px; }
+        pa := TouchArea {
+            mouse-cursor: ns-resize;
+            moved => {
+                if (self.pressed) {
+                    S.curve-set(root.fan, i, Math.clamp(Math.round((1 - (parent.y + self.mouse-y) / root.gh) * 20) * 5, 0, 100));
+                }
+            }
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) { S.curve-done(); }
+            }
+        }
+    }
+}
+
+component CoolingPanel inherits Rectangle {
+    Text { x: 0px; y: 0px; text: "Fan mode"; color: S.haze; font-size: 13px; }
+    SlideSwitch {
+        x: 0px; y: 24px; width: 380px;
+        options: ["Auto", "Max", "Custom", "Curve"];
+        index: S.fan-mode; manual: true;
+        selected(i) => { S.set-fan-mode(i); }
+    }
+    Text {
+        x: 0px; y: 82px; width: 360px; wrap: word-wrap;
+        text: S.guard-active ? "The CPU or GPU hit 90°, so the fans are on full until both cool below 75°."
+            : ["The laptop sets fan speed from temperature: quiet at idle, fast under load.",
+               "Both fans run at full speed. Loud, but the coolest the laptop can be.",
+               "You choose each fan's speed. The safety guard steps in at 90°.",
+               "Each fan follows its own temperature curve. Drag the points to shape it."][S.fan-mode];
+        color: S.guard-active ? #ffc24b : S.haze; font-size: 13.5px;
+    }
+    if S.fan-mode == 3 : Rectangle {
+        x: 430px; y: 0px; width: 380px; height: 206px;
+        for f[i] in ["CPU fan", "GPU fan"] : Rectangle {
+            x: i * 86px; y: 0px; width: 76px; height: 22px;
+            Text { x: 0px; text: f; color: ed.fan == i ? S.frost : S.haze; font-size: 14px; font-weight: ed.fan == i ? 600 : 400; }
+            Rectangle { x: 0px; y: parent.height; width: 56px; height: 2px; background: ed.fan == i ? (i == 0 ? S.glacier : #b68cff) : transparent; }
+            TouchArea { mouse-cursor: pointer; clicked => { ed.fan = i; } }
+        }
+        Text {
+            x: parent.width - self.width; y: 2px;
+            text: "now \{Math.round(S.curve-at(S.curve-cpu, S.cpu-temp))}% and \{Math.round(S.curve-at(S.curve-gpu, S.gpu-temp))}%";
+            color: S.haze; font-size: 12.5px;
+        }
+        ed := CurveEditor { x: 0px; y: 34px; width: parent.width; height: 168px; }
+    }
+    if S.fan-mode != 3 : Rectangle {
+        x: 430px; y: 0px; width: 360px; height: 200px;
+        opacity: S.fan-mode == 2 ? 1 : 0.4;
+        animate opacity { duration: 250ms; }
+        Text { x: 0px; y: 0px; text: "CPU fan"; color: S.frost; font-size: 14px; }
+        Text { x: parent.width - self.width; y: 0px; text: "\{Math.round(S.fan-cpu)}%"; color: S.frost; font-size: 14px; }
+        Fader { x: 0px; y: 22px; width: parent.width; value <=> S.fan-cpu; step: 5; enabled: S.fan-mode == 2; committed => { S.fan-speeds-done(); } }
+        Text { x: 0px; y: 70px; text: "GPU fan"; color: S.frost; font-size: 14px; }
+        Text { x: parent.width - self.width; y: 70px; text: "\{Math.round(S.fan-gpu)}%"; color: S.frost; font-size: 14px; }
+        Fader { x: 0px; y: 92px; width: parent.width; value <=> S.fan-gpu; step: 5; enabled: S.fan-mode == 2; committed => { S.fan-speeds-done(); } }
+        if S.fan-mode != 2 : Text { x: 0px; y: 140px; text: "Switch to Custom to set these, or Curve to follow temperature."; color: S.haze; font-size: 12.5px; }
+    }
+    Rectangle {
+        x: 860px; y: 0px; width: 252px; height: 200px;
+        Text { x: 0px; y: 0px; text: "Safety guard"; color: S.frost; font-size: 14px; }
+        Toggle { x: parent.width - self.width; y: -2px; checked <=> S.fan-guard; toggled => { S.fan-guard-changed(); } }
+        Text { x: 0px; y: 30px; width: parent.width; wrap: word-wrap; text: "In Custom mode, fans go to full at 90° and return to your speeds below 75°."; color: S.haze; font-size: 12.5px; }
+        Reading { x: 0px; y: 96px; value: S.deg(S.sys-temp); unit: ""; label: "Inside the case"; size: 34px; }
+    }
+}
+
+component PowerPanel inherits Rectangle {
+    Text { x: 0px; y: 0px; text: "Power mode"; color: S.haze; font-size: 13px; }
+    ModeSwitch { x: 0px; y: 24px; width: 420px; }
+    Text {
+        x: 0px; y: 82px; width: 420px; wrap: word-wrap;
+        text: S.effective-profile != S.profile ? "Performance needs the charger. Running Balanced until you plug in."
+            : ["Lowest heat and noise. Good on battery, for browsing and films.",
+               "The everyday setting: plenty of speed with sensible fan noise.",
+               "Full CPU and GPU power for games and rendering. Fans work harder."][S.profile];
+        color: S.effective-profile != S.profile ? #ffc24b : S.haze; font-size: 13.5px;
+    }
+    Setting {
+        x: 0px; y: 140px; width: 420px;
+        label: "Match Windows power mode"; note: "Windows' own power slider follows this mode";
+        Toggle { x: parent.width - self.width; y: 16px; checked <=> S.sync-power; toggled => { S.sync-power-changed(); } }
+    }
+    HorizontalLayout {
+        x: 500px; y: 0px; width: 612px; height: 76px; spacing: 24px;
+        Reading { value: "\{Math.round(S.cpu-mhz)}"; unit: "MHz"; label: "CPU clock"; }
+        Reading { value: S.gpu-mhz < 0 ? "--" : "\{Math.round(S.gpu-mhz)}"; unit: S.gpu-mhz < 0 ? "" : "MHz"; label: S.gpu-mhz < 0 ? "GPU resting" : "GPU clock"; }
+        Reading { value: "\{Math.round(S.ram-used * 10) / 10}"; unit: "of \{Math.round(S.ram-total)} GB"; label: "Memory in use"; }
+    }
+    HorizontalLayout {
+        x: 500px; y: 116px; width: 612px; height: 76px; spacing: 24px;
+        Reading {
+            value: S.battery < 0 ? "--" : "\{S.battery}"; unit: "%";
+            label: S.charging ? "Battery, charging" : (S.on-ac ? "Battery, plugged in" : "Battery, on its own");
+            tint: S.battery >= 0 && S.battery < 20 && !S.on-ac ? #ff6a3d : S.frost;
+        }
+        Reading { value: S.deg(S.cpu-temp); unit: ""; label: "CPU temperature"; tint: S.heat(S.cpu-temp); }
+        Reading { value: S.deg(S.gpu-temp); unit: ""; label: "GPU temperature"; tint: S.heat(S.gpu-temp); }
+    }
+}
+
+// one row in the effect list, with a tiny live preview of the effect
+component EffectRow inherits Rectangle {
+    in property <int> fx;
+    property <bool> sel: S.effect == fx;
+    height: 34px;
+    pure function pc(z: int) -> color {
+        if (fx == 0) { return S.zone-colors[z]; }
+        if (fx == 1) { return S.fx-color.mix(#000, 0.55 - 0.45 * Math.cos(S.t * 120deg)); }
+        if (fx == 2) { return hsv(Math.mod(S.t * 60, 360), 0.9, 1); }
+        if (fx == 3) { return hsv(Math.mod(S.t * 80 - z * 70 + 720, 360), 0.9, 1); }
+        if (fx == 4) { return S.fx-color.mix(#000, Math.max(0.1, 1 - Math.abs(z - Math.mod(S.t * 1.4, 5) + 0.5))); }
+        if (fx == 5) { return S.fx-color.mix(#000, 0.55 + 0.45 * Math.cos(S.t * 200deg - Math.abs(z - 1.5) * 120deg)); }
+        if (fx == 8) { return [#ff2858, #ff9620, #28c8ff, #9646ff][z].mix(#000, Math.abs(Math.sin(S.t * (150 + z * 40) * 1deg + z * 1rad))); }
+        if (fx == 6) { return [#ff3d6e, #ffb02e, #2ec5ff, #8f45ff][z].mix(#000, 0.75 + 0.25 * Math.sin(S.t * 90deg + z * 50deg)); }
+        return S.heat(45 + z * 14);
+    }
+    Rectangle {
+        width: 3px; x: 0px; height: parent.height - 12px;
+        background: root.sel ? S.glacier : transparent;
+        border-radius: 1.5px;
+    }
+    for zz in 4 : Rectangle {
+        x: 14px + zz * 9px; y: (parent.height - 10px) / 2; width: 7px; height: 10px; border-radius: 2px;
+        background: root.pc(zz);
+        opacity: root.sel || ta.has-hover ? 1 : 0.45;
+    }
+    Text {
+        x: 64px; text: S.effect-name(root.fx);
+        color: root.sel || ta.has-hover ? S.frost : S.haze;
+        font-size: 14.5px; font-weight: root.sel ? 600 : 400;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { S.effect = root.fx; S.set-effect(root.fx); } }
+}
+
+component LightingPanel inherits Rectangle {
+    if S.kb-kind == 2 : Text {
+        x: 0px; y: 0px; width: 600px; wrap: word-wrap; color: S.haze; font-size: 14px;
+        text: "This " + S.model-name + " doesn't let Pulse control its keyboard light. Use its Fn shortcut for the backlight.";
+    }
+    if S.kb-kind != 2 : Text { x: 0px; y: 0px; text: "Built into the keyboard"; color: S.haze; font-size: 13px; }
+    for e in (S.kb-kind == 0 ? 6 : (S.kb-kind == 1 ? 2 : 0)) : EffectRow { x: e < 3 ? 0px : 160px; y: 22px + Math.mod(e, 3) * 34px; width: 156px; fx: e; }
+    if S.kb-kind == 1 : Text { x: 0px; y: 100px; width: 320px; wrap: word-wrap; text: "This keyboard has one colour, so Pulse sets its brightness and effect."; color: S.haze; font-size: 12.5px; }
+    if S.kb-kind == 0 : Text { x: 0px; y: 136px; text: "Driven by Pulse"; color: S.haze; font-size: 13px; }
+    if S.kb-kind == 0 : EffectRow { x: 0px; y: 158px; width: 156px; fx: 6; }
+    if S.kb-kind == 0 : EffectRow { x: 160px; y: 158px; width: 156px; fx: 7; }
+    if S.kb-kind == 0 : EffectRow { x: 0px; y: 190px; width: 156px; fx: 8; }
+    if S.kb-kind == 0 : EffectRow { x: 160px; y: 190px; width: 156px; fx: 9; }
+
+    Rectangle { x: 346px; y: 0px; width: 1px; height: 206px; background: S.wire; visible: S.kb-kind != 2; }
+
+    Rectangle {
+        x: 380px; y: 0px; width: 732px; height: 210px;
+        visible: S.kb-kind != 2;
+        Text { x: 0px; y: 0px; text: "Brightness"; color: S.frost; font-size: 14px; }
+        Text { x: 300px - self.width; y: 0px; text: "\{Math.round(S.brightness)}%"; color: S.frost; font-size: 14px; }
+        Fader { x: 0px; y: 20px; width: 300px; value <=> S.brightness; step: 5; committed => { S.lighting-changed(); } }
+
+        if S.effect >= 1 && S.effect <= 5 : Rectangle {
+            x: 340px; y: 0px; width: 392px; height: 60px;
+            Text { x: 0px; y: 0px; text: "Speed"; color: S.frost; font-size: 14px; }
+            Text { x: 180px - self.width; y: 0px; text: "\{Math.round(S.speed)}"; color: S.frost; font-size: 14px; }
+            Fader { x: 0px; y: 20px; width: 180px; minimum: 1; maximum: 9; step: 1; value <=> S.speed; committed => { S.lighting-changed(); } }
+            if S.effect >= 3 : SlideSwitch {
+                x: 210px; y: 12px; width: 182px; height: 36px;
+                options: ["Leftward", "Rightward"];
+                index: S.direction == 1 ? 0 : 1; manual: true;
+                selected(i) => { S.direction = i == 0 ? 1 : 2; S.lighting-changed(); }
+            }
+        }
+        if S.effect == 0 && S.kb-kind == 0 : Rectangle {
+            x: 340px; y: 0px; width: 392px; height: 60px;
+            Text { x: 0px; y: 0px; text: "Zone \{S.sel-zone + 1}"; color: S.frost; font-size: 14px; }
+            Text { x: 0px; y: 22px; width: 290px; text: "Click a zone on the keyboard above to choose it."; color: S.haze; font-size: 12.5px; wrap: word-wrap; }
+            Toggle {
+                x: parent.width - self.width; y: 0px; manual: true;
+                checked: S.zone-on[S.sel-zone];
+                toggled(v) => { S.zone-on[S.sel-zone] = v; S.lighting-changed(); }
+            }
+            Text { x: parent.width - 120px; y: 30px; width: 120px; horizontal-alignment: right; text: S.zone-on[S.sel-zone] ? "Lit" : "Off"; color: S.haze; font-size: 12.5px; }
+        }
+
+        if S.kb-kind == 0 && (S.effect == 0 || S.effect == 1 || S.effect == 4 || S.effect == 5) : Rectangle {
+            x: 0px; y: 80px; width: 732px; height: 130px;
+            for i in 9 : Swatch {
+                x: 4px + i * 38px; y: 4px; c: S.swatch(i);
+                selected: S.effect == 0 ? S.zone-colors[S.sel-zone] == self.c : S.fx-color == self.c;
+                clicked => { S.pick-color(S.effect == 0 ? S.sel-zone : -1, self.c); }
+            }
+            Text { x: 0px; y: 48px; text: S.recent.length == 0 ? "Colours you mix will be kept here." : "Recent"; color: S.haze; font-size: 12.5px; }
+            for c[i] in S.recent : Swatch { x: 60px + i * 36px; y: 44px; c: c; clicked => { S.pick-color(S.effect == 0 ? S.sel-zone : -1, self.c); } }
+            TextButton {
+                x: 0px; y: 88px; label: "Mix a colour";
+                clicked => {
+                    S.picker-target = S.effect == 0 ? S.sel-zone : -1;
+                    S.ph = (S.effect == 0 ? S.zone-colors[S.sel-zone] : S.fx-color).to-hsv().hue;
+                    S.ps = (S.effect == 0 ? S.zone-colors[S.sel-zone] : S.fx-color).to-hsv().saturation;
+                    S.pv = (S.effect == 0 ? S.zone-colors[S.sel-zone] : S.fx-color).to-hsv().value;
+                    S.picker-open = true;
+                }
+            }
+            if S.effect == 0 : TextButton { x: 140px; y: 88px; label: "Use on all zones"; clicked => { S.pick-color(4, S.zone-colors[S.sel-zone]); } }
+        }
+        if S.effect == 2 || S.effect == 3 : Text {
+            x: 0px; y: 84px; width: 420px; wrap: word-wrap;
+            text: "This effect runs through every colour by itself, so there's no colour to pick.";
+            color: S.haze; font-size: 13.5px;
+        }
+        if S.effect == 6 : Rectangle {
+            x: 0px; y: 0px; width: 732px; height: 210px;
+            Text { x: 0px; y: 72px; width: 320px; wrap: word-wrap; text: "The four zones follow the left, centre-left, centre-right and right of your screen."; color: S.haze; font-size: 13px; }
+            Text { x: 0px; y: 122px; text: "Reaction"; color: S.haze; font-size: 12.5px; }
+            SlideSwitch { x: 0px; y: 142px; width: 300px; height: 36px; options: ["Fast", "Even", "Slow"]; index <=> S.glow-reaction; selected => { S.glow-changed(); } }
+            Text { x: 340px; y: 0px; text: "Colour"; color: S.frost; font-size: 14px; }
+            SlideSwitch { x: 340px; y: 20px; width: 300px; height: 36px; options: ["True", "Rich", "Bold"]; index <=> S.glow-punch; selected => { S.glow-changed(); } }
+            Setting { x: 340px; y: 72px; width: 392px; label: "One colour for the whole keyboard";
+                Toggle { x: parent.width - self.width; y: 10px; checked <=> S.glow-single; toggled => { S.glow-changed(); } } }
+            Setting { x: 340px; y: 116px; width: 392px; label: "Keep keys lit in dark scenes";
+                Toggle { x: parent.width - self.width; y: 10px; checked <=> S.glow-keep-lit; toggled => { S.glow-changed(); } } }
+            Setting { x: 340px; y: 160px; width: 392px; label: "Swap left and right";
+                Toggle { x: parent.width - self.width; y: 10px; checked <=> S.glow-mirror; toggled => { S.glow-changed(); } } }
+        }
+        if S.effect == 7 : Rectangle {
+            x: 0px; y: 0px; width: 732px; height: 210px;
+            Text {
+                x: 0px; y: 66px; width: 310px; wrap: word-wrap; color: S.haze; font-size: 12.5px;
+                text: S.thermal-mode == 0 ? "Zone 1 shows the CPU, zone 4 the GPU, with a blend between: blue when cool, through green and amber, to red." : "Every zone shows whichever chip is hotter: blue when cool, through green and amber, to red.";
+            }
+            Text { x: 0px; y: 140px; text: "Coolest colour at"; color: S.frost; font-size: 14px; }
+            Stepper { x: 196px; y: 134px; value <=> S.thermal-lo; lo: 30; hi: S.thermal-hi - 10; changed => { S.glow-changed(); } }
+            Text { x: 0px; y: 180px; text: "Hottest colour at"; color: S.frost; font-size: 14px; }
+            Stepper { x: 196px; y: 174px; value <=> S.thermal-hi; lo: S.thermal-lo + 10; hi: 100; changed => { S.glow-changed(); } }
+            Text { x: 340px; y: 0px; text: "Show"; color: S.frost; font-size: 14px; }
+            SlideSwitch { x: 340px; y: 20px; width: 300px; height: 36px; options: ["Each chip", "Hotter chip"]; index <=> S.thermal-mode; selected => { S.glow-changed(); } }
+            Setting { x: 340px; y: 72px; width: 392px; label: "Breathe with the load"; note: "Slow at rest, quicker as the chips work harder";
+                Toggle { x: parent.width - self.width; y: 16px; checked <=> S.thermal-breathe; toggled => { S.glow-changed(); } } }
+            Text { x: 340px; y: 146px; width: 392px; wrap: word-wrap; text: "Above the hottest point the keys pulse quickly, so you notice."; color: S.haze; font-size: 12.5px; }
+        }
+        if S.effect == 8 : Rectangle {
+            x: 0px; y: 0px; width: 732px; height: 210px;
+            Text {
+                x: 0px; y: 66px; width: 310px; wrap: word-wrap; color: S.haze; font-size: 12.5px;
+                text: S.audio-style == 1 ? "The whole keyboard pulses with the music, and beats ripple from left to right. Bass-heavy songs glow warm, bright ones cool."
+                    : S.audio-style == 2 ? "Bass on the left, treble on the right, in colours from the cover of what's playing."
+                    : "Bass on the left, treble on the right. Beats flash the keys brighter.";
+            }
+            Text { x: 340px; y: 0px; text: "Style"; color: S.frost; font-size: 14px; }
+            SlideSwitch { x: 340px; y: 20px; width: 360px; height: 36px; options: ["Spectrum", "Pulse", "Album colours"]; index <=> S.audio-style; selected => { S.glow-changed(); } }
+            Text { x: 340px; y: 72px; text: "Sensitivity"; color: S.frost; font-size: 14px; }
+            SlideSwitch { x: 340px; y: 92px; width: 300px; height: 36px; options: ["Low", "Normal", "High"]; index <=> S.audio-sens; selected => { S.glow-changed(); } }
+            Setting { x: 340px; y: 146px; width: 392px; label: "Glow softly when it's quiet";
+                Toggle { x: parent.width - self.width; y: 10px; checked <=> S.audio-idle; toggled => { S.glow-changed(); } } }
+        }
+        if S.effect == 9 : Rectangle {
+            x: 0px; y: 0px; width: 732px; height: 210px;
+            Text { x: 0px; y: 66px; width: 310px; wrap: word-wrap; text: "Colours from the cover of what's playing in Spotify, your browser or any media player. They drift slowly across the keys."; color: S.haze; font-size: 12.5px; }
+            Text { x: 340px; y: 0px; text: S.media-title != "" ? "Now playing" : "Nothing playing"; color: S.frost; font-size: 14px; }
+            Text { x: 340px; y: 22px; width: 392px; overflow: elide; text: S.media-title != "" ? S.media-title : "Play something and its cover colours appear here."; color: S.haze; font-size: 13px; }
+            for c[i] in S.media-palette : Rectangle {
+                x: 340px + i * 50px; y: 56px; width: 40px; height: 40px; border-radius: 20px; background: c;
+                drop-shadow-blur: 14px; drop-shadow-color: c.transparentize(0.5);
+            }
+        }
+    }
+}
+
+component Graph inherits Rectangle {
+    in property <string> name;
+    in property <string> temp-path;
+    in property <string> temp-fill;
+    in property <string> load-path;
+    in property <float> now;
+    in property <float> load;
+    in property <float> lo;
+    in property <float> hi;
+    property <color> h: S.heat(now);
+    Text { x: 0px; y: 0px; text: root.name; color: S.frost; font-size: 15px; font-weight: 600; }
+    Text { x: 44px; y: 1px; text: "\{S.deg(root.now)} now, \{Math.round(root.load)}% load"; color: root.h; font-size: 14px; }
+    Text { x: 520px - self.width; y: 2px; text: "Low \{S.deg(root.lo)}, high \{S.deg(root.hi)}"; color: S.haze; font-size: 12.5px; }
+    Rectangle {
+        x: 0px; y: 28px; width: 520px; height: 150px;
+        clip: true;
+        for i in 3 : Rectangle { y: parent.height - (20 + i * 20) / 80 * parent.height; height: 1px; background: S.wire.transparentize(0.5); }
+        Rectangle { y: parent.height - 1px; height: 1px; background: S.wire; }
+        Path {
+            width: 520px; height: 150px; viewbox-width: 520; viewbox-height: 150;
+            commands: root.temp-fill;
+            fill: @linear-gradient(180deg, root.h.transparentize(0.6) 0%, root.h.transparentize(1) 100%);
+        }
+        Path {
+            width: 520px; height: 150px; viewbox-width: 520; viewbox-height: 150;
+            commands: root.load-path;
+            stroke: S.haze.transparentize(0.45); stroke-width: 1px;
+        }
+        Path {
+            width: 520px; height: 150px; viewbox-width: 520; viewbox-height: 150;
+            commands: root.temp-path;
+            stroke: root.h; stroke-width: 2px;
+        }
+        for i in 3 : Text { x: 4px; y: parent.height - (20 + i * 20) / 80 * parent.height - 15px; text: S.deg(40 + i * 20); color: S.haze.transparentize(0.3); font-size: 11px; }
+    }
+    Text { x: 0px; y: 186px; text: "Last 90 seconds. The coloured line is temperature, the grey line is load."; color: S.haze; font-size: 12px; }
+}
+
+component HistoryPanel inherits Rectangle {
+    Graph { x: 0px; y: 0px; width: 520px; height: 210px; name: "CPU"; temp-path: S.cpu-temp-path; temp-fill: S.cpu-temp-fill; load-path: S.cpu-load-path; now: S.cpu-temp; load: S.cpu-load; lo: S.cpu-min; hi: S.cpu-max; }
+    Graph { x: 592px; y: 0px; width: 520px; height: 210px; name: "GPU"; temp-path: S.gpu-temp-path; temp-fill: S.gpu-temp-fill; load-path: S.gpu-load-path; now: S.gpu-temp; load: S.gpu-load; lo: S.gpu-min; hi: S.gpu-max; }
+}
+
+component AutomatePanel inherits Rectangle {
+    // game profiles
+    Text { x: 0px; y: 0px; text: "Game profiles"; color: S.frost; font-size: 15px; }
+    Text { x: 0px; y: 22px; text: "While one of these apps is in front, Pulse switches to its settings."; color: S.haze; font-size: 12.5px; }
+    Flickable {
+        x: 0px; y: 48px; width: 600px; height: 112px;
+        content-height: S.rules.length * 36px;
+        for r[i] in S.rules : Rectangle {
+            y: i * 36px; height: 32px; width: 600px;
+            Rectangle { y: parent.height - 1px; height: 1px; background: S.wire.transparentize(0.5); }
+            Text {
+                x: 0px; width: 168px; text: r.exe; overflow: elide;
+                color: S.active-rule == r.exe ? S.glacier : S.frost; font-size: 14px;
+                font-weight: S.active-rule == r.exe ? 600 : 400;
+            }
+            HorizontalLayout {
+                x: 176px; spacing: 8px; alignment: start;
+                padding-top: 3px; padding-bottom: 3px;
+                Pill {
+                    text: r.profile < 0 ? "Power: keep" : S.profile-name(r.profile);
+                    on: r.profile >= 0; tint: r.profile >= 0 ? S.mode-col(r.profile) : S.glacier;
+                    clicked => { S.rule-cycle(i, 0); }
+                }
+                Pill {
+                    text: r.fan < 0 ? "Fans: keep" : "Fans " + S.fan-name(r.fan);
+                    on: r.fan >= 0;
+                    clicked => { S.rule-cycle(i, 1); }
+                }
+                Pill {
+                    text: r.preset != "" ? r.preset : r.effect < 0 ? "Lights: keep" : S.effect-name(r.effect);
+                    on: r.effect >= 0 || r.preset != ""; tint: #ff9620;
+                    clicked => { S.rule-cycle(i, 2); }
+                }
+            }
+            Rectangle {
+                x: parent.width - 28px; width: 26px; height: 26px; y: 3px; border-radius: 13px;
+                background: xa.has-hover ? #ff5a3c33 : transparent;
+                Text { text: "×"; color: xa.has-hover ? #ff8a70 : S.haze; font-size: 18px; }
+                xa := TouchArea { mouse-cursor: pointer; clicked => { S.rule-remove(i); } }
+            }
+        }
+    }
+    if S.rules.length == 0 : Text { x: 0px; y: 56px; width: 560px; wrap: word-wrap; text: "No games yet. Switch to a game for a moment, come back, and add it below."; color: S.haze; font-size: 13px; }
+    Text { x: 0px; y: 176px; text: "Add:"; color: S.haze; font-size: 13px; }
+    HorizontalLayout {
+        x: 40px; y: 170px; height: 26px; spacing: 8px; alignment: start;
+        for a in S.recent-apps : Pill { text: "+ " + a; clicked => { S.rule-add(a); } }
+    }
+    if S.recent-apps.length == 0 : Text { x: 40px; y: 176px; text: "apps you use show up here"; color: S.haze; font-size: 12.5px; }
+
+    Rectangle { x: 640px; y: 0px; width: 1px; height: 206px; background: S.wire; }
+
+    // alerts, notifications, overlay
+    Rectangle {
+        x: 676px; y: 0px; width: 436px; height: 210px;
+        Setting {
+            y: 0px; width: parent.width; label: "Temperature alert"; note: "Red flash if the CPU or GPU stays this hot";
+            Toggle { x: parent.width - self.width; y: 16px; checked <=> S.alert-on; toggled => { S.automate-changed(); } }
+            Rectangle {
+                x: parent.width - 156px; y: 13px; width: 96px; height: 30px;
+                opacity: S.alert-on ? 1 : 0.4;
+                Text { x: 0px; text: "−"; color: ma.has-hover ? S.frost : S.haze; font-size: 18px; width: 20px; horizontal-alignment: center; }
+                ma := TouchArea { x: 0px; width: 24px; mouse-cursor: pointer; clicked => { S.alert-temp = Math.max(75, S.alert-temp - 5); S.automate-changed(); } }
+                Text { x: 24px; width: 48px; horizontal-alignment: center; text: S.deg(S.alert-temp); color: S.frost; font-size: 15px; }
+                Text { x: 72px; text: "+"; color: pa.has-hover ? S.frost : S.haze; font-size: 18px; width: 20px; horizontal-alignment: center; }
+                pa := TouchArea { x: 72px; width: 24px; mouse-cursor: pointer; clicked => { S.alert-temp = Math.min(100, S.alert-temp + 5); S.automate-changed(); } }
+            }
+        }
+        Setting {
+            y: 70px; width: parent.width; label: "Notification flash"; note: "Keys pulse on chat and Windows alerts";
+            Toggle { x: parent.width - self.width; y: 16px; checked <=> S.notify-flash; toggled => { S.automate-changed(); } }
+            for c[i] in [#ffffff, #3fd0ff, #5ff0b8, #ff5aa0] : Rectangle {
+                x: parent.width - 156px + i * 24px; y: 18px; width: 18px; height: 18px; border-radius: 9px;
+                background: c;
+                opacity: S.notify-flash ? 1 : 0.4;
+                border-width: S.notify-color == c ? 2px : 0px; border-color: S.night;
+                Rectangle { width: 24px; height: 24px; border-radius: 12px; border-width: 1.5px; border-color: S.notify-color == c ? S.frost : transparent; }
+                TouchArea { mouse-cursor: pointer; clicked => { S.notify-color = c; S.automate-changed(); } }
+            }
+        }
+        Setting {
+            y: 140px; width: parent.width; label: "In-game overlay"; note: "Temps and fans over borderless games. Ctrl+Alt+O";
+            Toggle { x: parent.width - self.width; y: 16px; checked <=> S.overlay-on; toggled => { S.automate-changed(); } }
+        }
+    }
+}
+
+component SettingsPanel inherits Rectangle {
+    VerticalLayout {
+        x: 0px; y: 0px; width: 500px; alignment: start;
+        Setting { label: "Sticky Keys shortcut"; note: "Pressing Shift five times turns on Sticky Keys";
+            Toggle { x: parent.width - self.width; y: 16px; checked <=> S.sticky-keys; toggled => { S.sticky-changed(); } } }
+        Setting { label: "Windows and menu keys"; note: "Turn off so a stray press can't drop you out of a game";
+            Toggle { x: parent.width - self.width; y: 16px; checked <=> S.win-keys; toggled => { S.settings-changed(); } } }
+        Setting { label: "Backlight off when idle"; note: "Keys go dark after 30 seconds and light up when you type";
+            Toggle { x: parent.width - self.width; y: 16px; checked <=> S.backlight-timeout; toggled => { S.settings-changed(); } } }
+        Setting { label: "Start with Windows"; note: "Pulse waits in the tray and restores your settings at sign-in";
+            Toggle { x: parent.width - self.width; y: 16px; checked <=> S.autostart; toggled => { S.autostart-changed(); } } }
+    }
+    Rectangle { x: 556px; y: 0px; width: 1px; height: 210px; background: S.wire; }
+    Rectangle {
+        x: 596px; y: 0px; width: 516px; height: 210px;
+        Text { x: 0px; y: 8px; text: S.acer-app + " key"; color: S.frost; font-size: 15px; }
+        Text { x: 0px; y: 32px; width: 340px; overflow: elide; text: S.learning ? "Press the " + S.acer-app + " key now." : "Opens Pulse: " + S.launch-key; color: S.learning ? S.glacier : S.haze; font-size: 12.5px; }
+        TextButton { x: parent.width - self.width; y: 10px; label: S.learning ? "Listening" : "Teach the key"; primary: !S.learning; clicked => { S.learn-key(); } }
+        Setting { x: 0px; y: 66px; width: parent.width; label: "Replace " + S.acer-app; note: S.nitro-state;
+            Toggle { x: parent.width - self.width; y: 16px; checked <=> S.replace-nitro; toggled => { S.replace-nitro-changed(); } } }
+        Setting { x: 0px; y: 130px; width: parent.width; label: "Temperatures in";
+            SlideSwitch { x: parent.width - self.width; y: 4px; width: 128px; height: 36px; options: ["°C", "°F"]; index: S.fahrenheit ? 1 : 0; manual: true; selected(i) => { S.fahrenheit = i == 1; S.settings-changed(); } } }
+        Text {
+            x: 0px; y: 190px; width: parent.width; overflow: elide;
+            text: S.hw-error != "" ? S.hw-error : "Pulse " + S.version + " for the Acer " + S.model-name + ". Closing the window leaves it in the tray.";
+            color: S.hw-error != "" ? #ff6a3d : S.haze; font-size: 12px;
+        }
+    }
+}
+
+component Picker inherits Rectangle {
+    background: #060a14c8;
+    TouchArea { clicked => { S.picker-open = false; } }
+    property <bool> shown;
+    init => { shown = true; }
+    property <color> picked: hsv(S.ph, S.ps, S.pv);
+    Rectangle {
+        width: 360px; height: 384px;
+        y: root.shown ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 20px;
+        opacity: root.shown ? 1 : 0;
+        animate y { duration: S.reduce-motion ? 0ms : 340ms; easing: ease-out-back; }
+        animate opacity { duration: S.reduce-motion ? 0ms : 200ms; }
+        border-radius: 20px;
+        background: S.deck;
+        border-width: 1px; border-color: S.wire;
+        drop-shadow-blur: 40px; drop-shadow-color: #000000b0;
+        TouchArea {}
+        Text { x: 22px; y: 18px; text: S.picker-target < 0 ? "Mix the effect colour" : "Mix a colour for zone \{S.picker-target + 1}"; color: S.frost; font-size: 15px; }
+        Rectangle {
+            x: 22px; y: 50px; width: parent.width - 44px; height: 190px;
+            border-radius: 12px; clip: true;
+            background: hsv(S.ph, 1, 1);
+            Rectangle { background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%); }
+            Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000 100%); }
+            Rectangle {
+                width: 18px; height: 18px; border-radius: 9px; border-width: 2px; border-color: white; background: root.picked;
+                x: S.ps * parent.width - 9px; y: (1 - S.pv) * parent.height - 9px;
+            }
+            TouchArea {
+                mouse-cursor: crosshair;
+                pointer-event(e) => { if (e.kind == PointerEventKind.down) { S.ps = Math.clamp(self.mouse-x / self.width, 0, 1); S.pv = 1 - Math.clamp(self.mouse-y / self.height, 0, 1); } }
+                moved => { if (self.pressed) { S.ps = Math.clamp(self.mouse-x / self.width, 0, 1); S.pv = 1 - Math.clamp(self.mouse-y / self.height, 0, 1); } }
+            }
+        }
+        Rectangle {
+            x: 22px; y: 256px; width: parent.width - 44px; height: 12px; border-radius: 6px;
+            background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.6%, #00ff00 33.3%, #00ffff 50%, #0000ff 66.6%, #ff00ff 83.3%, #ff0000 100%);
+            Rectangle { width: 8px; height: 22px; y: -5px; border-radius: 3px; background: S.frost; x: S.ph / 360 * parent.width - 4px; }
+            TouchArea {
+                mouse-cursor: pointer;
+                pointer-event(e) => { if (e.kind == PointerEventKind.down) { S.ph = Math.clamp(self.mouse-x / self.width, 0, 0.999) * 360; } }
+                moved => { if (self.pressed) { S.ph = Math.clamp(self.mouse-x / self.width, 0, 0.999) * 360; } }
+            }
+        }
+        Rectangle { x: 22px; y: 290px; width: 40px; height: 40px; border-radius: 20px; background: root.picked; }
+        Text { x: 74px; y: 298px; text: S.hex(root.picked); color: S.frost; font-size: 18px; font-weight: 300; }
+        TextButton { x: parent.width - 220px; y: 330px; label: "Cancel"; clicked => { S.picker-open = false; } }
+        TextButton { x: parent.width - 22px - self.width; y: 330px; label: "Use colour"; primary: true; clicked => { S.pick-color(S.picker-target, root.picked); S.picker-open = false; } }
+    }
+}
+
+component Sheet inherits Rectangle {
+    in property <length> w: 560px;
+    in property <length> h: 380px;
+    callback dismiss();
+    background: #060a14c8;
+    TouchArea { clicked => { root.dismiss(); } }
+    property <bool> shown;
+    init => { shown = true; }
+    Rectangle {
+        width: root.w; height: root.h;
+        y: root.shown ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 20px;
+        opacity: root.shown ? 1 : 0;
+        animate y { duration: S.reduce-motion ? 0ms : 340ms; easing: ease-out-back; }
+        animate opacity { duration: S.reduce-motion ? 0ms : 200ms; }
+        border-radius: 20px; background: S.deck; border-width: 1px; border-color: S.wire;
+        drop-shadow-blur: 40px; drop-shadow-color: #000000b0;
+        TouchArea {}
+        @children
+    }
+}
+
+component PresetSheet inherits Sheet {
+    w: 520px; h: 400px;
+    dismiss => { S.presets-open = false; }
+    Text { x: 26px; y: 22px; text: "Lighting presets"; color: S.frost; font-size: 19px; font-weight: 600; }
+    Text { x: 26px; y: 52px; width: 468px; wrap: word-wrap; text: "Save the lighting as it is now, and come back to it with one click. Game profiles can use a preset too."; color: S.haze; font-size: 13px; }
+    Flickable {
+        x: 26px; y: 96px; width: 468px; height: 196px;
+        content-height: S.presets.length * 44px;
+        for p[i] in S.presets : Rectangle {
+            y: i * 44px; height: 40px; width: 468px;
+            Rectangle { y: parent.height - 1px; height: 1px; background: S.wire.transparentize(0.5); }
+            Text { x: 0px; width: 280px; overflow: elide; text: p; color: S.frost; font-size: 14.5px; }
+            TextButton { x: parent.width - self.width - 40px; y: 3px; label: "Use"; clicked => { S.preset-apply(i); } }
+            Rectangle {
+                x: parent.width - 30px; width: 28px; height: 28px; y: 6px; border-radius: 14px;
+                background: xa.has-hover ? #ff5a3c33 : transparent;
+                Text { text: "×"; color: xa.has-hover ? #ff8a70 : S.haze; font-size: 18px; }
+                xa := TouchArea { mouse-cursor: pointer; clicked => { S.preset-delete(i); } }
+            }
+        }
+    }
+    if S.presets.length == 0 : Text { x: 26px; y: 104px; text: "No presets yet."; color: S.haze; font-size: 13.5px; }
+    Rectangle {
+        x: 26px; y: 306px; width: 300px; height: 36px; border-radius: 10px; background: #0a1120; border-width: 1px;
+        border-color: name.has-focus ? S.glacier : S.wire;
+        name := TextInput { x: 12px; width: parent.width - 24px; height: parent.height; vertical-alignment: center; color: S.frost; font-size: 14px; single-line: true; }
+        if name.text == "" : Text { x: 12px; text: "Name, e.g. Night"; color: S.haze; font-size: 14px; }
+    }
+    TextButton { x: 340px; y: 307px; label: "Save current"; primary: true; clicked => { S.preset-save(name.text); name.text = ""; } }
+    TextButton { x: root.w - self.width - 26px; y: 350px; label: "Done"; clicked => { S.presets-open = false; } }
+}
+
+component BoostSheet inherits Sheet {
+    w: 560px; h: 420px;
+    dismiss => { S.boost-open = false; }
+    Text { x: 26px; y: 22px; text: "Game boost"; color: S.frost; font-size: 19px; font-weight: 600; }
+    Text { x: 26px; y: 52px; width: 508px; wrap: word-wrap; text: "Apps open in the background and the memory they use. Closing works like their own close button, so they can still ask to save."; color: S.haze; font-size: 13px; }
+    Flickable {
+        x: 26px; y: 104px; width: 508px; height: 232px;
+        content-height: S.boost.length * 44px;
+        for b[i] in S.boost : Rectangle {
+            y: i * 44px; height: 40px; width: 508px;
+            Rectangle { y: parent.height - 1px; height: 1px; background: S.wire.transparentize(0.5); }
+            Text { x: 0px; width: 200px; overflow: elide; text: b.name; color: S.frost; font-size: 14.5px; }
+            Text { x: 210px; text: b.mb >= 1024 ? "\{Math.round(b.mb / 102.4) / 10} GB" : "\{b.mb} MB"; color: S.haze; font-size: 13.5px; }
+            TextButton { x: parent.width - self.width - 84px; y: 3px; label: "Keep open"; clicked => { S.boost-keep(b.exe); } }
+            TextButton { x: parent.width - self.width; y: 3px; label: "Close"; clicked => { S.boost-close(b.exe); } }
+        }
+    }
+    if S.boost.length == 0 : Text {
+        x: 26px; y: 112px; width: 508px; wrap: word-wrap; color: S.haze; font-size: 13.5px;
+        text: S.boost-busy ? "Looking at what's open..." : "Nothing heavy is open in the background.";
+    }
+    TextButton { x: 26px; y: 360px; label: "Look again"; clicked => { S.boost-scan(); } }
+    if S.boost.length > 1 : TextButton { x: 160px; y: 360px; label: "Close all"; clicked => { S.boost-close-all(); } }
+    TextButton { x: root.w - self.width - 26px; y: 360px; label: "Done"; primary: true; clicked => { S.boost-open = false; } }
+}
+
+component PhoneSheet inherits Rectangle {
+    background: #060a14c8;
+    TouchArea { clicked => { S.phone-open = false; } }
+    property <bool> shown;
+    init => { shown = true; }
+    Rectangle {
+        width: 600px; height: 352px;
+        y: root.shown ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 20px;
+        opacity: root.shown ? 1 : 0;
+        animate y { duration: S.reduce-motion ? 0ms : 340ms; easing: ease-out-back; }
+        animate opacity { duration: S.reduce-motion ? 0ms : 200ms; }
+        border-radius: 20px;
+        background: S.deck;
+        border-width: 1px; border-color: S.wire;
+        drop-shadow-blur: 40px; drop-shadow-color: #000000b0;
+        TouchArea {}
+        // the code, on a white card so any phone camera reads it
+        Rectangle {
+            x: 26px; y: 26px; width: 240px; height: 240px; border-radius: 14px;
+            background: S.remote-on ? #ffffff : #0a1120;
+            border-width: S.remote-on ? 0px : 1px; border-color: S.wire;
+            if S.remote-on : Image { x: 12px; y: 12px; width: 216px; height: 216px; source: S.remote-qr; image-rendering: pixelated; }
+            if !S.remote-on : Text {
+                width: parent.width - 40px; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap;
+                text: "Turn on Phone remote to show the pairing code"; color: S.haze; font-size: 13px;
+            }
+        }
+        Text { x: 26px; y: 282px; width: 240px; horizontal-alignment: center; text: S.remote-on ? S.remote-url : ""; color: S.haze; font-size: 12.5px; }
+        Rectangle {
+            x: 296px; y: 22px; width: parent.width - 296px - 26px; height: 300px;
+            Text { x: 0px; y: 4px; text: "Phone remote"; color: S.frost; font-size: 19px; font-weight: 600; }
+            Toggle { x: parent.width - self.width; y: 4px; checked <=> S.remote-on; toggled => { S.remote-toggled(); } }
+            Text {
+                x: 0px; y: 40px; width: parent.width; wrap: word-wrap;
+                text: "Watch temperatures and change power mode, fans and lighting from your phone.";
+                color: S.haze; font-size: 13px;
+            }
+            Text { x: 0px; y: 102px; text: "1   Join the same Wi-Fi as this laptop"; color: S.frost; font-size: 13.5px; }
+            Text { x: 0px; y: 128px; text: "2   Scan the code with the phone camera"; color: S.frost; font-size: 13.5px; }
+            Text { x: 0px; y: 154px; text: "3   Add the page to the home screen"; color: S.frost; font-size: 13.5px; }
+            Rectangle {
+                x: 0px; y: 192px; width: parent.width; height: 1px; background: S.wire;
+            }
+            Rectangle { x: 0px; y: 212px; width: 8px; height: 8px; border-radius: 4px;
+                background: !S.remote-on ? S.haze : S.remote-linked ? #5ff0b8 : #ffc24b; }
+            Text { x: 18px; y: 206px; width: parent.width - 18px; wrap: word-wrap; text: S.remote-status; color: S.frost; font-size: 13px; }
+            TextButton { x: 0px; y: 256px; label: "New code"; clicked => { S.remote-new-key(); } }
+            TextButton { x: parent.width - self.width; y: 256px; label: "Done"; primary: true; clicked => { S.phone-open = false; } }
+        }
+    }
+}
+
+component Chrome inherits Rectangle {
+    in property <image> icon;
+    in property <bool> danger;
+    in property <bool> lit;
+    callback clicked();
+    width: 36px; height: 36px; border-radius: 18px;
+    background: ta.has-hover ? (danger ? #e5303a : #ffffff12) : transparent;
+    Image { source: root.icon; colorize: ta.has-hover ? S.frost : root.lit ? S.glacier : S.haze; width: 16px; height: 16px; }
+    if root.lit : Rectangle { x: 25px; y: 8px; width: 6px; height: 6px; border-radius: 3px; background: #5ff0b8; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// ======================================================================= window
+export component AppWindow inherits Window {
+    width: 1160px;
+    height: 790px;
+    no-frame: true;
+    title: "Pulse";
+    icon: @image-url("icons/app.png");
+    // the window itself is see-through; the rounded panel below is the visible window
+    background: S.night;
+    default-font-family: "Bahnschrift";
+
+    property <bool> started;
+    property <float> boot: started ? 1 : 0;
+    animate boot { duration: S.reduce-motion ? 0ms : 1900ms; easing: ease-out; }
+    init => { started = true; }
+
+    frame := Rectangle {
+    border-radius: 14px;
+    clip: true;
+    background: S.night;
+
+    // faint blueprint grid behind the machine
+    for i in 24 : Rectangle { x: i * 50px - 20px; y: 62px; width: 1px; height: 402px; background: #ffffff06; }
+    for i in 9 : Rectangle { x: 0px; y: 62px + i * 50px; width: parent.width; height: 1px; background: #ffffff06; }
+
+    // ---- top bar: drag anywhere empty to move the window
+    TouchArea {
+        x: 0px; y: 0px; width: parent.width; height: 64px;
+        // the window is moved by Pulse itself, so the UI keeps animating while it moves
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) { S.drag-begin(); }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) { S.drag-end(); }
+        }
+        moved => { if (self.pressed) { S.drag-move(); } }
+    }
+    Text { x: 24px; y: 18px; text: "Pulse"; color: S.frost; font-size: 22px; font-weight: 600; }
+    Text { x: 92px; y: 25px; text: S.model-name; color: S.haze; font-size: 13px; }
+    ModeSwitch { x: (parent.width - self.width) / 2; y: 13px; width: 400px; height: 38px; }
+    HorizontalLayout {
+        x: parent.width - 176px; y: 14px; width: 160px; height: 36px; spacing: 4px; alignment: end;
+        Chrome { icon: @image-url("icons/phone.svg"); lit: S.remote-on; clicked => { S.phone-open = true; } }
+        Chrome { icon: @image-url("icons/audio.svg"); clicked => { S.open-audio(0); } }
+        Chrome { icon: @image-url("icons/minimize.svg"); clicked => { S.minimize(); } }
+        Chrome { icon: @image-url("icons/close.svg"); danger: true; clicked => { S.close(); } }
+    }
+
+    XRay { x: 24px; y: 62px; width: 1112px; height: 398px; boot: root.boot; }
+
+    // ---- tabs
+    tabs := Rectangle {
+        x: 24px; y: 472px; width: 1112px; height: 44px;
+        property <[string]> names: ["Cooling", "Power", "Lighting", "History", "Automate", "Settings"];
+        property <[length]> xs: [0px, 98px, 178px, 270px, 360px, 470px];
+        property <[length]> ws: [70px, 54px, 66px, 64px, 82px, 68px];
+        Rectangle { y: parent.height - 1px; height: 1px; background: S.wire; }
+        Rectangle {
+            x: tabs.xs[S.page]; width: tabs.ws[S.page];
+            y: parent.height - 2px; height: 2px;
+            background: S.glacier;
+            animate x, width { duration: S.reduce-motion ? 0ms : 380ms; easing: ease-out-back; }
+        }
+        for n[i] in tabs.names : Rectangle {
+            x: tabs.xs[i]; width: tabs.ws[i]; height: parent.height;
+            Text {
+                x: 0px; text: n;
+                color: S.page == i || tta.has-hover ? S.frost : S.haze;
+                font-size: 17px; font-weight: S.page == i ? 600 : 400;
+            }
+            tta := TouchArea { mouse-cursor: pointer; clicked => { S.page = i; } }
+        }
+        if S.page == 2 : TextButton { x: parent.width - self.width; y: 6px; label: "Lighting presets"; clicked => { S.presets-open = true; } }
+        if S.page == 4 : TextButton { x: parent.width - self.width; y: 6px; label: "Game boost"; clicked => { S.boost-scan(); S.boost-open = true; } }
+        if S.page != 2 && S.page != 4 : Text {
+            x: parent.width - self.width; y: 14px;
+            text: S.active-rule != "" ? "Game profile on for " + S.active-rule
+                : S.profile-name(S.effective-profile) + " power, " + S.fan-name(S.fan-mode) + " fans, " + S.effect-name(S.effect) + " lighting";
+            color: S.active-rule != "" ? S.glacier : S.haze; font-size: 13px;
+        }
+    }
+
+    // ---- panel for the open tab
+    Rectangle {
+        x: 24px; y: 540px; width: 1112px; height: 220px;
+        if S.page == 0 : CoolingPanel { width: parent.width; height: parent.height; }
+        if S.page == 1 : PowerPanel { width: parent.width; height: parent.height; }
+        if S.page == 2 : LightingPanel { width: parent.width; height: parent.height; }
+        if S.page == 3 : HistoryPanel { width: parent.width; height: parent.height; }
+        if S.page == 4 : AutomatePanel { width: parent.width; height: parent.height; }
+        if S.page == 5 : SettingsPanel { width: parent.width; height: parent.height; }
+    }
+
+    // ---- confirmation, bottom right
+    Rectangle {
+        x: parent.width - self.width - 24px; y: S.toast-shown ? parent.height - 52px : parent.height + 8px;
+        animate y { duration: S.reduce-motion ? 0ms : 320ms; easing: ease-out; }
+        width: tt.preferred-width + 36px; height: 36px; border-radius: 18px;
+        background: S.frost;
+        tt := Text { text: S.toast; color: S.night; font-size: 13.5px; font-weight: 600; }
+    }
+
+    if S.picker-open : Picker { width: parent.width; height: parent.height; }
+    if S.phone-open : PhoneSheet { width: parent.width; height: parent.height; }
+    if S.presets-open : PresetSheet { width: parent.width; height: parent.height; }
+    if S.boost-open : BoostSheet { width: parent.width; height: parent.height; }
+    }
+    // hairline edge so the window holds its shape on any background
+    Rectangle { border-radius: 14px; border-width: 1px; border-color: #ffffff1a; }
+}
+
+// ======================================================================= tray
+export component Tray inherits SystemTrayIcon {
+    in property <image> tray-image;
+    in property <int> profile;
+    in property <int> fan;
+    in property <int> effect;
+    callback open();
+    callback set-profile(int);
+    callback set-fan(int);
+    callback set-effect(int);
+    callback quit();
+    icon: tray-image;
+    tooltip: "Pulse: " + ["Quiet", "Balanced", "Performance"][profile] + " power, " + ["auto", "max", "custom", "curve"][fan] + " fans";
+    clicked => { root.open(); }
+    Menu {
+        MenuItem { title: "Open Pulse"; activated => { root.open(); } }
+        MenuSeparator {}
+        Menu {
+            title: "Power mode";
+            MenuItem { title: (root.profile == 0 ? "✓  " : "     ") + "Quiet"; activated => { root.set-profile(0); } }
+            MenuItem { title: (root.profile == 1 ? "✓  " : "     ") + "Balanced"; activated => { root.set-profile(1); } }
+            MenuItem { title: (root.profile == 2 ? "✓  " : "     ") + "Performance"; activated => { root.set-profile(2); } }
+        }
+        Menu {
+            title: "Fans";
+            MenuItem { title: (root.fan == 0 ? "✓  " : "     ") + "Auto"; activated => { root.set-fan(0); } }
+            MenuItem { title: (root.fan == 1 ? "✓  " : "     ") + "Max"; activated => { root.set-fan(1); } }
+            MenuItem { title: (root.fan == 2 ? "✓  " : "     ") + "Custom"; activated => { root.set-fan(2); } }
+            MenuItem { title: (root.fan == 3 ? "✓  " : "     ") + "Curve"; activated => { root.set-fan(3); } }
+        }
+        Menu {
+            title: "Lighting";
+            MenuItem { title: (root.effect == 6 ? "✓  " : "     ") + "Screen glow"; activated => { root.set-effect(6); } }
+            MenuItem { title: (root.effect == 7 ? "✓  " : "     ") + "Thermal"; activated => { root.set-effect(7); } }
+            MenuItem { title: (root.effect == 8 ? "✓  " : "     ") + "Audio"; activated => { root.set-effect(8); } }
+            MenuItem { title: (root.effect == 9 ? "✓  " : "     ") + "Album art"; activated => { root.set-effect(9); } }
+            MenuSeparator {}
+            MenuItem { title: (root.effect == 0 ? "✓  " : "     ") + "Static"; activated => { root.set-effect(0); } }
+            MenuItem { title: (root.effect == 1 ? "✓  " : "     ") + "Breathing"; activated => { root.set-effect(1); } }
+            MenuItem { title: (root.effect == 2 ? "✓  " : "     ") + "Neon"; activated => { root.set-effect(2); } }
+            MenuItem { title: (root.effect == 3 ? "✓  " : "     ") + "Wave"; activated => { root.set-effect(3); } }
+            MenuItem { title: (root.effect == 4 ? "✓  " : "     ") + "Shifting"; activated => { root.set-effect(4); } }
+            MenuItem { title: (root.effect == 5 ? "✓  " : "     ") + "Zoom"; activated => { root.set-effect(5); } }
+        }
+        MenuSeparator {}
+        MenuItem { title: "Quit Pulse"; activated => { root.quit(); } }
+    }
+}
+
+// ======================================================================= in-game overlay
+// A small always-on-top panel; Pulse makes it click-through and never gives it focus.
+export component Overlay inherits Window {
+    in property <float> cpu-temp;
+    in property <float> gpu-temp;
+    in property <float> cpu-load;
+    in property <float> gpu-load;
+    in property <int> cpu-rpm;
+    in property <int> gpu-rpm;
+    in property <int> mode: 1;
+    in property <bool> fahrenheit;
+    in property <string> alert;
+    in property <int> fps: -1;
+    in property <int> fps-low: -1;
+    title: "Pulse overlay";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: 262px;
+    height: 82px;
+    default-font-family: "Bahnschrift";
+    pure function deg(c: float) -> string { return root.fahrenheit ? "\{Math.round(c * 9 / 5 + 32)}°" : "\{Math.round(c)}°"; }
+    property <bool> hot: root.alert != "";
+    Rectangle {
+        border-radius: 12px;
+        background: root.hot ? #3a0f16ee : #0c1322e6;
+        border-width: 1px;
+        border-color: root.hot ? #ff5a3c : #ffffff24;
+        // row 1: power mode, or the alert
+        Image {
+            x: 12px; y: 9px; width: 14px; height: 14px; colorize: root.hot ? #ff5a3c : S.mode-col(root.mode);
+            source: root.mode == 0 ? @image-url("icons/mode_quiet.svg") : (root.mode == 1 ? @image-url("icons/mode_balanced.svg") : @image-url("icons/mode_perf.svg"));
+        }
+        Text {
+            x: 32px; y: 7px; text: root.hot ? root.alert : S.profile-name(root.mode);
+            color: root.hot ? #ffb4a0 : S.mode-col(root.mode); font-size: 13px; font-weight: 600;
+        }
+        if root.fps < 0 : Text { x: parent.width - self.width - 12px; y: 9px; text: "PULSE"; color: #8391ae99; font-size: 10px; letter-spacing: 1.5px; }
+        if root.fps >= 0 : HorizontalLayout {
+            x: 0px; width: parent.width - 12px; y: 6px; height: 18px; spacing: 6px; alignment: end;
+            Text { text: "\{root.fps}"; color: root.fps >= 55 ? #5ff0b8 : root.fps >= 30 ? #ffc24b : #ff6a3d; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+            Text { text: root.fps-low >= 0 ? "fps, 1% low \{root.fps-low}" : "fps"; color: S.haze; font-size: 11px; vertical-alignment: center; }
+        }
+        // row 2: chips
+        for c[i] in 2 : Rectangle {
+            x: 12px + i * 122px; y: 28px; width: 116px; height: 28px;
+            property <float> t: i == 0 ? root.cpu-temp : root.gpu-temp;
+            property <float> l: i == 0 ? root.cpu-load : root.gpu-load;
+            Text { x: 0px; y: 8px; text: i == 0 ? "CPU" : "GPU"; color: S.haze; font-size: 11px; }
+            Text { x: 30px; y: 0px; text: root.deg(parent.t); color: S.heat(parent.t); font-size: 22px; font-weight: 300; }
+            Text { x: 80px; y: 8px; text: "\{Math.round(parent.l)}%"; color: S.frost; font-size: 12px; }
+        }
+        // row 3: fans
+        Text { x: 12px; y: 60px; text: "Fans \{root.cpu-rpm} · \{root.gpu-rpm} rpm"; color: S.haze; font-size: 11.5px; }
+    }
+}
+
+// ---------------------------------------------------------------------- setup
+// Pulse-Setup.exe is Pulse itself, run from outside Program Files.
+export component SetupWindow inherits Window {
+    width: 600px;
+    height: 484px;
+    title: "Pulse Setup";
+    icon: @image-url("icons/app.png");
+    background: S.night;
+    default-font-family: "Bahnschrift";
+
+    in property <string> model-name;
+    in property <string> acer-app;
+    in property <bool> acer-found;
+    in property <bool> updating;
+    in property <string> version;
+    in property <int> stage;            // 0 choose, 1 installing, 2 done, 3 failed
+    in property <[string]> steps;
+    in property <int> step;             // steps before this one are done
+    in property <string> error;
+    in-out property <bool> replace: true;
+    in-out property <bool> autostart: true;
+    callback install();
+    callback open-pulse();
+    callback cancel();
+
+    // a faint glow from the top, in the app's accent
+    Rectangle {
+        x: 0px; y: 0px; width: parent.width; height: 220px;
+        background: @linear-gradient(180deg, #3fd0ff14 0%, #3fd0ff00 100%);
+    }
+
+    Image { x: 40px; y: 38px; width: 52px; height: 52px; source: @image-url("icons/app.png"); }
+    Text { x: 108px; y: 36px; text: "Pulse"; color: S.frost; font-size: 30px; font-weight: 500; }
+    Text {
+        x: 108px; y: 74px; width: 450px; overflow: elide;
+        text: "For Acer Nitro, Predator and ALG gaming laptops. Version " + root.version;
+        color: S.haze; font-size: 13.5px;
+    }
+    if root.model-name != "" : Text {
+        x: 108px; y: 94px; width: 450px; overflow: elide;
+        text: "This laptop: Acer " + root.model-name;
+        color: S.haze; font-size: 13.5px;
+    }
+
+    // ---- choose
+    if root.stage == 0 : Rectangle {
+        x: 40px; y: 136px; width: parent.width - 80px; height: parent.height - 136px;
+        Text {
+            x: 0px; y: 0px; width: parent.width; wrap: word-wrap;
+            text: "Fans, power modes and keyboard lighting, in one app that opens with the " + root.acer-app + " key.";
+            color: S.frost; font-size: 15px;
+        }
+        if root.acer-found : Setting {
+            x: 0px; y: 58px; width: parent.width; label: "Switch off " + root.acer-app;
+            note: "Saved first. Uninstalling Pulse puts it back exactly as it was.";
+            Toggle { x: parent.width - self.width; y: 16px; checked <=> root.replace; }
+        }
+        Setting {
+            x: 0px; y: root.acer-found ? 128px : 58px; width: parent.width; label: "Start with Windows";
+            note: "In the tray, as administrator, without a permission prompt.";
+            Toggle { x: parent.width - self.width; y: 16px; checked <=> root.autostart; }
+        }
+        Text {
+            x: 0px; y: root.acer-found ? 204px : 134px; width: parent.width; wrap: word-wrap;
+            text: "Windows asks for permission once, now. After that Pulse opens from the Start menu or the " + root.acer-app + " key without asking.";
+            color: S.haze; font-size: 12.5px;
+        }
+        Rectangle { x: 0px; y: parent.height - 76px; width: parent.width; height: 1px; background: S.wire; }
+        Text { x: 0px; y: parent.height - 48px; text: "Installs to C:\\Program Files\\Pulse"; color: S.haze; font-size: 12.5px; }
+        HorizontalLayout {
+            x: 0px; y: parent.height - 56px; width: parent.width; height: 34px; spacing: 10px; alignment: end;
+            TextButton { label: "Cancel"; clicked => { root.cancel(); } }
+            TextButton { label: root.updating ? "Update" : "Install"; primary: true; clicked => { root.install(); } }
+        }
+    }
+
+    // ---- installing, done, failed
+    if root.stage > 0 : Rectangle {
+        x: 40px; y: 136px; width: parent.width - 80px; height: parent.height - 136px;
+        Text {
+            x: 0px; y: 0px;
+            text: root.stage == 1 ? (root.updating ? "Updating Pulse" : "Installing Pulse")
+                : root.stage == 2 ? (root.updating ? "Pulse is updated" : "Pulse is installed")
+                : "Setup couldn't finish";
+            color: root.stage == 3 ? #ff6a3d : S.frost; font-size: 20px; font-weight: 500;
+        }
+        for t[i] in root.steps : Rectangle {
+            x: 0px; y: 44px + i * 30px; width: parent.width; height: 26px;
+            property <bool> done: i < root.step;
+            property <bool> now: i == root.step && root.stage == 1;
+            property <bool> failed: i == root.step && root.stage == 3;
+            Rectangle {
+                x: 2px; y: 8px; width: 10px; height: 10px; border-radius: 5px;
+                background: parent.failed ? #ff6a3d : parent.done ? S.glacier : transparent;
+                border-width: 1.5px;
+                border-color: parent.failed ? #ff6a3d : parent.done || parent.now ? S.glacier : S.wire;
+            }
+            Text {
+                x: 24px; y: 4px; text: t;
+                color: parent.done || parent.now ? S.frost : S.haze; font-size: 14px;
+            }
+        }
+        if root.stage == 3 : Text {
+            x: 0px; y: 52px + root.steps.length * 30px; width: parent.width; wrap: word-wrap;
+            text: root.error; color: #ffb4a0; font-size: 13px;
+        }
+        if root.stage == 2 : Text {
+            x: 0px; y: 52px + root.steps.length * 30px; width: parent.width; wrap: word-wrap;
+            text: "Press the " + root.acer-app + " key any time to open Pulse. It also lives in the tray, next to the clock.";
+            color: S.haze; font-size: 13.5px;
+        }
+        Rectangle { x: 0px; y: parent.height - 76px; width: parent.width; height: 1px; background: S.wire; }
+        HorizontalLayout {
+            x: 0px; y: parent.height - 56px; width: parent.width; height: 34px; spacing: 10px; alignment: end;
+            if root.stage >= 2 : TextButton { label: "Close"; clicked => { root.cancel(); } }
+            if root.stage == 2 : TextButton { label: "Open Pulse"; primary: true; clicked => { root.open-pulse(); } }
+        }
+    }
+}
