@@ -35,6 +35,7 @@ profiles with an fps overlay, and a phone remote.
 - [Roadmap](#roadmap)
 - [Build from source](#build-from-source)
 - [Contributing](#contributing)
+- [License](#license)
 
 ---
 
@@ -434,7 +435,7 @@ Planned or wanted, roughly in order. Details of each, with what's known about th
 - [ ] CPU / GPU overclocking profiles on Predators
 - [ ] GPU mode (MUX switch)
 - [ ] USB charging when off, boot sound
-- [ ] Code-signed releases (no SmartScreen warning)
+- [ ] Code-signed releases through SignPath (no "Unknown publisher"; see [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md))
 
 ---
 
@@ -491,6 +492,13 @@ Issues and pull requests are welcome, especially:
 - Anything from the [Roadmap](#roadmap). [docs/firmware.md](docs/firmware.md) documents the firmware interface.
 
 Please don't post logs from someone else's machine, and check a log for anything personal before sharing it.
+
+## License
+
+Pulse is free software under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only):
+you may use, study, change and share it, and anything you share that is built from it must be
+under the same licence, with its source. Pulse's interface is made with
+[Slint](https://slint.dev), used under its GPL-3.0 licence.
 
 ---
 
