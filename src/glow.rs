@@ -4,21 +4,34 @@
 //! size: it is copied into a mip-mapped texture, the GPU averages it down
 //! (GenerateMips) to ~120x68, and only that tiny mip (~32 KB) is read back.
 //! When nothing on screen changes, AcquireNextFrame just times out and no work is done.
+//! Windows only: Linux has no capture path every desktop allows (Wayland asks through a
+//! portal each time), so Screen glow is hidden there.
 
+#[cfg(windows)]
 use crate::hw::Acer;
 use crate::settings::GlowCfg;
+#[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
 use std::sync::{Arc, Mutex};
+#[cfg(windows)]
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows::Win32::Foundation::HMODULE;
+#[cfg(windows)]
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0};
+#[cfg(windows)]
 use windows::Win32::Graphics::Direct3D11::*;
+#[cfg(windows)]
 use windows::Win32::Graphics::Dxgi::Common::*;
+#[cfg(windows)]
 use windows::Win32::Graphics::Dxgi::*;
+#[cfg(windows)]
 use windows::core::Interface;
 
 pub type Zones = [[u8; 3]; 4];
 
+#[cfg(windows)]
 struct Capturer {
     ctx: ID3D11DeviceContext,
     dup: IDXGIOutputDuplication,
@@ -30,6 +43,7 @@ struct Capturer {
     small_h: u32,
 }
 
+#[cfg(windows)]
 impl Capturer {
     fn new() -> windows::core::Result<Self> {
         unsafe {
@@ -173,6 +187,7 @@ impl Capturer {
 
 // ------------------------------------------------------------------ colour maths
 /// Dominant vivid colour (unit-ish RGB) and brightness of a set of pixels.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn strip_colour(px: &[[f32; 3]]) -> ([f32; 3], f32) {
     let mut acc = [0f32; 3];
     let mut wsum = 0f32;
@@ -200,6 +215,7 @@ fn strip_colour(px: &[[f32; 3]]) -> ([f32; 3], f32) {
     ([acc[0] / wsum, acc[1] / wsum, acc[2] / wsum], 0.5 * mean + 0.5 * p95)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn finish_colour(col: [f32; 3], bright: f32, cfg: &GlowCfg) -> [f32; 3] {
     let m = col[0].max(col[1]).max(col[2]);
     if m < 1e-4 {
@@ -248,6 +264,7 @@ pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [f32; 3] {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn targets(px: &[[f32; 3]], w: usize, h: usize, cfg: &GlowCfg) -> [[f32; 3]; 4] {
     let h_used = ((h as f32) * 0.95) as usize; // ignore taskbar
     let rows = &px[..h_used * w];
@@ -274,6 +291,7 @@ fn targets(px: &[[f32; 3]], w: usize, h: usize, cfg: &GlowCfg) -> [[f32; 3]; 4] 
 }
 
 /// Runs until `stop` is set. Writes zone colours to the keyboard and to `shown`.
+#[cfg(windows)]
 pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<AtomicBool>, shown: Arc<Mutex<Zones>>, paused: Arc<AtomicBool>) {
     let mut cap: Option<Capturer> = None;
     let mut target = [[0f32; 3]; 4];
@@ -345,4 +363,15 @@ pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<A
             std::thread::sleep(rest);
         }
     }
+}
+
+/// No screen capture here: the effect is hidden, and if a saved setting asks for it, nothing runs.
+#[cfg(not(windows))]
+pub fn run(
+    _acer: std::sync::Arc<std::sync::Mutex<Option<crate::hw::Acer>>>,
+    _cfg: std::sync::Arc<std::sync::Mutex<GlowCfg>>,
+    _stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    _shown: std::sync::Arc<std::sync::Mutex<Zones>>,
+    _paused: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
 }

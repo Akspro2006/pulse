@@ -40,6 +40,16 @@ export global S {
     in property <int> kb-kind;
     in property <bool> has-profiles: true;
     in property <string> acer-app: "NitroSense";
+    // what this system lets Pulse do: everything on Windows; Linux hides what it can't (docs/linux.md)
+    in property <string> os-name: "Windows";
+    in property <bool> has-fan-control: true;
+    in property <bool> has-capture: true;      // Screen glow, Audio and Album art lighting
+    in property <bool> has-overlay: true;      // in-game overlay
+    in property <bool> has-acer-key: true;     // the Acer key opens Pulse, Acer's app switched off
+    in property <bool> has-win-settings: true; // Windows power slider, Sticky Keys, Win key lock, audio app
+    in property <bool> has-app-watch: true;    // which app is in front: game profiles, game boost
+    in property <bool> has-idle: true;         // backlight off when idle
+    in property <bool> has-notify: true;       // notification flash
     in property <string> version: "1.6.0";
     in property <float> t;                     // seconds, ticked by Rust at 30 fps while the window is open
     in property <bool> reduce-motion;
@@ -936,11 +946,13 @@ component CoolingPanel inherits Rectangle {
         x: 0px; y: 24px; width: 380px;
         options: ["Auto", "Max", "Custom", "Curve"];
         index: S.fan-mode; manual: true;
-        selected(i) => { S.set-fan-mode(i); }
+        opacity: S.has-fan-control ? 1 : 0.4;
+        selected(i) => { if (S.has-fan-control) { S.set-fan-mode(i); } }
     }
     Text {
         x: 0px; y: 82px; width: 360px; wrap: word-wrap;
-        text: S.guard-active ? "The CPU or GPU hit 90°, so the fans are on full until both cool below 75°."
+        text: !S.has-fan-control ? "This system can't set the fans yet (on Linux it needs kernel 6.19+ on a model acer-wmi supports). The laptop runs them itself."
+            : S.guard-active ? "The CPU or GPU hit 90°, so the fans are on full until both cool below 75°."
             : ["The laptop sets fan speed from temperature: quiet at idle, fast under load.",
                "Both fans run at full speed. Loud, but the coolest the laptop can be.",
                "You choose each fan's speed. The safety guard steps in at 90°.",
@@ -997,6 +1009,7 @@ component PowerPanel inherits Rectangle {
     Setting {
         x: 0px; y: 140px; width: 420px;
         label: "Match Windows power mode"; note: "Windows' own power slider follows this mode";
+        visible: S.has-win-settings;
         Toggle { x: parent.width - self.width; y: 16px; checked <=> S.sync-power; toggled => { S.sync-power-changed(); } }
     }
     HorizontalLayout {
@@ -1054,16 +1067,17 @@ component EffectRow inherits Rectangle {
 component LightingPanel inherits Rectangle {
     if S.kb-kind == 2 : Text {
         x: 0px; y: 0px; width: 600px; wrap: word-wrap; color: S.haze; font-size: 14px;
-        text: "This " + S.model-name + " doesn't let Pulse control its keyboard light. Use its Fn shortcut for the backlight.";
+        text: S.os-name != "Windows" ? "Pulse can't reach the keyboard light here: on Linux it needs the acer-gkbbl kernel module (see docs/linux.md). The Fn shortcut still sets the backlight."
+            : "This " + S.model-name + " doesn't let Pulse control its keyboard light. Use its Fn shortcut for the backlight.";
     }
     if S.kb-kind != 2 : Text { x: 0px; y: 0px; text: "Built into the keyboard"; color: S.haze; font-size: 13px; }
     for e in (S.kb-kind == 0 ? 6 : (S.kb-kind == 1 ? 2 : 0)) : EffectRow { x: e < 3 ? 0px : 160px; y: 22px + Math.mod(e, 3) * 34px; width: 156px; fx: e; }
     if S.kb-kind == 1 : Text { x: 0px; y: 100px; width: 320px; wrap: word-wrap; text: "This keyboard has one colour, so Pulse sets its brightness and effect."; color: S.haze; font-size: 12.5px; }
     if S.kb-kind == 0 : Text { x: 0px; y: 136px; text: "Driven by Pulse"; color: S.haze; font-size: 13px; }
-    if S.kb-kind == 0 : EffectRow { x: 0px; y: 158px; width: 156px; fx: 6; }
-    if S.kb-kind == 0 : EffectRow { x: 160px; y: 158px; width: 156px; fx: 7; }
-    if S.kb-kind == 0 : EffectRow { x: 0px; y: 190px; width: 156px; fx: 8; }
-    if S.kb-kind == 0 : EffectRow { x: 160px; y: 190px; width: 156px; fx: 9; }
+    if S.kb-kind == 0 && S.has-capture : EffectRow { x: 0px; y: 158px; width: 156px; fx: 6; }
+    if S.kb-kind == 0 : EffectRow { x: S.has-capture ? 160px : 0px; y: 158px; width: 156px; fx: 7; }
+    if S.kb-kind == 0 && S.has-capture : EffectRow { x: 0px; y: 190px; width: 156px; fx: 8; }
+    if S.kb-kind == 0 && S.has-capture : EffectRow { x: 160px; y: 190px; width: 156px; fx: 9; }
 
     Rectangle { x: 346px; y: 0px; width: 1px; height: 206px; background: S.wire; visible: S.kb-kind != 2; }
 
@@ -1228,7 +1242,7 @@ component HistoryPanel inherits Rectangle {
 component AutomatePanel inherits Rectangle {
     // game profiles
     Text { x: 0px; y: 0px; text: "Game profiles"; color: S.frost; font-size: 15px; }
-    Text { x: 0px; y: 22px; text: "While one of these apps is in front, Pulse switches to its settings."; color: S.haze; font-size: 12.5px; }
+    Text { x: 0px; y: 22px; text: S.has-app-watch ? "While one of these apps is in front, Pulse switches to its settings." : "Not on " + S.os-name + " yet: Pulse can't see which app is in front."; color: S.haze; font-size: 12.5px; }
     Flickable {
         x: 0px; y: 48px; width: 600px; height: 112px;
         content-height: S.rules.length * 36px;
@@ -1267,13 +1281,14 @@ component AutomatePanel inherits Rectangle {
             }
         }
     }
-    if S.rules.length == 0 : Text { x: 0px; y: 56px; width: 560px; wrap: word-wrap; text: "No games yet. Switch to a game for a moment, come back, and add it below."; color: S.haze; font-size: 13px; }
-    Text { x: 0px; y: 176px; text: "Add:"; color: S.haze; font-size: 13px; }
+    if S.rules.length == 0 && S.has-app-watch : Text { x: 0px; y: 56px; width: 560px; wrap: word-wrap; text: "No games yet. Switch to a game for a moment, come back, and add it below."; color: S.haze; font-size: 13px; }
+    Text { x: 0px; y: 176px; text: "Add:"; color: S.haze; font-size: 13px; visible: S.has-app-watch; }
     HorizontalLayout {
+        visible: S.has-app-watch;
         x: 40px; y: 170px; height: 26px; spacing: 8px; alignment: start;
         for a in S.recent-apps : Pill { text: "+ " + a; clicked => { S.rule-add(a); } }
     }
-    if S.recent-apps.length == 0 : Text { x: 40px; y: 176px; text: "apps you use show up here"; color: S.haze; font-size: 12.5px; }
+    if S.recent-apps.length == 0 && S.has-app-watch : Text { x: 40px; y: 176px; text: "apps you use show up here"; color: S.haze; font-size: 12.5px; }
 
     Rectangle { x: 640px; y: 0px; width: 1px; height: 206px; background: S.wire; }
 
@@ -1295,6 +1310,7 @@ component AutomatePanel inherits Rectangle {
         }
         Setting {
             y: 70px; width: parent.width; label: "Notification flash"; note: "Keys pulse on chat and Windows alerts";
+            visible: S.has-notify;
             Toggle { x: parent.width - self.width; y: 16px; checked <=> S.notify-flash; toggled => { S.automate-changed(); } }
             for c[i] in [#ffffff, #3fd0ff, #5ff0b8, #ff5aa0] : Rectangle {
                 x: parent.width - 156px + i * 24px; y: 18px; width: 18px; height: 18px; border-radius: 9px;
@@ -1307,6 +1323,7 @@ component AutomatePanel inherits Rectangle {
         }
         Setting {
             y: 140px; width: parent.width; label: "In-game overlay"; note: "Temps and fans over borderless games. Ctrl+Alt+O";
+            visible: S.has-overlay;
             Toggle { x: parent.width - self.width; y: 16px; checked <=> S.overlay-on; toggled => { S.automate-changed(); } }
         }
     }
@@ -1315,22 +1332,26 @@ component AutomatePanel inherits Rectangle {
 component SettingsPanel inherits Rectangle {
     VerticalLayout {
         x: 0px; y: 0px; width: 500px; alignment: start;
-        Setting { label: "Sticky Keys shortcut"; note: "Pressing Shift five times turns on Sticky Keys";
+        if S.has-win-settings : Setting { label: "Sticky Keys shortcut"; note: "Pressing Shift five times turns on Sticky Keys";
             Toggle { x: parent.width - self.width; y: 16px; checked <=> S.sticky-keys; toggled => { S.sticky-changed(); } } }
-        Setting { label: "Windows and menu keys"; note: "Turn off so a stray press can't drop you out of a game";
+        if S.has-win-settings : Setting { label: "Windows and menu keys"; note: "Turn off so a stray press can't drop you out of a game";
             Toggle { x: parent.width - self.width; y: 16px; checked <=> S.win-keys; toggled => { S.settings-changed(); } } }
-        Setting { label: "Backlight off when idle"; note: "Keys go dark after 30 seconds and light up when you type";
+        if S.has-idle : Setting { label: "Backlight off when idle"; note: "Keys go dark after 30 seconds and light up when you type";
             Toggle { x: parent.width - self.width; y: 16px; checked <=> S.backlight-timeout; toggled => { S.settings-changed(); } } }
-        Setting { label: "Start with Windows"; note: "Pulse waits in the tray and restores your settings at sign-in";
+        Setting { label: S.os-name == "Windows" ? "Start with Windows" : "Start at sign-in"; note: "Pulse waits in the tray and restores your settings at sign-in";
             Toggle { x: parent.width - self.width; y: 16px; checked <=> S.autostart; toggled => { S.autostart-changed(); } } }
     }
     Rectangle { x: 556px; y: 0px; width: 1px; height: 210px; background: S.wire; }
     Rectangle {
         x: 596px; y: 0px; width: 516px; height: 210px;
         Text { x: 0px; y: 8px; text: S.acer-app + " key"; color: S.frost; font-size: 15px; }
-        Text { x: 0px; y: 32px; width: 340px; overflow: elide; text: S.learning ? "Press the " + S.acer-app + " key now." : "Opens Pulse: " + S.launch-key; color: S.learning ? S.glacier : S.haze; font-size: 12.5px; }
-        TextButton { x: parent.width - self.width; y: 10px; label: S.learning ? "Listening" : "Teach the key"; primary: !S.learning; clicked => { S.learn-key(); } }
-        Setting { x: 0px; y: 66px; width: parent.width; label: "Replace " + S.acer-app; note: S.nitro-state;
+        if !S.has-acer-key : Text {
+            x: 0px; y: 32px; width: parent.width; wrap: word-wrap; color: S.haze; font-size: 12.5px;
+            text: "On " + S.os-name + " the kernel driver owns this key and uses it to switch power modes. Pulse follows the change.";
+        }
+        if S.has-acer-key : Text { x: 0px; y: 32px; width: 340px; overflow: elide; text: S.learning ? "Press the " + S.acer-app + " key now." : "Opens Pulse: " + S.launch-key; color: S.learning ? S.glacier : S.haze; font-size: 12.5px; }
+        if S.has-acer-key : TextButton { x: parent.width - self.width; y: 10px; label: S.learning ? "Listening" : "Teach the key"; primary: !S.learning; clicked => { S.learn-key(); } }
+        if S.has-acer-key : Setting { x: 0px; y: 66px; width: parent.width; label: "Replace " + S.acer-app; note: S.nitro-state;
             Toggle { x: parent.width - self.width; y: 16px; checked <=> S.replace-nitro; toggled => { S.replace-nitro-changed(); } } }
         Setting { x: 0px; y: 130px; width: parent.width; label: "Temperatures in";
             SlideSwitch { x: parent.width - self.width; y: 4px; width: 128px; height: 36px; options: ["°C", "°F"]; index: S.fahrenheit ? 1 : 0; manual: true; selected(i) => { S.fahrenheit = i == 1; S.settings-changed(); } } }
@@ -1577,7 +1598,7 @@ export component AppWindow inherits Window {
     HorizontalLayout {
         x: parent.width - 176px; y: 14px; width: 160px; height: 36px; spacing: 4px; alignment: end;
         Chrome { icon: @image-url("icons/phone.svg"); lit: S.remote-on; clicked => { S.phone-open = true; } }
-        Chrome { icon: @image-url("icons/audio.svg"); clicked => { S.open-audio(0); } }
+        if S.has-win-settings : Chrome { icon: @image-url("icons/audio.svg"); clicked => { S.open-audio(0); } }
         Chrome { icon: @image-url("icons/minimize.svg"); clicked => { S.minimize(); } }
         Chrome { icon: @image-url("icons/close.svg"); danger: true; clicked => { S.close(); } }
     }
@@ -1607,7 +1628,7 @@ export component AppWindow inherits Window {
             tta := TouchArea { mouse-cursor: pointer; clicked => { S.page = i; } }
         }
         if S.page == 2 : TextButton { x: parent.width - self.width; y: 6px; label: "Lighting presets"; clicked => { S.presets-open = true; } }
-        if S.page == 4 : TextButton { x: parent.width - self.width; y: 6px; label: "Game boost"; clicked => { S.boost-scan(); S.boost-open = true; } }
+        if S.page == 4 && S.has-app-watch : TextButton { x: parent.width - self.width; y: 6px; label: "Game boost"; clicked => { S.boost-scan(); S.boost-open = true; } }
         if S.page != 2 && S.page != 4 : Text {
             x: parent.width - self.width; y: 14px;
             text: S.active-rule != "" ? "Game profile on for " + S.active-rule
@@ -1651,6 +1672,8 @@ export component Tray inherits SystemTrayIcon {
     in property <int> profile;
     in property <int> fan;
     in property <int> effect;
+    in property <bool> capture: true;
+    in property <bool> fan-control: true;
     callback open();
     callback set-profile(int);
     callback set-fan(int);
@@ -1668,7 +1691,7 @@ export component Tray inherits SystemTrayIcon {
             MenuItem { title: (root.profile == 1 ? "✓  " : "     ") + "Balanced"; activated => { root.set-profile(1); } }
             MenuItem { title: (root.profile == 2 ? "✓  " : "     ") + "Performance"; activated => { root.set-profile(2); } }
         }
-        Menu {
+        if root.fan-control : Menu {
             title: "Fans";
             MenuItem { title: (root.fan == 0 ? "✓  " : "     ") + "Auto"; activated => { root.set-fan(0); } }
             MenuItem { title: (root.fan == 1 ? "✓  " : "     ") + "Max"; activated => { root.set-fan(1); } }
@@ -1677,10 +1700,10 @@ export component Tray inherits SystemTrayIcon {
         }
         Menu {
             title: "Lighting";
-            MenuItem { title: (root.effect == 6 ? "✓  " : "     ") + "Screen glow"; activated => { root.set-effect(6); } }
+            if root.capture : MenuItem { title: (root.effect == 6 ? "✓  " : "     ") + "Screen glow"; activated => { root.set-effect(6); } }
             MenuItem { title: (root.effect == 7 ? "✓  " : "     ") + "Thermal"; activated => { root.set-effect(7); } }
-            MenuItem { title: (root.effect == 8 ? "✓  " : "     ") + "Audio"; activated => { root.set-effect(8); } }
-            MenuItem { title: (root.effect == 9 ? "✓  " : "     ") + "Album art"; activated => { root.set-effect(9); } }
+            if root.capture : MenuItem { title: (root.effect == 8 ? "✓  " : "     ") + "Audio"; activated => { root.set-effect(8); } }
+            if root.capture : MenuItem { title: (root.effect == 9 ? "✓  " : "     ") + "Album art"; activated => { root.set-effect(9); } }
             MenuSeparator {}
             MenuItem { title: (root.effect == 0 ? "✓  " : "     ") + "Static"; activated => { root.set-effect(0); } }
             MenuItem { title: (root.effect == 1 ? "✓  " : "     ") + "Breathing"; activated => { root.set-effect(1); } }

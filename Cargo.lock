@@ -3479,6 +3479,7 @@ name = "pulse"
 version = "1.6.0"
 dependencies = [
  "embed-resource",
+ "libc",
  "qrcodegen",
  "raw-window-handle",
  "serde",

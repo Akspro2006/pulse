@@ -10,10 +10,14 @@
 //!      power-mode and keyboard-colour calls.
 //!   3. The model table below, for what the firmware can't tell us.
 //! See docs/models.md for the families and what is known about each.
+//! On Linux step 1 doesn't exist (no Acer app), the product name comes from DMI, and the
+//! keyboard counts as controllable only when the gkbbl device is there (docs/linux.md).
 
 use crate::hw::Acer;
 use std::sync::OnceLock;
+#[cfg(windows)]
 use windows::Win32::System::Registry::*;
+#[cfg(windows)]
 use windows::core::HSTRING;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -62,13 +66,15 @@ pub struct Machine {
     pub name: String,
     pub family: Family,
     pub keyboard: Keyboard,
-    /// where the keyboard answer came from: "acer", "firmware", "table"
+    /// where the keyboard answer came from: "acer", "firmware", "driver" (Linux), "table"
     pub keyboard_source: &'static str,
     pub cpu_fan: bool,
     pub gpu_fan: bool,
     pub sys_temp: bool,
     /// Quiet / Balanced / Performance through the firmware's platform-profile setting
     pub profiles: bool,
+    /// fan modes and speeds can be set (always on Windows; on Linux when the driver offers it)
+    pub fan_control: bool,
     /// Predator extras (Turbo, Eco) exist on this model
     pub turbo: bool,
     /// Acer's own control app for this model
@@ -86,12 +92,13 @@ pub fn get() -> &'static Machine {
 pub fn init(acer: Option<&Acer>) -> &'static Machine {
     let m = MACHINE.get_or_init(|| detect(acer));
     crate::log(&format!(
-        "machine: {} ({:?}), keyboard {:?} from {}, fans cpu {} gpu {}, power modes {}, {}",
-        m.product, m.family, m.keyboard, m.keyboard_source, m.cpu_fan, m.gpu_fan, m.profiles, m.acer_app
+        "machine: {} ({:?}), keyboard {:?} from {}, fans cpu {} gpu {}, fan control {}, power modes {}, {}",
+        m.product, m.family, m.keyboard, m.keyboard_source, m.cpu_fan, m.gpu_fan, m.fan_control, m.profiles, m.acer_app
     ));
     m
 }
 
+#[cfg(windows)]
 fn reg_str(root: HKEY, path: &str, name: &str) -> Option<String> {
     let mut buf = [0u16; 256];
     let mut len = (buf.len() * 2) as u32;
@@ -101,6 +108,7 @@ fn reg_str(root: HKEY, path: &str, name: &str) -> Option<String> {
     r.is_ok().then(|| String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]).trim().to_string())
 }
 
+#[cfg(windows)]
 fn reg_dword(root: HKEY, path: &str, name: &str) -> Option<u32> {
     let mut v = 0u32;
     let mut len = 4u32;
@@ -109,6 +117,7 @@ fn reg_dword(root: HKEY, path: &str, name: &str) -> Option<u32> {
 }
 
 /// The Acer app's per-model settings key, if its setup ever ran on this laptop.
+#[cfg(windows)]
 fn acer_oem_key() -> Option<(&'static str, String)> {
     for app in ["NitroSense", "PredatorSense", "AcerSense"] {
         let path = format!("SOFTWARE\\OEM\\{app}");
@@ -168,6 +177,28 @@ pub fn keyboard_from_table(product: &str) -> Option<Keyboard> {
     None
 }
 
+/// Linux: no Acer app, so no per-model settings of its own.
+#[cfg(not(windows))]
+fn acer_oem_key() -> Option<(&'static str, String)> {
+    None
+}
+
+#[cfg(not(windows))]
+fn acer_rgb_setting(_path: &str) -> Option<u32> {
+    None
+}
+
+#[cfg(windows)]
+fn acer_rgb_setting(path: &str) -> Option<u32> {
+    reg_dword(HKEY_LOCAL_MACHINE, path, "RGB_Keyboard_Support")
+}
+
+#[cfg(not(windows))]
+fn product_name() -> String {
+    std::fs::read_to_string("/sys/class/dmi/id/product_name").map(|s| s.trim().to_string()).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "Acer laptop".into())
+}
+
+#[cfg(windows)]
 fn product_name() -> String {
     let bios = "HARDWARE\\DESCRIPTION\\System\\BIOS";
     reg_str(HKEY_LOCAL_MACHINE, bios, "SystemProductName").unwrap_or_else(|| "Acer laptop".into())
@@ -198,7 +229,7 @@ fn detect(acer: Option<&Acer>) -> Machine {
     let mut keyboard = None;
     let mut source = "table";
     if let Some((_, path)) = &oem {
-        if let Some(rgb) = reg_dword(HKEY_LOCAL_MACHINE, path, "RGB_Keyboard_Support") {
+        if let Some(rgb) = acer_rgb_setting(path) {
             let table = keyboard_from_table(&product);
             keyboard = Some(if rgb != 0 {
                 if table == Some(Keyboard::PerKey) { Keyboard::PerKey } else { Keyboard::FourZone }
@@ -210,7 +241,7 @@ fn detect(acer: Option<&Acer>) -> Machine {
     }
 
     // 2. the firmware's answers
-    let (mut cpu_fan, mut gpu_fan, mut sys_temp, mut profiles) = (true, true, true, true);
+    let (mut cpu_fan, mut gpu_fan, mut sys_temp, mut profiles, mut fan_control) = (true, true, true, true, true);
     if let Some(a) = acer {
         if let Some(bits) = a.supported_sensors() {
             cpu_fan = bits & (1 << 1) != 0 || bits == 0;
@@ -218,6 +249,20 @@ fn detect(acer: Option<&Acer>) -> Machine {
             sys_temp = bits & (1 << 2) != 0 || bits == 0;
         }
         profiles = a.profile().is_some();
+        fan_control = a.fan_control();
+        // Linux: the keyboard is only reachable through the gkbbl module's devices, whatever
+        // the model has; without them Pulse can't light it.
+        if cfg!(not(windows)) && keyboard.is_none() {
+            let table = keyboard_from_table(&product);
+            keyboard = Some(if a.rgb_zones_answer() {
+                table.filter(|k| *k != Keyboard::None).unwrap_or(Keyboard::FourZone)
+            } else if a.backlight_answer() {
+                Keyboard::SingleColour
+            } else {
+                Keyboard::None
+            });
+            source = "driver";
+        }
         if keyboard.is_none() {
             if a.rgb_zones_answer() {
                 keyboard = Some(keyboard_from_table(&product).filter(|k| *k == Keyboard::PerKey).unwrap_or(Keyboard::FourZone));
@@ -242,6 +287,7 @@ fn detect(acer: Option<&Acer>) -> Machine {
         gpu_fan,
         sys_temp,
         profiles,
+        fan_control,
         turbo,
         acer_app,
     }

@@ -4,16 +4,25 @@
 //! media players), takes four colours from its cover art for the lighting, and passes on
 //! play/pause/skip and volume changes from the phone. The cover is shrunk to 24×24 pixels
 //! to pick colours and dropped; nothing is kept.
+//! Windows only for now: elsewhere nothing is reported as playing and Album art is hidden.
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
+#[cfg(windows)]
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows::core::Interface;
+#[cfg(windows)]
 use windows::Graphics::Imaging::*;
+#[cfg(windows)]
 use windows::Media::Control::*;
+#[cfg(windows)]
 use windows::Storage::Streams::IRandomAccessStream;
+#[cfg(windows)]
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+#[cfg(windows)]
 use windows::Win32::Media::Audio::*;
+#[cfg(windows)]
 use windows::Win32::System::Com::*;
 
 #[derive(Clone, Default, Debug)]
@@ -30,6 +39,7 @@ pub struct Now {
     pub muted: bool,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum Ask {
     PlayPause,
     Next,
@@ -51,6 +61,7 @@ pub fn now() -> Now {
     NOW.get().map(|m| m.lock().unwrap().clone()).unwrap_or_default()
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn palette() -> Option<[[u8; 3]; 4]> {
     NOW.get().and_then(|m| m.lock().unwrap().palette)
 }
@@ -70,6 +81,7 @@ pub fn start() {
     let _ = std::thread::Builder::new().name("media".into()).spawn(move || run(rx));
 }
 
+#[cfg(windows)]
 fn run(rx: Receiver<Ask>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -162,6 +174,7 @@ fn run(rx: Receiver<Ask>) {
     }
 }
 
+#[cfg(windows)]
 fn endpoint_volume() -> Option<IAudioEndpointVolume> {
     unsafe {
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
@@ -171,6 +184,7 @@ fn endpoint_volume() -> Option<IAudioEndpointVolume> {
 }
 
 /// Four strong colours from the cover art.
+#[cfg(windows)]
 fn cover_palette(p: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<[[u8; 3]; 4]> {
     let stream = p.Thumbnail().ok()?.OpenReadAsync().ok()?.join().ok()?;
     let stream: IRandomAccessStream = stream.cast().ok()?;
@@ -191,6 +205,7 @@ fn cover_palette(p: &GlobalSystemMediaTransportControlsSessionMediaProperties) -
 
 /// Groups pixels by hue, weighs each by how vivid it is, and returns the four strongest
 /// groups as colours bright enough for LEDs. A grey cover gives soft white.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn palette_of(rgba: &[u8]) -> [[u8; 3]; 4] {
     const BINS: usize = 18;
     let mut w = [0f32; BINS];
@@ -249,4 +264,10 @@ pub fn palette_of(rgba: &[u8]) -> [[u8; 3]; 4] {
         cols.push(cols[cols.len() % picked.len().max(1)]);
     }
     [cols[0], cols[1], cols[2], cols[3]]
+}
+
+/// No media session to read here: answer the phone's requests with nothing.
+#[cfg(not(windows))]
+fn run(rx: Receiver<Ask>) {
+    while rx.recv().is_ok() {}
 }

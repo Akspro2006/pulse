@@ -1,12 +1,20 @@
 //! Low-level keyboard hook: NitroSense key -> open Pulse, Win/Menu key lock, key learning.
 //! The hook only compares key codes; it never records or stores what is typed.
+//! Windows only: on Linux no keyboard hook is installed (the kernel driver owns the
+//! NitroSense key), and the settings that need it are hidden.
 
+#[cfg(windows)]
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32};
+#[cfg(windows)]
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
+#[cfg(windows)]
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum KeyEvent {
     Launch,
     Learned(u32, u32),
@@ -21,8 +29,10 @@ pub static LAUNCH_SCAN: AtomicU32 = AtomicU32::new(0);
 pub static LAUNCH_BLOCK: AtomicBool = AtomicBool::new(false);
 pub static BLOCK_WIN: AtomicBool = AtomicBool::new(false);
 pub static LEARNING: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
 static TX: OnceLock<Sender<KeyEvent>> = OnceLock::new();
 
+#[cfg(windows)]
 const LLKHF_INJECTED_FLAG: u32 = 0x10;
 
 /// Keys every keyboard has (letters, digits, Win, Shift, arrows, F1-F12, punctuation...).
@@ -41,6 +51,7 @@ pub fn ordinary_key(vk: u32) -> bool {
         | 0xE2)          // <> on ISO keyboards
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code >= 0 {
         let k = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
@@ -89,6 +100,7 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 }
 
 /// Starts the hook on its own thread (it needs a message loop; it blocks in GetMessage, 0 CPU).
+#[cfg(windows)]
 pub fn start(tx: Sender<KeyEvent>) {
     let _ = TX.set(tx);
     std::thread::Builder::new()
@@ -106,3 +118,6 @@ pub fn start(tx: Sender<KeyEvent>) {
         })
         .unwrap();
 }
+
+#[cfg(not(windows))]
+pub fn start(_tx: Sender<KeyEvent>) {}

@@ -26,6 +26,7 @@ fps overlay, and a phone remote.
 - [Using Pulse](#using-pulse)
 - [Features](#features)
 - [Supported laptops](#supported-laptops)
+- [Linux (untested)](#linux-untested)
 - [Performance](#performance)
 - [Phone remote and Android app](#phone-remote-and-android-app)
 - [Troubleshooting](#troubleshooting)
@@ -242,6 +243,33 @@ with the `machine:` line from `%APPDATA%\Pulse\pulse.log` and what works.
 
 ---
 
+## Linux (untested)
+
+Pulse also builds for Linux and controls the same laptops through the kernel's `acer-wmi` driver.
+**Nobody has run it on Linux hardware yet**: it is checked to compile, not tested on a laptop.
+What works depends on the kernel:
+
+| Feature | Needs |
+|---|---|
+| Temperatures and fan rpm | Linux 6.14+ |
+| Quiet / Balanced / Performance | acer-wmi's platform profile (6.14+ on the AN515-58; `acer_wmi.predator_v4=1` on unlisted models) |
+| Fan modes, curves, safety guard | Linux 6.19+ on a model with acer-wmi fan control (AN515-58, PH16-72, PHN16-72, PT14-51) |
+| Keyboard colours and effects | The out-of-tree [acer-gkbbl module](https://github.com/JafarAkhondali/acer-predator-turbo-and-rgb-keyboard-linux-module) |
+
+Screen glow, Audio and Album art lighting, the overlay and frame rate, game profiles, game boost,
+the NitroSense key and the Windows-only settings are hidden on Linux.
+
+```sh
+cargo build --release
+sudo packaging/linux/install.sh   # installs Pulse, a udev rule and the pulse-acer group: no root at run time
+```
+
+Then sign out and in once, and start **Pulse** from the app menu. Build dependencies, permissions,
+autostart (XDG autostart or the `pulse-acer.service` systemd user unit) and what each kernel
+version brings: **[docs/linux.md](docs/linux.md)**.
+
+---
+
 ## Performance
 
 ![Pulse performance](docs/performance.svg)
@@ -372,17 +400,19 @@ APKs are signed with a debug key.
 | Path | What |
 |---|---|
 | `src/main.rs` | Start-up modes, window, tray, overlay, single instance |
-| `src/hw.rs` | Acer firmware interface: sensors, fans, power modes, keyboard, hotkeys ([docs/firmware.md](docs/firmware.md)) |
+| `src/hw.rs` | Sensors, fans, power modes, keyboard: `hw/win.rs` calls the Acer firmware interface ([docs/firmware.md](docs/firmware.md)), `hw/linux.rs` uses acer-wmi and the gkbbl device ([docs/linux.md](docs/linux.md)) |
 | `src/model.rs` | Works out the laptop's keyboard, fans, power modes and Acer app |
 | `src/core.rs` | Background loop: sensors, fan curves, safety guard, lighting, profiles |
 | `src/glow.rs`, `audio.rs`, `fx.rs`, `media.rs` | Screen glow, Audio, Thermal and Album art lighting |
 | `src/fps.rs` | Frame rate from Windows' DirectX and graphics-kernel events |
 | `src/insights.rs` | Session reports, weekly summary, cooling health |
 | `src/keys.rs` | Key hook (NitroSense key, Windows key lock, shortcuts) |
-| `src/sys.rs` | Install, start-up task, uninstall, NitroSense switch-off and restore |
+| `src/sys.rs` | Install, start-up task, uninstall, NitroSense switch-off and restore (`sys/win.rs`); autostart on Linux (`sys/linux.rs`) |
+| `src/stats.rs` | CPU / GPU load, clocks, memory, battery (`stats/win.rs`, `stats/linux.rs`) |
 | `src/setup.rs` | The setup window |
 | `src/phone.rs`, `remote.rs`, `phone/index.html` | Phone remote: local web server and the phone page |
 | `ui/app.slint` | The window, overlay and setup UI ([Slint](https://slint.dev)) |
+| `packaging/linux/` | Linux install script, udev rule, desktop entry, systemd user unit |
 | `android/` | Android app: a WebView around the phone page, with scanning and notifications |
 | `docs/` | Documentation and screenshots |
 

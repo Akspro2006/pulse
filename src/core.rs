@@ -11,7 +11,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
+#[cfg(windows)]
 use windows::Win32::System::SystemInformation::GetTickCount;
+#[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 
 pub enum Cmd {
@@ -469,6 +471,14 @@ impl Core {
         }
     }
 
+    /// Linux: no input idle time without reading input devices, which Pulse won't do; the
+    /// backlight timeout is hidden there and this reports "active".
+    #[cfg(not(windows))]
+    fn idle_ms() -> u32 {
+        0
+    }
+
+    #[cfg(windows)]
     fn idle_ms() -> u32 {
         let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
         unsafe {
@@ -502,10 +512,29 @@ impl Core {
         }
     }
 
+    /// Linux: the kernel cycles the power mode itself when the mode / NitroSense key is
+    /// pressed. Follow it, so Pulse shows and keeps what the person chose with the key.
+    #[cfg(target_os = "linux")]
+    fn follow_profile(&mut self) {
+        let Some(now) = self.hw(|a| a.profile()).flatten() else { return };
+        if now == self.effective_profile {
+            return;
+        }
+        crate::log(&format!("power mode changed outside Pulse: {now:?}"));
+        self.effective_profile = now;
+        if self.rule.as_ref().is_none_or(|r| r.profile < 0) {
+            let mut s = self.sh.settings.lock().unwrap();
+            s.profile = now;
+            s.save();
+        }
+    }
+
     fn poll(&mut self, on_tel: &dyn Fn(Telemetry)) {
         if let Some(sn) = self.hw(|a| a.sensors()) {
             self.last_sensors = sn;
         }
+        #[cfg(target_os = "linux")]
+        self.follow_profile();
         let p = stats::power();
         if p.on_ac != self.power.on_ac {
             self.power = p;

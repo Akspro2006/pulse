@@ -180,12 +180,19 @@ pub fn lan_ip() -> Option<std::net::IpAddr> {
 /// A fresh random pairing key (128 bits, from the OS random source).
 pub fn new_key() -> String {
     let mut b = [0u8; 16];
+    #[cfg(windows)]
     unsafe {
         let _ = windows::Win32::Security::Cryptography::BCryptGenRandom(
             None,
             &mut b,
             windows::Win32::Security::Cryptography::BCRYPT_USE_SYSTEM_PREFERRED_RNG,
         );
+    }
+    #[cfg(not(windows))]
+    {
+        use std::io::Read;
+        let ok = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).is_ok();
+        assert!(ok, "no random source for the pairing key");
     }
     b.iter().map(|x| format!("{x:02x}")).collect()
 }

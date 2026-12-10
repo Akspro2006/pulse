@@ -11,12 +11,15 @@ mod glow;
 mod hw;
 mod insights;
 mod keys;
+#[cfg(target_os = "linux")]
+mod linux_app;
 mod media;
 mod model;
 mod notify;
 mod phone;
 mod remote;
 mod settings;
+#[cfg(windows)]
 mod setup;
 mod stats;
 mod sys;
@@ -437,12 +440,41 @@ fn launch_pressed() {
     }
 }
 
+#[cfg(windows)]
 fn cursor_pos() -> (i32, i32) {
     let mut p = windows::Win32::Foundation::POINT::default();
     unsafe {
         let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p);
     }
     (p.x, p.y)
+}
+
+#[cfg(not(windows))]
+fn cursor_pos() -> (i32, i32) {
+    (0, 0)
+}
+
+/// Linux: the window manager moves the window (X11 and Wayland both offer this); Windows
+/// moves it from Pulse's own drag code instead. True when the system took the drag over.
+fn system_drag(ui: &AppWindow) -> bool {
+    if cfg!(windows) {
+        return false;
+    }
+    ui.window().with_winit_window(|w| w.drag_window().is_ok()).unwrap_or(false)
+}
+
+/// What this system lets Pulse do, for the UI (docs/linux.md lists the Linux gaps).
+fn set_platform(s: &S) {
+    let win = cfg!(windows);
+    s.set_os_name(if win { "Windows" } else { "Linux" }.into());
+    s.set_has_fan_control(model::get().fan_control);
+    s.set_has_capture(win);
+    s.set_has_overlay(win);
+    s.set_has_acer_key(win);
+    s.set_has_win_settings(win);
+    s.set_has_app_watch(win);
+    s.set_has_idle(win);
+    s.set_has_notify(win);
 }
 
 // ---------------------------------------------------------------------- telemetry -> UI
@@ -559,6 +591,11 @@ fn on_telemetry(t: Telemetry) {
             });
         }
         a.last = t;
+        // Linux: the kernel's mode key may have changed the power mode (core follows it)
+        #[cfg(target_os = "linux")]
+        if let Some(ui) = &a.ui {
+            ui.global::<S>().set_profile(profile_idx(a.settings().profile));
+        }
         push_overlay(a);
         phone::push(a);
         a.refresh_tray();
@@ -814,7 +851,8 @@ pub(crate) fn boost_close(a: &mut App, exes: Vec<String>) {
 }
 
 fn show_overlay(a: &mut App) {
-    if a.overlay.is_some() {
+    // the overlay needs a click-through, never-focused window: Windows only for now
+    if a.overlay.is_some() || cfg!(not(windows)) {
         return;
     }
     // the attributes hook runs when the window object is made, so flag it around `new`
@@ -847,6 +885,7 @@ fn hide_overlay(a: &mut App) {
 }
 
 /// Click-through, no focus, top-right corner of the screen the app in front is on.
+#[cfg(windows)]
 fn style_overlay(o: &Overlay) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::{COLORREF, HWND};
@@ -878,6 +917,9 @@ fn style_overlay(o: &Overlay) {
     }
 }
 
+#[cfg(not(windows))]
+fn style_overlay(_o: &Overlay) {}
+
 fn toggle_overlay(a: &mut App) {
     let on = !a.settings().overlay_on;
     a.edit(|st| st.overlay_on = on);
@@ -893,6 +935,7 @@ fn toggle_overlay(a: &mut App) {
 }
 
 // ---------------------------------------------------------------------- window
+#[cfg(windows)]
 fn hwnd_of(ui: &AppWindow) -> Option<windows::Win32::Foundation::HWND> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     ui.window().with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
@@ -901,6 +944,7 @@ fn hwnd_of(ui: &AppWindow) -> Option<windows::Win32::Foundation::HWND> {
     })?
 }
 
+#[cfg(windows)]
 fn style_window(ui: &AppWindow) {
     use windows::Win32::Graphics::Dwm::*;
     // DWM won't round a frameless window here and a see-through window costs twice the GPU
@@ -933,6 +977,7 @@ fn style_window(ui: &AppWindow) {
 /// area. With a window region, Windows treats it as a classic window and would paint the old
 /// grey title bar over Pulse's content when the window is activated or its title or icon is
 /// set. These messages are handled without that painting.
+#[cfg(windows)]
 unsafe extern "system" fn frame_proc(
     hwnd: windows::Win32::Foundation::HWND,
     msg: u32,
@@ -963,6 +1008,7 @@ unsafe extern "system" fn frame_proc(
 }
 
 /// Moves the window back inside the work area of its monitor if any part of it hangs out.
+#[cfg(windows)]
 fn keep_on_screen(hwnd: windows::Win32::Foundation::HWND) {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
@@ -986,6 +1032,16 @@ fn keep_on_screen(hwnd: windows::Win32::Foundation::HWND) {
     }
 }
 
+/// Linux: the window manager draws and places the window; nothing to style.
+#[cfg(not(windows))]
+fn style_window(_ui: &AppWindow) {}
+
+#[cfg(not(windows))]
+fn is_foreground(ui: &AppWindow) -> bool {
+    ui.window().with_winit_window(|w| w.has_focus()).unwrap_or(false)
+}
+
+#[cfg(windows)]
 fn is_foreground(ui: &AppWindow) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
     hwnd_of(ui).map(|h| unsafe { GetForegroundWindow() } == h).unwrap_or(false)
@@ -1017,6 +1073,7 @@ fn open_window(a: &mut App) {
     s.set_kb_kind(m.keyboard.ui());
     s.set_has_profiles(m.profiles);
     s.set_acer_app(m.acer_app.into());
+    set_platform(&s);
     s.set_version(env!("CARGO_PKG_VERSION").into());
     s.set_nitro_state(a.nitro_state.clone().into());
     push_telemetry(&ui, &a.last, &a.hist);
@@ -1101,6 +1158,15 @@ fn close_window(a: &mut App) {
     }
 }
 
+#[cfg(not(windows))]
+fn trim_memory() {
+    // hand freed heap pages back to the system, as EmptyWorkingSet does on Windows
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+#[cfg(windows)]
 fn trim_memory() {
     use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
     use windows::Win32::System::Threading::GetCurrentProcess;
@@ -1180,6 +1246,9 @@ fn wire(ui: &AppWindow) {
     s.on_drag_begin(|| {
         with_app(|a| {
             if let Some(ui) = &a.ui {
+                if system_drag(ui) {
+                    return;
+                }
                 let p = ui.window().position();
                 a.drag = Some((cursor_pos(), (p.x, p.y)));
             }
@@ -1546,6 +1615,10 @@ fn take_over_other_copies() {
 }
 
 /// Ends every other Pulse process; `same_path_too` also ends ones started from this very file.
+#[cfg(target_os = "linux")]
+pub(crate) use linux_app::{close_other_pulses, single_instance};
+
+#[cfg(windows)]
 pub(crate) fn close_other_pulses(same_path_too: bool) {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::ProcessStatus::EnumProcesses;
@@ -1582,13 +1655,16 @@ pub(crate) fn close_other_pulses(same_path_too: bool) {
     }
 }
 
+#[cfg(windows)]
 const INSTANCE: windows::core::PCWSTR = windows::core::w!("Local\\PulseControlCenter.Instance");
+#[cfg(windows)]
 const SHOW: windows::core::PCWSTR = windows::core::w!("Local\\PulseControlCenter.Show");
 
 /// Lets a Pulse started without admin rights (from the Start menu) find the running Pulse
 /// and ask it to open its window: SYSTEM and admins get full access, the signed-in person
 /// may wait on and signal the objects, and the medium integrity label lets a
 /// non-elevated process reach them.
+#[cfg(windows)]
 fn shared_attributes() -> Option<windows::Win32::Security::SECURITY_ATTRIBUTES> {
     use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
     use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
@@ -1607,6 +1683,7 @@ fn shared_attributes() -> Option<windows::Win32::Security::SECURITY_ATTRIBUTES> 
 }
 
 /// Another Pulse is running in this session.
+#[cfg(windows)]
 fn instance_running() -> bool {
     use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError};
     use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
@@ -1622,6 +1699,7 @@ fn instance_running() -> bool {
 }
 
 /// Asks the running Pulse to open its window. False if it isn't listening (yet).
+#[cfg(windows)]
 fn signal_show() -> bool {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
@@ -1637,6 +1715,7 @@ fn signal_show() -> bool {
     }
 }
 
+#[cfg(windows)]
 pub(crate) fn signal_show_pub() -> bool {
     signal_show()
 }
@@ -1644,6 +1723,7 @@ pub(crate) fn signal_show_pub() -> bool {
 /// Opening the installed Pulse without admin rights (Start menu, taskbar, desktop): the
 /// running Pulse opens its window, or the start-up task starts Pulse as administrator
 /// (no UAC prompt) and then opens it. Only without the task does Windows ask.
+#[cfg(windows)]
 fn hand_over() {
     if instance_running() {
         for _ in 0..40 {
@@ -1666,6 +1746,7 @@ fn hand_over() {
     sys::relaunch_elevated("");
 }
 
+#[cfg(windows)]
 fn single_instance() -> bool {
     use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::*;
@@ -1693,6 +1774,7 @@ fn single_instance() -> bool {
 }
 
 /// "pulse.exe --uninstall" (Settings > Apps): removes Pulse and brings Acer's app back as it was.
+#[cfg(windows)]
 fn uninstall() {
     use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNO, MessageBoxW};
     if !sys::is_elevated() {
@@ -1726,6 +1808,12 @@ fn uninstall() {
         let cmd = format!("ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{}\"", dir.display());
         let _ = std::process::Command::new("cmd").args(["/c", &cmd]).creation_flags(0x0800_0000 | 0x0000_0008).spawn();
     }
+}
+
+/// Linux: Pulse is removed with packaging/linux/uninstall.sh (or the package manager).
+#[cfg(not(windows))]
+fn uninstall() {
+    eprintln!("Remove Pulse with packaging/linux/uninstall.sh, or with your package manager if it came from a package.");
 }
 
 // ---------------------------------------------------------------------- main
@@ -1764,6 +1852,7 @@ notification events at: {}
         return;
     }
     // dev check: "--mem FILE" starts each background part in turn and records the memory it adds
+    #[cfg(windows)]
     if let Some(out) = std::env::args().skip_while(|a| a != "--mem").nth(1) {
         let private = || {
             use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
@@ -1812,40 +1901,61 @@ notification events at: {}
         return;
     }
     // PULSE_NO_SETUP=1: run this build where it is (development), taking over from other copies
+    #[cfg(windows)]
     let dev_run = std::env::var_os("PULSE_NO_SETUP").is_some();
     // not the installed copy: this is the setup (Pulse-Setup.exe)
+    #[cfg(windows)]
     let setup = !dev_snapshot && !dev_run && !sys::running_installed_copy();
-    if setup && !sys::is_elevated() {
-        sys::relaunch_elevated("");
-        return;
-    }
-    if !setup && !dev_snapshot && !sys::is_elevated() {
-        if dev_run {
+    #[cfg(windows)]
+    {
+        if setup && !sys::is_elevated() {
             sys::relaunch_elevated("");
-        } else {
-            hand_over();
+            return;
         }
-        return;
-    }
-    if dev_run {
-        take_over_other_copies();
-    }
-    if !setup && !dev_snapshot && !single_instance() {
-        return;
-    }
-    if !setup && !dev_snapshot {
-        // a crash of the main thread starts Pulse again through its task, so the
-        // NitroSense key keeps working (other threads' panics don't end Pulse)
-        std::panic::set_hook(Box::new(|info| {
-            log(&format!("crashed: {info}"));
-            if std::thread::current().name() == Some("main") {
-                use std::os::windows::process::CommandExt;
-                let _ = std::process::Command::new("cmd")
-                    .args(["/c", "ping -n 6 127.0.0.1 >nul & schtasks /Run /TN \"Pulse Control Center\""])
-                    .creation_flags(0x0800_0000 | 0x0000_0008)
-                    .spawn();
+        if !setup && !dev_snapshot && !sys::is_elevated() {
+            if dev_run {
+                sys::relaunch_elevated("");
+            } else {
+                hand_over();
             }
-        }));
+            return;
+        }
+        if dev_run {
+            take_over_other_copies();
+        }
+        if !setup && !dev_snapshot && !single_instance() {
+            return;
+        }
+        if !setup && !dev_snapshot {
+            // a crash of the main thread starts Pulse again through its task, so the
+            // NitroSense key keeps working (other threads' panics don't end Pulse)
+            std::panic::set_hook(Box::new(|info| {
+                log(&format!("crashed: {info}"));
+                if std::thread::current().name() == Some("main") {
+                    use std::os::windows::process::CommandExt;
+                    let _ = std::process::Command::new("cmd")
+                        .args(["/c", "ping -n 6 127.0.0.1 >nul & schtasks /Run /TN \"Pulse Control Center\""])
+                        .creation_flags(0x0800_0000 | 0x0000_0008)
+                        .spawn();
+                }
+            }));
+        }
+    }
+    // Linux: no installer and no elevation. Pulse runs as the signed-in person, with the udev
+    // rule giving it the hardware files (docs/linux.md); a second start opens the first one's window.
+    #[cfg(not(windows))]
+    let setup = false;
+    #[cfg(not(windows))]
+    {
+        if std::env::var_os("PULSE_NO_SETUP").is_some() {
+            take_over_other_copies();
+        }
+        if !dev_snapshot && !single_instance() {
+            return;
+        }
+        if !dev_snapshot {
+            std::panic::set_hook(Box::new(|info| log(&format!("crashed: {info}"))));
+        }
     }
     log("Pulse starting");
     // the overlay's window must never take focus from a game, nor show in the taskbar
@@ -1855,8 +1965,11 @@ notification events at: {}
         .renderer_name(renderer)
         .with_winit_window_attributes_hook(|attrs| {
             if OVERLAY_NEXT.load(std::sync::atomic::Ordering::Relaxed) {
+                #[cfg(windows)]
                 use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
-                attrs.with_active(false).with_skip_taskbar(true)
+                #[cfg(windows)]
+                let attrs = attrs.with_skip_taskbar(true);
+                attrs.with_active(false)
             } else {
                 attrs
             }
@@ -1867,16 +1980,26 @@ notification events at: {}
     } else {
         log("backend selector failed");
     }
+    #[cfg(windows)]
     if setup || setup_preview {
         setup::run(setup_preview);
         return;
     }
+    #[cfg(not(windows))]
+    let _ = (setup, setup_preview);
     // the NitroSense / PredatorSense key arrives as a firmware event (see hw::enable_hotkeys),
     // so no keyboard key is bound to it by default
     let (settings, existed) = Settings::load();
     // a snapshot without admin rights shows sample data only: no "access denied" line
     let (acer, hw_error) = match hw::Acer::open() {
-        Ok(a) => (Some(a), None),
+        Ok(a) => {
+            // Linux: parts Pulse can read but not change (no udev rule yet)
+            let notice = a.notice();
+            if let Some(n) = &notice {
+                log(n);
+            }
+            (Some(a), notice)
+        }
         Err(_) if dev_snapshot && !sys::is_elevated() => (None, None),
         Err(e) => {
             log(&format!("hardware: {e}"));
@@ -1989,6 +2112,8 @@ notification events at: {}
     };
 
     let tray = Tray::new().expect("tray");
+    tray.set_capture(cfg!(windows));
+    tray.set_fan_control(model::get().fan_control);
     tray.on_open(|| {
         with_app(open_window);
     });

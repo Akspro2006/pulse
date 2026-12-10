@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pulse
+GenericName=Laptop control
+Comment=Fans, power modes and keyboard lighting for Acer gaming laptops
+Exec=/usr/local/bin/pulse
+Icon=pulse-acer
+Terminal=false
+Categories=System;Settings;HardwareSettings;
+Keywords=Acer;Nitro;Predator;fan;keyboard;RGB;NitroSense;PredatorSense;
+StartupNotify=false

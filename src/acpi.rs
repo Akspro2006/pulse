@@ -2,17 +2,25 @@
 //! the firmware reports it through the Acer WMI event classes, which is also what wakes the
 //! Predator Service to start NitroSense. Pulse listens to the same events.
 //! Each listener thread blocks inside WMI until an event arrives (no polling, no CPU).
+//! Windows only: on Linux the acer-wmi kernel driver handles these events itself.
 
 use crate::keys::KeyEvent;
 use std::sync::mpsc::Sender;
+#[cfg(windows)]
 use windows::Win32::System::Com::*;
+#[cfg(windows)]
 use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayUnaccessData};
+#[cfg(windows)]
 use windows::Win32::System::Variant::{VARIANT, VT_ARRAY, VT_UI1, VariantClear};
+#[cfg(windows)]
 use windows::Win32::System::Wmi::*;
+#[cfg(windows)]
 use windows::core::{BSTR, PCWSTR, w};
 
+#[cfg(windows)]
 const CLASSES: [&str; 2] = ["APGeEvent", "AcerGenericEvent"];
 
+#[cfg(windows)]
 pub fn start(tx: Sender<KeyEvent>) {
     for class in CLASSES {
         let tx = tx.clone();
@@ -24,6 +32,7 @@ pub fn start(tx: Sender<KeyEvent>) {
     }
 }
 
+#[cfg(windows)]
 unsafe fn listen(class: &str, tx: &Sender<KeyEvent>) -> windows::core::Result<()> {
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
@@ -53,6 +62,7 @@ unsafe fn listen(class: &str, tx: &Sender<KeyEvent>) -> windows::core::Result<()
     }
 }
 
+#[cfg(windows)]
 unsafe fn variant_bytes(v: &VARIANT) -> Vec<u8> {
     unsafe {
         let inner = &v.Anonymous.Anonymous;
@@ -84,3 +94,6 @@ pub fn signature(bytes: &[u8]) -> Vec<u8> {
 pub fn is_key_like(bytes: &[u8]) -> bool {
     !bytes.is_empty() && bytes[0] != 0x08
 }
+
+#[cfg(not(windows))]
+pub fn start(_tx: Sender<KeyEvent>) {}

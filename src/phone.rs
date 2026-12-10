@@ -511,6 +511,11 @@ fn qr_image(text: &str) -> slint::Image {
 
 /// Lets phones on the home network reach the remote's port, and only them: private
 /// networks, local subnet, this program. Removed again when the remote is switched off.
+/// (Windows Firewall only; on Linux, open the port in the distribution's firewall, see docs/linux.md.)
+#[cfg(not(windows))]
+fn firewall(_on: bool) {}
+
+#[cfg(windows)]
 fn firewall(on: bool) {
     use std::os::windows::process::CommandExt;
     const NAME: &str = "name=Pulse phone remote";

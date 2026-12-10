@@ -1,0 +1,13 @@
+# Pulse (Acer gaming laptop control): lets members of the "pulse-acer" group change the fans,
+# power mode and keyboard lighting, so Pulse never has to run as root.
+# Installed to /etc/udev/rules.d/ by install.sh. See docs/linux.md.
+
+# acer-wmi bound to its platform device: its hwmon device and platform profile exist by now
+ACTION=="bind", SUBSYSTEM=="platform", DRIVER=="acer-wmi", RUN+="/usr/local/lib/pulse-acer/pulse-acer-perms"
+# the same files when they appear on their own (module reload, kernels that add them later)
+ACTION=="add", SUBSYSTEM=="hwmon", ATTR{name}=="acer", RUN+="/usr/local/lib/pulse-acer/pulse-acer-perms"
+ACTION=="add", SUBSYSTEM=="platform-profile", ATTR{name}=="acer-wmi", RUN+="/usr/local/lib/pulse-acer/pulse-acer-perms"
+
+# keyboard colours: /dev/acer-gkbbl-0 and /dev/acer-gkbbl-static-0 from the out-of-tree
+# acer-predator-turbo-and-rgb-keyboard-linux-module
+KERNEL=="acer-gkbbl-*", GROUP="pulse-acer", MODE="0660"

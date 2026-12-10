@@ -1,0 +1,16 @@
+# Pulse as a systemd user service: starts in the tray at sign-in and comes back if it crashes.
+# Use this or "Start at sign-in" in Pulse's settings (an autostart entry), not both;
+# with this unit installed, Pulse's switch enables and disables the unit instead.
+#   systemctl --user enable --now pulse-acer.service
+[Unit]
+Description=Pulse: fans, power modes and keyboard lighting for Acer gaming laptops
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/local/bin/pulse --tray
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

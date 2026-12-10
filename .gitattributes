@@ -1,3 +1,5 @@
 * text=auto
 *.png binary
 *.ico binary
+# Linux scripts and config must keep LF line endings
+packaging/linux/* text eol=lf

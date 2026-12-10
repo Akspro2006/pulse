@@ -1,0 +1,26 @@
+#!/bin/sh
+# Gives the "pulse-acer" group write access to exactly the files Pulse changes:
+#   acer-wmi hwmon:   pwm1, pwm1_enable, pwm2, pwm2_enable (fan control, Linux 6.19+)
+#   platform profile: acer-wmi's own (Linux 6.14+) and the shared legacy file
+# Run by the udev rule 60-pulse-acer.rules; safe to run by hand (as root) any time.
+GROUP=pulse-acer
+
+allow() {
+	for f in "$@"; do
+		[ -e "$f" ] || continue
+		chgrp "$GROUP" "$f" && chmod g+w "$f"
+	done
+}
+
+for d in /sys/class/hwmon/hwmon*; do
+	[ "$(cat "$d/name" 2>/dev/null)" = acer ] || continue
+	allow "$d/pwm1" "$d/pwm1_enable" "$d/pwm2" "$d/pwm2_enable"
+done
+
+for d in /sys/class/platform-profile/*; do
+	[ "$(cat "$d/name" 2>/dev/null)" = acer-wmi ] || continue
+	allow "$d/profile"
+done
+
+allow /sys/firmware/acpi/platform_profile
+exit 0

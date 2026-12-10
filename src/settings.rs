@@ -1,4 +1,5 @@
-//! Persistent settings in %APPDATA%\Pulse\settings.json
+//! Persistent settings in %APPDATA%\Pulse\settings.json (Linux: ~/.config/pulse-acer/settings.json;
+//! not ~/.config/pulse, which is PulseAudio's)
 
 use crate::hw::{FanMode, Profile};
 use serde::{Deserialize, Serialize};
@@ -291,9 +292,23 @@ impl Default for Settings {
     }
 }
 
+#[cfg(windows)]
 pub fn dir() -> PathBuf {
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     let d = base.join("Pulse");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// $XDG_CONFIG_HOME/pulse-acer, normally ~/.config/pulse-acer (PulseAudio owns ~/.config/pulse)
+#[cfg(not(windows))]
+pub fn dir() -> PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let d = base.join("pulse-acer");
     let _ = std::fs::create_dir_all(&d);
     d
 }
