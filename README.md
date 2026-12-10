@@ -164,7 +164,11 @@ Windows 10 or 11 (64-bit), an administrator account for the one-time install.
 </table>
 
 > **"Windows protected your PC"?** Windows SmartScreen shows this for apps that aren't signed
-> with a paid code-signing certificate. Click **More info**, then **Run anyway**.
+> with a code-signing certificate. Click **More info**, then **Run anyway**.
+
+**Code signing:** Windows releases will be signed through the [SignPath Foundation](https://signpath.org/)
+(free code signing for open-source projects; application in progress). Signed setups are built
+by GitHub Actions from this repository only. See the [code signing policy](CODE_SIGNING_POLICY.md).
 
 ### What setup does
 
@@ -175,6 +179,7 @@ Windows 10 or 11 (64-bit), an administrator account for the one-time install.
 | Switches off Acer's app | Saves how it was set up to `C:\ProgramData\Pulse\acer-app-backup.json`, then sets the Predator Service (`PSSvc`) and any other `Acer\*Sense*` service to Disabled, stops them, turns off the NitroSense / PredatorSense / AcerSense sign-in tasks and closes the app. **Nothing is deleted** |
 | Start-up task | Creates the scheduled task **Pulse Control Center**: runs Pulse as administrator, at sign-in if you chose that, and whenever you open Pulse |
 | Settings > Apps | Adds Pulse to the installed apps list, with an Uninstall button |
+| Firewall | Allows the phone remote's port from your home network (Private networks only) and blocks Pulse on Public networks, so Windows never asks "Allow access?" |
 | Starts Pulse | In the tray |
 
 ### Why there's no UAC prompt after install
