@@ -1565,7 +1565,7 @@ component HelpSheet inherits Sheet {
         TextButton { x: parent.width - self.width - 3px; y: 3px; label: parent.copied ? "Copied" : "Copy"; clicked => { cmd.select-all(); cmd.copy(); cmd.clear-selection(); parent.copied = true; } }
     }
     Text {
-        x: 26px; y: root.h - 50px; width: 380px; wrap: word-wrap; color: S.haze; font-size: 12px;
+        x: 26px; y: root.h - 50px; width: 440px; wrap: word-wrap; color: S.haze; font-size: 12px;
         text: "This shows each time Pulse starts until it's fixed. Guide: docs/linux.md";
     }
     TextButton { x: root.w - self.width - 26px; y: root.h - 58px; label: "Got it"; primary: true; clicked => { S.help-open = false; } }
@@ -1671,8 +1671,9 @@ export component AppWindow inherits Window {
         }
         moved => { if (self.pressed) { S.drag-move(); } }
     }
-    Text { x: 24px; y: 18px; text: "Pulse"; color: S.frost; font-size: 22px; font-weight: 600; }
-    Text { x: 92px; y: 25px; text: S.model-name; color: S.haze; font-size: 13px; }
+    title := Text { x: 24px; y: 18px; text: "Pulse"; color: S.frost; font-size: 22px; font-weight: 600; }
+    // after the title, whichever font it got (Linux has no Bahnschrift)
+    Text { x: max(92px, title.x + title.preferred-width + 10px); y: 25px; text: S.model-name; color: S.haze; font-size: 13px; }
     ModeSwitch { x: (parent.width - self.width) / 2; y: 13px; width: 400px; height: 38px; }
     HorizontalLayout {
         x: parent.width - 176px; y: 14px; width: 160px; height: 36px; spacing: 4px; alignment: end;
