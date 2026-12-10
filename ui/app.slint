@@ -1910,7 +1910,8 @@ export component AppWindow inherits Window {
 
 // ======================================================================= tray
 export component Tray inherits SystemTrayIcon {
-    in property <image> tray-image;
+    // Pulse's own icon until the live one is drawn: Windows can't make a tray icon without an image
+    in property <image> tray-image: @image-url("icons/app.png");
     in property <int> profile;
     in property <int> fan;
     in property <int> effect;

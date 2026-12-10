@@ -331,6 +331,8 @@ impl App {
             e if e.software() => self.last.zones,
             _ => rainbow4(),
         };
+        // a dark keyboard (Screen glow on a black screen, lights off) would draw an invisible icon
+        let cols = if cols.iter().flatten().all(|v| *v < 40) { rainbow4() } else { cols };
         let changed = (0..4).any(|z| (0..3).any(|i| (cols[z][i] as i32 - self.tray_cols[z][i] as i32).abs() > 10));
         if changed {
             self.tray_cols = cols;
