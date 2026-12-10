@@ -14,6 +14,8 @@ pub enum KeyEvent {
     Hardware(Vec<u8>),
     /// Ctrl+Alt+O: show or hide the in-game overlay.
     Overlay,
+    /// The NitroSense key went down: send the release it never sends (code, scan, extended).
+    Release(u32, u32, bool),
 }
 
 pub static LAUNCH_VK: AtomicU32 = AtomicU32::new(0);
@@ -45,6 +47,7 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code >= 0 {
         let k = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
         let down = wp.0 as u32 == WM_KEYDOWN || wp.0 as u32 == WM_SYSKEYDOWN;
+        let launch_scan = LAUNCH_SCAN.load(Ordering::Relaxed);
         if k.flags.0 & LLKHF_INJECTED_FLAG == 0 {
             if LEARNING.load(Ordering::Relaxed) && !ordinary_key(k.vkCode) {
                 if down {
@@ -56,12 +59,15 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 return LRESULT(1);
             }
             let vk = LAUNCH_VK.load(Ordering::Relaxed);
-            if vk != 0 && k.vkCode == vk {
-                let scan = LAUNCH_SCAN.load(Ordering::Relaxed);
+            // by key code, or by the key's own scan code if Windows reports another code for it
+            let by_scan = launch_scan != 0 && k.scanCode == launch_scan && !ordinary_key(k.vkCode);
+            if (vk != 0 && k.vkCode == vk) || by_scan {
+                let scan = launch_scan;
                 if scan == 0 || scan == k.scanCode {
                     if down {
                         if let Some(tx) = TX.get() {
                             let _ = tx.send(KeyEvent::Launch);
+                            let _ = tx.send(KeyEvent::Release(k.vkCode, k.scanCode, k.flags.0 & 1 != 0));
                         }
                     }
                     if LAUNCH_BLOCK.load(Ordering::Relaxed) {

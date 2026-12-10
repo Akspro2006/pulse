@@ -980,6 +980,14 @@ unsafe extern "system" fn frame_proc(
                 DefSubclassProc(hwnd, msg, wp, LPARAM(-1))
             }
             WM_NCPAINT => LRESULT(0),
+            // the NitroSense key reaching Pulse's own window instead of the keyboard hook
+            WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP if wp.0 == 0xFF || ((lp.0 as usize >> 16) & 0xFF) as u32 == crate::keys::LAUNCH_SCAN.load(std::sync::atomic::Ordering::Relaxed) => {
+                let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+                if down && wp.0 as u32 == crate::keys::LAUNCH_VK.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = slint::invoke_from_event_loop(launch_pressed);
+                }
+                LRESULT(0)
+            }
             // undocumented "draw caption / frame" messages that classic windows get on
             // activation and restore (from the taskbar): never draw the old title bar
             0x00AE | 0x00AF => LRESULT(0),
@@ -1176,17 +1184,83 @@ fn trim_memory() {
 /// otherwise opens it or brings it to the front.
 fn toggle_window() {
     with_app(|a| {
-        let showing = a.ui.as_ref().map(|ui| {
+        let state = a.ui.as_ref().map(|ui| {
             let minimized = ui.window().with_winit_window(|w| w.is_minimized().unwrap_or(false)).unwrap_or(false);
-            ui.window().is_visible() && !minimized && (is_foreground(ui) || nothing_in_front())
+            let covered = hwnd_of(ui).map(covered_by_other_app).unwrap_or(false);
+            (minimized, is_foreground(ui), nothing_in_front(), covered)
         });
-        if showing.unwrap_or(false) { close_window(a) } else { open_window(a) }
+        // open and on screen: close it, whichever app has the keyboard focus
+        let showing = matches!(state, Some((false, fg, empty, covered)) if fg || empty || !covered);
+        if showing { close_window(a) } else { open_window(a) }
     });
+}
+
+/// The NitroSense key reports only that it was pressed, never released (as on Linux, where
+/// Acer laptops need the kernel's "force release" for it). Windows then takes it as held
+/// down and doesn't report the next press while Pulse is in front, so Pulse sends the
+/// release itself right after the press.
+fn release_key(vk: u32, scan: u32, extended: bool) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let mut flags = KEYEVENTF_KEYUP | KEYEVENTF_SCANCODE;
+    if extended {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    let up = INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk as u16), wScan: scan as u16, dwFlags: flags, ..Default::default() } },
+    };
+    let sent = unsafe { SendInput(&[up], std::mem::size_of::<INPUT>() as i32) };
+    let _ = sent;
+}
+
+/// True when a window of another app lies over part of Pulse's window.
+fn covered_by_other_app(hwnd: windows::Win32::Foundation::HWND) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        let mut mine = RECT::default();
+        if GetWindowRect(hwnd, &mut mine).is_err() {
+            return false;
+        }
+        let mut h = GetWindow(hwnd, GW_HWNDPREV).unwrap_or_default();
+        while !h.is_invalid() {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+            let mut r = RECT::default();
+            let solid = IsWindowVisible(h).as_bool()
+                && !IsIconic(h).as_bool()
+                && cloaked == 0
+                && ex & WS_EX_TRANSPARENT.0 == 0
+                && pid != std::process::id()
+                && GetWindowRect(h, &mut r).is_ok();
+            if solid && r.left < mine.right && mine.left < r.right && r.top < mine.bottom && mine.top < r.bottom {
+                // a screen-sized see-through layer (game overlays, the taskbar's) isn't covering
+                let layered = ex & WS_EX_LAYERED.0 != 0 && ex & WS_EX_NOACTIVATE.0 != 0;
+                let shell = nothing_in_front_class(h);
+                if !layered && !shell {
+                    return true;
+                }
+            }
+            h = GetWindow(h, GW_HWNDPREV).unwrap_or_default();
+        }
+        false
+    }
+}
+
+fn nothing_in_front_class(h: windows::Win32::Foundation::HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut buf) } as usize;
+    matches!(String::from_utf16_lossy(&buf[..n]).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Progman" | "WorkerW")
 }
 
 /// True when the active window is Pulse's own (window, overlay), the desktop or the taskbar.
 fn nothing_in_front() -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     unsafe {
         let h = GetForegroundWindow();
         if h.is_invalid() {
@@ -1194,13 +1268,7 @@ fn nothing_in_front() -> bool {
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(h, Some(&mut pid));
-        if pid == std::process::id() {
-            return true;
-        }
-        let mut buf = [0u16; 64];
-        let n = GetClassNameW(h, &mut buf) as usize;
-        let class = String::from_utf16_lossy(&buf[..n]);
-        matches!(class.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Progman" | "WorkerW")
+        pid == std::process::id() || nothing_in_front_class(h)
     }
 }
 
@@ -1222,6 +1290,23 @@ fn force_foreground(hwnd: windows::Win32::Foundation::HWND) {
         let _ = SetForegroundWindow(hwnd);
         if attached {
             let _ = AttachThreadInput(other, me, false);
+        }
+        if GetForegroundWindow() != hwnd {
+            // Windows lets the process that got the last input take the front: send an
+            // unassigned key code (0x0E, no app acts on it) and try again
+            use windows::Win32::UI::Input::KeyboardAndMouse::*;
+            let key = |up: bool| INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(0x0E),
+                        dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                        ..Default::default()
+                    },
+                },
+            };
+            SendInput(&[key(false), key(true)], std::mem::size_of::<INPUT>() as i32);
+            let _ = SetForegroundWindow(hwnd);
         }
     }
 }
@@ -2013,6 +2098,7 @@ notification events at: {}
         while let Ok(ev) = krx.recv() {
             let _ = slint::invoke_from_event_loop(move || match ev {
                 keys::KeyEvent::Launch => launch_pressed(),
+                keys::KeyEvent::Release(vk, scan, extended) => release_key(vk, scan, extended),
                 keys::KeyEvent::Overlay => {
                     with_app(toggle_overlay);
                 }
