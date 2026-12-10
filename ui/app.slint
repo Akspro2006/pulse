@@ -60,6 +60,11 @@ export global S {
     in property <bool> has-app-watch: true;    // which app is in front: game profiles, game boost
     in property <bool> has-idle: true;         // backlight off when idle
     in property <bool> has-notify: true;       // notification flash
+    // Linux first-run help: why Pulse can't control the laptop yet, and the command that fixes it
+    in property <string> help-title;
+    in property <string> help-body;
+    in property <string> help-command;
+    in-out property <bool> help-open;
     in property <string> version: "1.6.0";
     // flipped by Rust to redraw the whole window (after Windows paints over it)
     in property <bool> repaint;
@@ -1541,6 +1546,31 @@ component BoostSheet inherits Sheet {
     TextButton { x: root.w - self.width - 26px; y: 360px; label: "Done"; primary: true; clicked => { S.boost-open = false; } }
 }
 
+component HelpSheet inherits Sheet {
+    // sized to the explanation: room for title, text, the command box and the buttons
+    property <length> body-h: body.preferred-height;
+    property <length> cmd-y: 66px + body-h + 18px;
+    w: 600px; h: cmd-y + (S.help-command != "" ? 58px : 0px) + 76px;
+    dismiss => { S.help-open = false; }
+    Text { x: 26px; y: 22px; width: 548px; wrap: word-wrap; text: S.help-title; color: S.frost; font-size: 19px; font-weight: 600; }
+    body := Text { x: 26px; y: 58px; width: 548px; wrap: word-wrap; text: S.help-body; color: S.haze; font-size: 13.5px; }
+    if S.help-command != "" : Rectangle {
+        x: 26px; y: root.cmd-y; width: 548px; height: 40px; border-radius: 10px; background: #0a1120; border-width: 1px; border-color: S.wire;
+        property <bool> copied;
+        cmd := TextInput {
+            x: 12px; width: parent.width - 96px; height: parent.height; vertical-alignment: center;
+            text: S.help-command; read-only: true; single-line: true;
+            color: S.frost; font-size: 13.5px; font-family: "monospace";
+        }
+        TextButton { x: parent.width - self.width - 3px; y: 3px; label: parent.copied ? "Copied" : "Copy"; clicked => { cmd.select-all(); cmd.copy(); cmd.clear-selection(); parent.copied = true; } }
+    }
+    Text {
+        x: 26px; y: root.h - 50px; width: 380px; wrap: word-wrap; color: S.haze; font-size: 12px;
+        text: "This shows each time Pulse starts until it's fixed. Guide: docs/linux.md";
+    }
+    TextButton { x: root.w - self.width - 26px; y: root.h - 58px; label: "Got it"; primary: true; clicked => { S.help-open = false; } }
+}
+
 component PhoneSheet inherits Rectangle {
     background: #060a14c8;
     TouchArea { clicked => { S.phone-open = false; } }
@@ -1710,6 +1740,7 @@ export component AppWindow inherits Window {
     if S.phone-open : PhoneSheet { width: parent.width; height: parent.height; }
     if S.presets-open : PresetSheet { width: parent.width; height: parent.height; }
     if S.boost-open : BoostSheet { width: parent.width; height: parent.height; }
+    if S.help-open : HelpSheet { width: parent.width; height: parent.height; }
     }
     // hairline edge so the window holds its shape on any background
     Rectangle { border-radius: 14px; border-width: 1px; border-color: #ffffff1a; }

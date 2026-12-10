@@ -132,6 +132,12 @@ impl Acer {
 
     /// Something the person should know: parts Pulse can see but not change.
     pub fn notice(&self) -> Option<String> {
+        let locked = self.locked();
+        (!locked.is_empty()).then(|| format!("Pulse can't change the {}: install its udev rule (docs/linux.md)", locked.join(", ")))
+    }
+
+    /// The parts Pulse found but may not change (no udev rule, or not in the group yet).
+    pub fn locked(&self) -> Vec<&'static str> {
         let mut locked = Vec::new();
         if self.profile.as_ref().is_some_and(|p| !writable(p)) {
             locked.push("power modes");
@@ -142,7 +148,7 @@ impl Acer {
         if self.kb_dynamic.is_none() && Path::new(KB_DYNAMIC).exists() {
             locked.push("keyboard lighting");
         }
-        (!locked.is_empty()).then(|| format!("Pulse can't change the {}: install its udev rule (docs/linux.md)", locked.join(", ")))
+        locked
     }
 
     // ---------------------------------------------------------------- sensors

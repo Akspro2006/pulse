@@ -14,6 +14,8 @@ mod insights;
 mod keys;
 #[cfg(target_os = "linux")]
 mod linux_app;
+#[cfg(target_os = "linux")]
+mod linux_check;
 mod media;
 mod model;
 mod notify;
@@ -1139,6 +1141,10 @@ fn open_window(a: &mut App) {
         return;
     }
     let ui = AppWindow::new().expect("create window");
+    // Linux: the window's app id matches pulse-acer.desktop, so the dock and task switcher
+    // show Pulse's name and icon (set before the window is first shown)
+    #[cfg(target_os = "linux")]
+    let _ = slint::set_xdg_app_id("pulse-acer");
     let s = ui.global::<S>();
     let st = a.settings();
     fill_settings(&ui, &st);
@@ -1161,6 +1167,13 @@ fn open_window(a: &mut App) {
     s.set_has_profiles(m.profiles);
     s.set_acer_app(m.acer_app.into());
     set_platform(&s);
+    #[cfg(target_os = "linux")]
+    if let Some(h) = linux_check::current() {
+        s.set_help_title(h.title.as_str().into());
+        s.set_help_body(h.body.as_str().into());
+        s.set_help_command(h.command.as_str().into());
+        s.set_help_open(true);
+    }
     s.set_version(env!("CARGO_PKG_VERSION").into());
     s.set_nitro_state(a.nitro_state.clone().into());
     push_telemetry(&ui, &a.last, &a.hist);
@@ -2217,6 +2230,11 @@ notification events at: {}
             (None, Some(e))
         }
     };
+    // Linux: what to do when the acer-wmi interface is missing or Pulse may not change it
+    #[cfg(target_os = "linux")]
+    if !dev_snapshot {
+        linux_check::init(acer.is_some(), &acer.as_ref().map(|a| a.locked()).unwrap_or_default());
+    }
     let hw_ok = hw_error.is_none();
     let machine = model::init(acer.as_ref());
     // a one-colour keyboard has only Static and Breathing
@@ -2583,6 +2601,13 @@ fn snapshot_mode(dir: std::path::PathBuf) {
                 match p.get(2).copied() {
                     Some("boost") => { push_boost(ui, &a.boost); s.set_boost_open(true); }
                     Some("presets") => s.set_presets_open(true),
+                    // the Linux first-run help, with sample text
+                    Some("help") => {
+                        s.set_help_title("One step left: let Pulse change the settings".into());
+                        s.set_help_body("Pulse can read the sensors, but it isn't allowed to change the power modes and fans yet. Pulse never runs as root. Its installer adds a udev rule that lets the pulse-acer group change just those files, and adds you to the group. Run it once, then sign out and back in:".into());
+                        s.set_help_command("sudo \"/home/you/pulse-linux-x86_64/install.sh\"".into());
+                        s.set_help_open(true);
+                    }
                     _ => {}
                 }
             });

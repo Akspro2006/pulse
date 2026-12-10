@@ -362,12 +362,18 @@ What works depends on the kernel:
 Screen glow, Audio and Album art lighting, the overlay and frame rate, game profiles, game boost,
 the NitroSense key and the Windows-only settings are hidden on Linux.
 
+Builds come from GitHub Actions (the `linux-support` branch's **Linux build** runs): a tarball
+and an AppImage. From the unpacked tarball, or a source checkout after `cargo build --release`:
+
 ```sh
-cargo build --release
-sudo packaging/linux/install.sh   # installs Pulse, a udev rule and the pulse-acer group: no root at run time
+sudo ./install.sh                 # in the unpacked folder; from source: sudo packaging/linux/install.sh
+                                  # installs Pulse, a udev rule and the pulse-acer group: no root at run time
 ```
 
-Then sign out and in once, and start **Pulse** from the app menu. Build dependencies, permissions,
+Then sign out and in once, and start **Pulse** from the app menu. If something is missing (the
+acer-wmi driver, the permissions), Pulse says what and gives the command on its first start.
+The AppImage runs as is; `sudo ./Pulse-x86_64.AppImage --install-permissions` sets up the
+permissions for it. Downloads, build dependencies, permissions,
 autostart (XDG autostart or the `pulse-acer.service` systemd user unit) and what each kernel
 version brings: **[docs/linux.md](docs/linux.md)**.
 
@@ -522,10 +528,12 @@ APKs are signed with a debug key.
 | `src/keys.rs` | Key hook (NitroSense key, Windows key lock, shortcuts) |
 | `src/sys.rs` | Install, start-up task, uninstall, NitroSense switch-off and restore (`sys/win.rs`); autostart on Linux (`sys/linux.rs`) |
 | `src/stats.rs` | CPU / GPU load, clocks, memory, battery (`stats/win.rs`, `stats/linux.rs`) |
-| `src/setup.rs` | The setup window |
+| `src/setup.rs`, `src/uninstall.rs` | The setup and uninstall windows (Windows) |
+| `src/appinfo.rs` | Apps' names and icons for game profiles: from the exe (`appinfo/win.rs`) or the `.desktop` entry and icon theme (`appinfo/linux.rs`) |
+| `src/linux_check.rs` | Linux: the first-start help when acer-wmi or the permissions are missing |
 | `src/phone.rs`, `remote.rs`, `phone/index.html` | Phone remote: local web server and the phone page |
 | `ui/app.slint` | The window, overlay and setup UI ([Slint](https://slint.dev)) |
-| `packaging/linux/` | Linux install script, udev rule, desktop entry, systemd user unit |
+| `packaging/linux/` | Linux install and uninstall scripts, udev rule, desktop entry and icons, systemd user unit, AppImage entry point |
 | `android/` | Android app: a WebView around the phone page, with scanning and notifications |
 | `docs/` | Documentation and screenshots |
 

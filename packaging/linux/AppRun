@@ -1,0 +1,30 @@
+#!/bin/sh
+# The AppImage's entry point. Runs Pulse, or with one of these as the only argument:
+#   --install              install Pulse to /usr/local with its permissions (run with sudo)
+#   --install-permissions  only the permissions; keep running Pulse from this AppImage (sudo)
+#   --uninstall            remove what --install put in place (sudo)
+HERE=$(dirname "$(readlink -f "$0")")
+SHARE=$HERE/usr/share/pulse-acer
+ME=${APPIMAGE:-$0}
+export PULSE_UNINSTALL_HINT="sudo \"$ME\" --uninstall"
+need_root() {
+	if [ "$(id -u)" -ne 0 ]; then
+		echo "Run this with sudo: sudo \"$ME\" $1" >&2
+		exit 1
+	fi
+}
+case "${1:-}" in
+--install)
+	need_root --install
+	PULSE_BIN=$HERE/usr/bin/pulse exec "$SHARE/install.sh"
+	;;
+--install-permissions)
+	need_root --install-permissions
+	exec "$SHARE/install.sh" --perms-only
+	;;
+--uninstall)
+	need_root --uninstall
+	exec "$SHARE/uninstall.sh"
+	;;
+esac
+exec "$HERE/usr/bin/pulse" "$@"

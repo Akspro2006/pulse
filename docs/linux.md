@@ -12,8 +12,10 @@ for keyboard colours.
 
 - [What Linux offers for these laptops](#what-linux-offers-for-these-laptops)
 - [What Pulse does on Linux](#what-pulse-does-on-linux)
+- [Download](#download)
 - [Build](#build)
 - [Install and permissions](#install-and-permissions)
+- [First start: the help sheet](#first-start-the-help-sheet)
 - [Start at sign-in](#start-at-sign-in)
 - [Keyboard colours: the gkbbl module](#keyboard-colours-the-gkbbl-module)
 - [Troubleshooting](#troubleshooting)
@@ -112,7 +114,7 @@ couldn't be verified for this release.
 | Start at sign-in | Yes | Autostart entry or systemd user unit |
 | Screen glow, Audio, Album art lighting | **Hidden** | Screen and audio capture need per-desktop portals (Wayland asks every time) |
 | In-game overlay, frame rate | **Hidden** | Needs a click-through, never-focused window and frame timing (Windows: ETW) |
-| Game profiles, game boost | **Hidden** | Linux desktops don't tell other programs which window is in front |
+| Game profiles, game boost | **Hidden** | Linux desktops don't tell other programs which window is in front. (The part that names apps is ready: Pulse reads an app's name and icon from its `.desktop` entry and the icon theme, PNG icons only.) |
 | NitroSense key opens Pulse | **Hidden** | The kernel driver owns the key |
 | Switch off Acer's app | **Hidden** | There is no Acer app on Linux |
 | Windows power slider sync, Sticky Keys, Windows key lock, audio app button | **Hidden** | Windows features |
@@ -125,6 +127,29 @@ example "Pulse can't change the fans, power modes: install its udev rule").
 
 Settings and the log are in `~/.config/pulse-acer/` (`settings.json`, `pulse.log`). The name
 isn't `~/.config/pulse` because PulseAudio uses that folder.
+
+Pulse's window has the app id `pulse-acer`, the name of its menu entry, so docks and task
+switchers show its name and icon.
+
+---
+
+## Download
+
+Every push to the `linux-support` branch is built on GitHub Actions (Ubuntu 22.04, so it runs
+on distributions with glibc 2.35 or newer). Open the latest **Linux build** run under the
+repository's Actions tab; its `pulse-linux-x86_64` artifact holds both downloads:
+
+| File | Use it to |
+|---|---|
+| `pulse-linux-x86_64.tar.gz` | Install Pulse: unpack it, then run `sudo ./install.sh` in the folder |
+| `Pulse-x86_64.AppImage` | Run Pulse without installing it: `chmod +x Pulse-x86_64.AppImage`, then start it. It needs FUSE 2 (`libfuse2` on Debian / Ubuntu); without it, start it with `--appimage-extract-and-run`. |
+
+Both hold the same program. It links only against glibc and fontconfig and loads the X11 or
+Wayland libraries every desktop has, so nothing else needs installing.
+
+The build also starts the program on a virtual screen and saves a picture of each page (the
+`screenshots` artifact), which shows it runs. It has no Acer laptop, so those pictures use
+sample readings.
 
 ---
 
@@ -146,7 +171,7 @@ cd pulse
 cargo build --release
 ```
 
-The binary is `target/release/pulse`. To try it without installing: `./target/release/pulse`.
+The program is `target/release/pulse`. To try it without installing: `./target/release/pulse`.
 It reads the sensors without any setup, but changing modes needs the permissions below.
 `./target/release/pulse --snapshot demo` shows the window with made-up readings, with no Acer
 laptop needed.
@@ -157,29 +182,57 @@ laptop needed.
 
 Pulse never needs to run as root. The fans, power mode and keyboard are plain files in `/sys`
 and `/dev`. A udev rule gives a group, `pulse-acer`, write access to **exactly those files**, and
-your account joins that group.
+your account joins that group. One script, `install.sh`, sets this up; run it with `sudo` from
+your own account (it adds that account to the group).
 
-```sh
-cargo build --release              # as yourself
-sudo packaging/linux/install.sh    # installs Pulse and the rule
-```
+| You have | Run |
+|---|---|
+| The tarball, unpacked | `sudo ./install.sh` in the unpacked folder |
+| The AppImage, and want Pulse installed | `sudo ./Pulse-x86_64.AppImage --install` |
+| The AppImage, and want to keep running it from where it is | `sudo ./Pulse-x86_64.AppImage --install-permissions` |
+| A source checkout | `cargo build --release` (as yourself), then `sudo packaging/linux/install.sh` |
 
-`install.sh` puts in place:
+`--install-permissions` (and `install.sh --perms-only`) installs only the first three rows
+below: the rule, its helper and the group.
 
 | File | What |
 |---|---|
-| `/usr/local/bin/pulse` | Pulse |
 | `/etc/udev/rules.d/60-pulse-acer.rules` | Runs the helper below when acer-wmi starts, and gives the gkbbl devices to the group |
 | `/usr/local/lib/pulse-acer/pulse-acer-perms` | Gives the `pulse-acer` group write access to `pwm1`, `pwm1_enable`, `pwm2`, `pwm2_enable` of the `acer` hwmon device and to acer-wmi's platform profile |
+| the `pulse-acer` group | Created, and your account added to it |
+| `/usr/local/bin/pulse` | Pulse |
 | `/usr/local/share/applications/pulse-acer.desktop` | "Pulse" in the app menu |
+| `/usr/local/share/icons/hicolor/{48x48,64x64,128x128,256x256}/apps/pulse-acer.png` | Its icon |
 | `/usr/local/lib/systemd/user/pulse-acer.service` | Optional user service (see below) |
 
-It also creates the `pulse-acer` group and adds you to it. **Sign out and back in once** so your
-session has the group. `sudo packaging/linux/uninstall.sh` removes all of it again.
+The script applies the rule at once (no reboot). **Sign out and back in once** so your session
+has the group. To remove everything again: `sudo ./uninstall.sh` (tarball),
+`sudo ./Pulse-x86_64.AppImage --uninstall`, or `sudo packaging/linux/uninstall.sh`. Your
+settings in `~/.config/pulse-acer` stay.
 
 Why not polkit? polkit is for running one privileged action on request. Pulse writes these files
 up to every second (fan curves, lighting effects), so a group with access to just these files is
 simpler and safer than a privileged helper.
+
+---
+
+## First start: the help sheet
+
+When Pulse starts and can't control the laptop yet, it opens its window with a sheet that says
+why, and gives the one command that fixes it, with a Copy button. The same text goes to the
+terminal and the log (`first-run help:`). It comes back each start until the problem is gone.
+
+| Pulse finds | The sheet says | Command |
+|---|---|---|
+| No `acer` hwmon device, no acer-wmi platform profile and no gkbbl device, on a kernel older than 6.14 | Update the kernel: sensors need 6.14, power modes 6.8, fan control 6.19 | `uname -r` |
+| The same, with the `acer_wmi` (or `facer`) module not loaded | Load the module | `sudo modprobe acer_wmi` |
+| The same, with the module loaded | The model isn't in acer-wmi's list; `acer_wmi.predator_v4=1` may help (see above) | `cat /sys/class/dmi/id/product_name; uname -r` |
+| Files it can't write, and no `pulse-acer` group | Run the installer | `sudo .../install.sh`, or the AppImage's `--install-permissions`, for the copy that is running |
+| Files it can't write, and you aren't in the group | Join the group, sign out and in | `sudo usermod -aG pulse-acer <you>` |
+| You're in the group, but this session started before you joined | Sign out and back in | |
+| Your session has the group, but the files weren't handed over | Run the helper (or restart) | `sudo /usr/local/lib/pulse-acer/pulse-acer-perms` |
+
+A keyboard without the gkbbl module is not on this list: the Lighting tab explains that one.
 
 ---
 
@@ -189,7 +242,8 @@ Either one, not both:
 
 - **Pulse's own switch** (Settings, "Start at sign-in") writes
   `~/.config/autostart/pulse-acer.desktop`. It starts `pulse --tray` when you sign in to any
-  desktop that follows the XDG autostart spec.
+  desktop that follows the XDG autostart spec. Run from the AppImage, the entry starts the
+  AppImage file, so keep it where it is.
 - **The systemd user unit**: `systemctl --user enable --now pulse-acer.service`. It also restarts
   Pulse if it crashes. When the unit is installed, Pulse's switch enables and disables the unit
   instead of writing an autostart entry, so Pulse never starts twice.
@@ -204,7 +258,7 @@ copies talk over a socket in `$XDG_RUNTIME_DIR`.
 1. Install the module following its README (it builds against your kernel headers, and unloads
    `acer_wmi` in favour of `facer`).
 2. Check that `/dev/acer-gkbbl-0` and `/dev/acer-gkbbl-static-0` exist.
-3. If Pulse is already installed, re-run `sudo packaging/linux/install.sh` (or
+3. If Pulse is already installed, run the installer again (or
    `sudo udevadm trigger --sysname-match='acer-gkbbl*'`) so the devices get the group.
 4. Restart Pulse. The Lighting tab now shows the effects.
 
@@ -217,11 +271,12 @@ keys keep working as usual.
 
 | Problem | Check |
 |---|---|
-| "Acer gaming controls not found" | `ls /sys/class/hwmon/*/name` and `cat` them: one should say `acer`. If none does, your kernel is older than 6.14 or your model isn't in acer-wmi's list. Try `acer_wmi.predator_v4=1` on the kernel command line, but not on a model that is already listed (see above). |
-| "Pulse can't change the ..." | The udev rule isn't active yet, or your session doesn't have the group: run `id` and look for `pulse-acer`, sign out and in, then `sudo /usr/local/lib/pulse-acer/pulse-acer-perms`. |
+| "Pulse can't find your laptop's Acer controls" (help sheet), or "Acer gaming controls not found" (Settings) | `ls /sys/class/hwmon/*/name` and `cat` them: one should say `acer`. If none does, your kernel is older than 6.14 or your model isn't in acer-wmi's list. Try `acer_wmi.predator_v4=1` on the kernel command line, but not on a model that is already listed (see above). |
+| "One step left", "Sign out and back in" (help sheet), or "Pulse can't change the ..." (Settings) | The udev rule isn't active yet, or your session doesn't have the group: run `id` and look for `pulse-acer`, sign out and in, then `sudo /usr/local/lib/pulse-acer/pulse-acer-perms`. |
 | Fan switch greyed out | No `pwm1_enable` in the `acer` hwmon folder: needs Linux 6.19+ and a model with fan control in acer-wmi. |
 | Power mode jumps back | Something else manages the profile too (power-profiles-daemon, tuned, TLP). Pulse and they share the same setting; the last one to write wins. |
 | No tray icon on GNOME | Install the AppIndicator / KStatusNotifierItem extension. |
+| The AppImage doesn't start | `chmod +x` it. "FUSE" errors: install `libfuse2` (Debian / Ubuntu: `sudo apt install libfuse2`; on 24.04 `libfuse2t64`), or start it with `--appimage-extract-and-run`. |
 | The log | `~/.config/pulse-acer/pulse.log`: the `linux:` line lists what Pulse found, the `machine:` line what it decided. |
 
 ---

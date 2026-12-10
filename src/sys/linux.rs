@@ -65,7 +65,11 @@ pub fn set_autostart(at_sign_in: bool) -> Result<(), String> {
         systemctl_user(&["enable", UNIT]);
         return if unit_enabled() { Ok(()) } else { Err(format!("systemctl --user enable {UNIT} failed")) };
     }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // an AppImage runs from a temporary mount: start the AppImage file itself
+    let exe = match std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_file()) {
+        Some(img) => img,
+        None => std::env::current_exe().map_err(|e| e.to_string())?,
+    };
     let entry = format!(
         "[Desktop Entry]\nType=Application\nName=Pulse\nComment=Fans, power modes and keyboard lighting\nExec=\"{}\" --tray\nIcon=pulse-acer\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
         exe.display()
