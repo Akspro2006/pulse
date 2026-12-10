@@ -8,4 +8,5 @@
     </style>
     <color name="night">#0c1322</color>
     <color name="glacier">#3fd0ff</color>
+    <string name="widget_desc">Your laptop\'s temperatures, fans and power mode</string>
 </resources>

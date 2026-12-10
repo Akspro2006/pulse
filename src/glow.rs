@@ -328,18 +328,22 @@ pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<A
             for i in 0..3 {
                 smooth[z][i] += (target[z][i] - smooth[z][i]) * a;
             }
-            let delta = (0..3).map(|i| (smooth[z][i] - sent[z][i]).abs()).fold(0.0, f32::max);
+        }
+        // Caps Lock and microphone layers on top
+        let out = crate::fx::layers(smooth);
+        for z in 0..4 {
+            let delta = (0..3).map(|i| (out[z][i] - sent[z][i]).abs()).fold(0.0, f32::max);
             if delta >= 2.5 {
-                let rgb = smooth[z].map(|v| v.round().clamp(0.0, 255.0) as u8);
+                let rgb = out[z].map(|v| v.round().clamp(0.0, 255.0) as u8);
                 if let Some(a) = acer.lock().unwrap().as_ref() {
                     let _ = a.set_zone(z, rgb);
                 }
-                sent[z] = smooth[z];
+                sent[z] = out[z];
                 changed = true;
             }
         }
         if changed {
-            *shown.lock().unwrap() = smooth.map(|c| c.map(|v| v.round().clamp(0.0, 255.0) as u8));
+            *shown.lock().unwrap() = out.map(|c| c.map(|v| v.round().clamp(0.0, 255.0) as u8));
         }
         if let Some(rest) = frame.checked_sub(t0.elapsed()) {
             std::thread::sleep(rest);

@@ -274,12 +274,20 @@ Full details, with every option: **[docs/features.md](docs/features.md)**.
 
 ### Keyboard lighting
 
-| Built into the keyboard | Driven by Pulse |
+| Built into the keyboard | Drawn by Pulse |
 |---|---|
 | Static (4 zones), Breathing, Neon, Wave, Shifting, Zoom | **Screen glow**: keys follow the colours on screen, zone by zone |
 | Brightness, speed, direction, colour | **Audio**: spectrum or pulse with beat detection, or album colours |
 | | **Thermal**: ice blue to magma with temperature, breathing with load |
 | | **Album art**: colours from the cover of what's playing |
+| | **App colours**: the colours of the icon of the app in front |
+| | **Load meter**, **Battery**: the keys fill with the load or the charge |
+| | **Aurora** (4 palettes), **Fire**, **Daylight** (follows the clock) |
+| | **Airflow**: light runs at the fans' speed; **Power mode**: the mode's colour |
+| | **Typing**: key presses ripple across the keyboard in new colours, like a chain reaction |
+
+**Layers** go over the lighting: red on the right while the microphone is muted, white on the
+left with Caps Lock, amber pulses when the battery runs low.
 
 Plus nine recent colours, a colour mixer, named **presets**, **notification flash** (keys pulse on
 chat and Windows notifications) and a **backlight timeout**. One-colour keyboards get the
@@ -290,9 +298,12 @@ effects they support, with brightness.
 ### Games
 - **Game profiles**: when a game is in front, switch power mode, fans and lighting; switch back after.
 - **Frame rate and 1 % low** for DirectX 9 to 12, **Vulkan and OpenGL**, from Windows' own graphics events.
-- **In-game overlay** (`Ctrl+Alt+O`): click-through, never steals focus. Shows mode, fps, temperatures, loads and fans.
+- **In-game overlay** (`Ctrl+Alt+O`): click-through, never steals focus. Shows mode, fps, temperatures, loads and fans; corner, size, opacity and rows are yours to pick.
 - **Game boost**: closes background apps you pick, the polite way, and reports the memory freed.
 - **Session reports** and a **weekly summary**; **cooling health** warns when the fans need cleaning.
+- **Throttle detector**: session reports say when the CPU or GPU slowed itself down from heat, for how long and by how much.
+- **Shortcuts**: `Ctrl+Alt+P` next power mode, `Ctrl+Alt+E` next effect, `Ctrl+Alt+K` lights off / on.
+- **Quick panel** from the tray icon: temperatures, power mode, fans, effect and brightness in one click.
 
 ![Overlay](docs/pulse-overlay.png)
 
@@ -382,7 +393,9 @@ profiles, settings, plus media controls, lock / sleep / shut down, a full-screen
 with live temperatures and fps, and alerts.
 
 The **Android app** (`Pulse.apk` in the [release](https://github.com/Akspro2006/pulse/releases/latest))
-adds a built-in QR scanner, real phone notifications, and keeps the screen on in Display view.
+adds a built-in QR scanner, real phone notifications, keeps the screen on in Display view, and
+brings a **home-screen widget** (temperatures, fans, power mode) and a **quick-settings tile** that
+switches the laptop's power mode from the notification shade.
 Any phone browser works too.
 
 Setup, security and the API: **[docs/phone.md](docs/phone.md)**.
@@ -435,7 +448,8 @@ administrators, and so do Windows' graphics events used for fps.
 - The phone remote answers only devices on your local network that know the 128-bit pairing key.
   The setup adds its firewall rules, so Windows never asks: the local subnet is allowed on Private networks only, Public networks are blocked, and uninstalling removes both.
 - Screen glow reads a tiny shrunk copy of the screen on the graphics card to pick colours. Nothing is saved or sent.
-- The NitroSense key, the overlay shortcut and "Teach the key" compare key codes only. Typed keys are never recorded.
+- The NitroSense key, the shortcuts and "Teach the key" compare key codes only. Typed keys are never recorded.
+  The Typing effect only counts which quarter of the keyboard a press was in, in memory, to light it; which key is never kept, logged or sent.
 - Everything Pulse keeps is in `%APPDATA%\Pulse` (settings, history, log) and `C:\ProgramData\Pulse` (the backup of Acer's app).
 
 ---

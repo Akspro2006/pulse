@@ -263,7 +263,7 @@ pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<A
         if g.mirror {
             zones.reverse();
         }
-        let zones = zones.map(|c| c.map(|v| v * bright));
+        let zones = crate::fx::layers(zones.map(|c| c.map(|v| v * bright)));
 
         let mut changed = false;
         for z in 0..4 {
@@ -324,4 +324,27 @@ pub fn probe(secs: u64) -> String {
     }
     let rms = if frames_total > 0 { (sum / (frames_total as f64 * c.channels as f64)).sqrt() } else { 0.0 };
     format!("audio: {} Hz, {} ch, float {}, {packets} packets, {frames_total} frames, rms {rms:.4}, peak {peak:.3}", c.rate, c.channels, c.float)
+}
+
+/// Whether the default microphone is muted (None: no microphone). Called from the core poll.
+pub fn mic_muted() -> Option<bool> {
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eCommunications};
+    use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+    thread_local! {
+        static EN: std::cell::OnceCell<Option<IMMDeviceEnumerator>> = const { std::cell::OnceCell::new() };
+    }
+    unsafe {
+        EN.with(|en| {
+            let en = en
+                .get_or_init(|| {
+                    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()
+                })
+                .as_ref()?;
+            let dev = en.GetDefaultAudioEndpoint(eCapture, eCommunications).ok()?;
+            let vol: IAudioEndpointVolume = dev.Activate(CLSCTX_ALL, None).ok()?;
+            vol.GetMute().ok().map(|b| b.as_bool())
+        })
+    }
 }

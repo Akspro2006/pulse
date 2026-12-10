@@ -1,5 +1,7 @@
 //! Low-level keyboard hook: NitroSense key -> open Pulse, Win/Menu key lock, key learning.
-//! The hook only compares key codes; it never records or stores what is typed.
+//! The hook only compares key codes; it never records or stores what is typed. For the
+//! Typing lighting effect it counts presses per light zone (a quarter of the keyboard),
+//! nothing more.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -16,6 +18,61 @@ pub enum KeyEvent {
     Overlay,
     /// The NitroSense key went down: send the release it never sends (code, scan, extended).
     Release(u32, u32, bool),
+    /// Ctrl+Alt+P next power mode, Ctrl+Alt+E next effect, Ctrl+Alt+K lights on / off
+    Shortcut(Shortcut),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Shortcut {
+    PowerMode,
+    Effect,
+    Lights,
+}
+
+pub static SHORTCUTS: AtomicBool = AtomicBool::new(true);
+static CAPS: AtomicBool = AtomicBool::new(false);
+static CAPS_HELD: AtomicBool = AtomicBool::new(false);
+
+/// Caps Lock is on (followed from its presses; read once when the hook starts).
+pub fn caps_on() -> bool {
+    CAPS.load(Ordering::Relaxed)
+}
+
+/// Which of the keyboard's four light zones a key sits in, from where the key is on the
+/// keyboard (its scan code). Used only to light that zone for the Typing effect: the key
+/// itself is never kept, logged or sent anywhere.
+fn zone_of(scan: u32, extended: bool) -> usize {
+    // x: the key's position from the left edge, in key widths, on a laptop keyboard with a
+    // number pad (about 19 keys wide)
+    let x: f32 = match (scan, extended) {
+        (0x01, _) => 0.0,                                     // Esc
+        (0x3B..=0x44, false) => 1.0 + (scan - 0x3B) as f32 * 1.15, // F1-F10
+        (0x57, false) => 12.5,                                // F11
+        (0x58, false) => 13.6,                                // F12
+        (0x29, _) => 0.0,                                     // `
+        (0x02..=0x0D, _) => 1.0 + (scan - 0x02) as f32,       // 1 .. =
+        (0x0E, _) => 13.5,                                    // Backspace
+        (0x0F, _) => 0.4,                                     // Tab
+        (0x10..=0x1B, _) => 1.5 + (scan - 0x10) as f32,       // Q .. ]
+        (0x2B, _) => 13.6,                                    // backslash
+        (0x3A, _) => 0.6,                                     // Caps Lock
+        (0x1E..=0x28, _) => 1.8 + (scan - 0x1E) as f32,       // A .. '
+        (0x1C, false) => 13.2,                                // Enter
+        (0x2A | 0x56, _) => 0.8,                              // left Shift, ISO <>
+        (0x2C..=0x35, false) => 2.3 + (scan - 0x2C) as f32,   // Z .. /
+        (0x36, _) => 12.6,                                    // right Shift
+        (0x1D, false) => 0.3,                                 // left Ctrl
+        (0x5B, true) => 2.0,                                  // Win
+        (0x38, false) => 3.0,                                 // left Alt
+        (0x39, _) => 7.0,                                     // Space
+        (0x38, true) => 10.0,                                 // right Alt
+        (0x5D, true) => 11.0,                                 // Menu
+        (0x1D, true) => 11.8,                                 // right Ctrl
+        (0x47..=0x53, true) => 15.5,                          // arrows, Ins/Del/Home/End/PgUp/PgDn
+        (0x45 | 0x37 | 0x47..=0x53, false) | (0x35 | 0x1C, true) => 17.5, // number pad
+        _ => 7.0,
+    };
+    ((x / 19.0 * 4.0) as usize).min(3)
 }
 
 pub static LAUNCH_VK: AtomicU32 = AtomicU32::new(0);
@@ -48,6 +105,18 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         let k = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
         let down = wp.0 as u32 == WM_KEYDOWN || wp.0 as u32 == WM_SYSKEYDOWN;
         let launch_scan = LAUNCH_SCAN.load(Ordering::Relaxed);
+        if k.vkCode == 0x14 {
+            // Caps Lock flips on each press (not on auto-repeat while held)
+            if down && !CAPS_HELD.swap(true, Ordering::Relaxed) {
+                CAPS.fetch_xor(true, Ordering::Relaxed);
+            } else if !down {
+                CAPS_HELD.store(false, Ordering::Relaxed);
+            }
+        }
+        if down && k.flags.0 & LLKHF_INJECTED_FLAG == 0 && crate::fx::TYPING_ON.load(Ordering::Relaxed) {
+            let z = zone_of(k.scanCode, k.flags.0 & 1 != 0);
+            crate::fx::KEY_HITS[z].fetch_add(1, Ordering::Relaxed);
+        }
         if k.flags.0 & LLKHF_INJECTED_FLAG == 0 {
             if LEARNING.load(Ordering::Relaxed) && !ordinary_key(k.vkCode) {
                 if down {
@@ -75,15 +144,25 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     }
                 }
             }
-            // Ctrl+Alt+O toggles the overlay (codes compared only, as everywhere in this hook)
-            if k.vkCode == 0x4F && down {
-                use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU};
+            // Ctrl+Alt+O overlay, P power mode, E effect, K lights (codes compared only, as
+            // everywhere in this hook). The left Alt is required, so AltGr+E (€) etc. still type.
+            if down && matches!(k.vkCode, 0x4F | 0x50 | 0x45 | 0x4B) {
+                use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_LMENU, VK_SHIFT};
                 let held = |vk: u16| unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000 != 0;
-                if held(VK_CONTROL.0) && held(VK_MENU.0) {
-                    if let Some(tx) = TX.get() {
-                        let _ = tx.send(KeyEvent::Overlay);
+                if held(VK_CONTROL.0) && held(VK_LMENU.0) && !held(VK_SHIFT.0) {
+                    let ev = match k.vkCode {
+                        0x4F => Some(KeyEvent::Overlay),
+                        _ if !SHORTCUTS.load(Ordering::Relaxed) => None,
+                        0x50 => Some(KeyEvent::Shortcut(Shortcut::PowerMode)),
+                        0x45 => Some(KeyEvent::Shortcut(Shortcut::Effect)),
+                        _ => Some(KeyEvent::Shortcut(Shortcut::Lights)),
+                    };
+                    if let Some(ev) = ev {
+                        if let Some(tx) = TX.get() {
+                            let _ = tx.send(ev);
+                        }
+                        return LRESULT(1);
                     }
-                    return LRESULT(1);
                 }
             }
             if BLOCK_WIN.load(Ordering::Relaxed) && matches!(k.vkCode, 0x5B | 0x5C | 0x5D) {
@@ -100,6 +179,8 @@ pub fn start(tx: Sender<KeyEvent>) {
     std::thread::Builder::new()
         .name("keys".into())
         .spawn(|| unsafe {
+            use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+            CAPS.store(GetKeyState(0x14) & 1 != 0, Ordering::Relaxed);
             if SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0).is_err() {
                 crate::log("keyboard hook failed");
                 return;
@@ -111,4 +192,30 @@ pub fn start(tx: Sender<KeyEvent>) {
             }
         })
         .unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::zone_of;
+
+    #[test]
+    fn keys_map_to_the_four_zones() {
+        // left: Esc, Q, A, left Ctrl
+        for (s, e) in [(0x01, false), (0x10, false), (0x1E, false), (0x1D, false)] {
+            assert_eq!(zone_of(s, e), 0, "{s:#x}");
+        }
+        // centre-left: T, G, B, Space
+        for s in [0x14, 0x22, 0x30, 0x39] {
+            assert_eq!(zone_of(s, false), 1, "{s:#x}");
+        }
+        // centre-right: P, Enter, Backspace, right Shift
+        for s in [0x19, 0x1C, 0x0E, 0x36] {
+            assert_eq!(zone_of(s, false), 2, "{s:#x}");
+        }
+        // right: arrows, number pad
+        assert_eq!(zone_of(0x48, true), 3);
+        assert_eq!(zone_of(0x4D, true), 3);
+        assert_eq!(zone_of(0x4C, false), 3);
+        assert_eq!(zone_of(0x1C, true), 3);
+    }
 }

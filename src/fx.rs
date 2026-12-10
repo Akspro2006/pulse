@@ -24,6 +24,7 @@ fn heat(t: f32, lo: f32, hi: f32) -> [f32; 3] {
 }
 
 fn send(acer: &Mutex<Option<Acer>>, shown: &Mutex<Zones>, zones: [[f32; 3]; 4], sent: &mut [[f32; 3]; 4]) {
+    let zones = layers(zones);
     let mut changed = false;
     for z in 0..4 {
         let delta = (0..3).map(|i| (zones[z][i] - sent[z][i]).abs()).fold(0.0, f32::max);
@@ -162,4 +163,432 @@ pub fn album(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc
             std::thread::sleep(rest);
         }
     }
+}
+
+// ======================================================================= shared engine
+// AppColors, LoadMeter, Battery, Aurora, Fire, Airflow, PowerMode, Daylight and Typing are
+// drawn here, one frame every 33 ms, from what the core measures (Live).
+
+use std::sync::atomic::AtomicU32;
+
+/// What the core measured on its last poll, for the effects that show it.
+#[derive(Clone, Default)]
+pub struct Live {
+    pub cpu_t: f32,
+    pub gpu_t: f32,
+    pub cpu_l: f32,
+    pub gpu_l: f32,
+    pub cpu_rpm: f32,
+    pub gpu_rpm: f32,
+    /// -1: no battery
+    pub battery: i32,
+    pub on_ac: bool,
+    pub charging: bool,
+    /// 0 Quiet, 1 Balanced, 2 Performance (running)
+    pub profile: u8,
+    /// Strongest colours of the icon of the app in front
+    pub app_palette: Option<[[u8; 3]; 4]>,
+}
+pub type LiveRef = Arc<Mutex<Live>>;
+
+/// Typing ripple: the keyboard hook counts presses per zone while this is on. Only the zone
+/// (which quarter of the keyboard) is counted, never which key.
+pub static TYPING_ON: AtomicBool = AtomicBool::new(false);
+pub static KEY_HITS: [AtomicU32; 4] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
+
+/// Layers over the lighting, set by the core.
+pub static MIC_MUTED: AtomicBool = AtomicBool::new(false);
+pub static CAPS_ON: AtomicBool = AtomicBool::new(false);
+/// Milliseconds since start of the layer clock, for the layers' own breathing.
+static LAYER_T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+/// Puts the layers on top of a frame: Caps Lock tints zone 1 (where the key is), a muted
+/// microphone glows red on zone 4.
+pub fn layers(mut zones: [[f32; 3]; 4]) -> [[f32; 3]; 4] {
+    let t = LAYER_T0.get_or_init(Instant::now).elapsed().as_secs_f32();
+    if CAPS_ON.load(Ordering::Relaxed) {
+        zones[0] = mix(zones[0], [235.0, 240.0, 255.0], 0.75);
+    }
+    if MIC_MUTED.load(Ordering::Relaxed) {
+        let b = 0.65 + 0.35 * (t * 2.4).sin();
+        zones[3] = mix(zones[3], [255.0 * b, 20.0 * b, 30.0 * b], 0.9);
+    }
+    zones
+}
+
+/// True while a layer is showing, so Static gets redrawn with it.
+pub fn layers_active() -> bool {
+    CAPS_ON.load(Ordering::Relaxed) || MIC_MUTED.load(Ordering::Relaxed)
+}
+
+fn mix(a: [f32; 3], b: [f32; 3], f: f32) -> [f32; 3] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * f)
+}
+
+fn scale(a: [f32; 3], k: f32) -> [f32; 3] {
+    a.map(|v| v * k)
+}
+
+fn hsv(h: f32, s: f32, v: f32) -> [f32; 3] {
+    let h = h.rem_euclid(360.0) / 60.0;
+    let c = v * s;
+    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+    let (r, g, b) = match h as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = v - c;
+    [(r + m) * 255.0, (g + m) * 255.0, (b + m) * 255.0]
+}
+
+/// A small fast random number generator (xorshift), for Fire's flicker.
+struct Rng(u32);
+impl Rng {
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        (self.0 >> 8) as f32 / (1u32 << 24) as f32
+    }
+}
+
+const AURORA: [[[f32; 3]; 3]; 4] = [
+    [[0.0, 255.0, 140.0], [0.0, 160.0, 255.0], [150.0, 40.0, 255.0]],   // northern lights
+    [[255.0, 60.0, 20.0], [255.0, 150.0, 0.0], [255.0, 30.0, 110.0]],   // sunset
+    [[0.0, 90.0, 255.0], [0.0, 220.0, 220.0], [0.0, 255.0, 150.0]],     // ocean
+    [[255.0, 0.0, 170.0], [120.0, 0.0, 255.0], [0.0, 200.0, 255.0]],    // synthwave
+];
+
+/// The power modes' colours, as in the window: Quiet blue, Balanced cyan, Performance ember.
+const MODE: [[f32; 3]; 3] = [[90.0, 110.0, 255.0], [0.0, 200.0, 255.0], [255.0, 60.0, 25.0]];
+
+/// Daylight: (hour, colour, brightness) through the day.
+const DAY: [(f32, [f32; 3], f32); 9] = [
+    (0.0, [255.0, 80.0, 20.0], 0.22),
+    (5.5, [255.0, 80.0, 20.0], 0.22),
+    (7.0, [255.0, 140.0, 60.0], 0.6),
+    (9.0, [255.0, 210.0, 160.0], 0.9),
+    (12.0, [240.0, 240.0, 255.0], 1.0),
+    (17.0, [255.0, 205.0, 150.0], 0.95),
+    (19.5, [255.0, 130.0, 50.0], 0.7),
+    (22.0, [255.0, 90.0, 25.0], 0.35),
+    (24.0, [255.0, 80.0, 20.0], 0.22),
+];
+
+fn local_hour() -> f32 {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    t.wHour as f32 + t.wMinute as f32 / 60.0 + t.wSecond as f32 / 3600.0
+}
+
+struct Spark {
+    origin: f32,
+    born: f32,
+    hue: f32,
+}
+
+pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<AtomicBool>, shown: Arc<Mutex<Zones>>, paused: Arc<AtomicBool>, live: LiveRef) {
+    use crate::settings::Effect as E;
+    let mut sent = [[-999f32; 3]; 4];
+    let mut last = Instant::now();
+    let mut clock = 0f32;
+    let frame = Duration::from_millis(33);
+    // eased readings
+    let mut load = None::<f32>;
+    let mut temp = 50f32;
+    let mut peak = 0f32;
+    let mut rpm = None::<f32>;
+    let mut chase = 0f32;
+    // App colours: palette as shown, crossfading
+    let mut pal: Option<[[f32; 3]; 4]> = None;
+    // Battery: plugging in flashes once
+    let mut was_ac = None::<bool>;
+    let mut plug_flash = 0f32;
+    // Power mode: the sweep to a new colour
+    let mut mode_from = None::<[f32; 3]>;
+    let mut mode_to = [0f32; 3];
+    let mut sweep = 1f32;
+    // Fire
+    let mut rng = Rng(0x9E37_79B9);
+    let mut flame = [0.6f32; 4];
+    let mut flame_goal = [0.6f32; 4];
+    let mut flame_next = 0f32;
+    // Typing
+    let mut sparks: Vec<Spark> = Vec::new();
+    let mut hits_seen: [u32; 4] = std::array::from_fn(|z| KEY_HITS[z].load(Ordering::Relaxed));
+    let mut next_hue = 0f32;
+    if effect == E::Typing {
+        TYPING_ON.store(true, Ordering::Relaxed);
+    }
+    while !stop.load(Ordering::Relaxed) {
+        let t0 = Instant::now();
+        let dt = t0.duration_since(last).as_secs_f32().clamp(0.001, 0.2);
+        last = t0;
+        if paused.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(200));
+            sent = [[-999f32; 3]; 4];
+            last = Instant::now();
+            continue;
+        }
+        clock += dt;
+        let g = cfg.lock().unwrap().clone();
+        let lv = live.lock().unwrap().clone();
+        let speed = g.speed.clamp(1, 9) as f32 / 5.0; // 0.2 .. 1.8, 1 in the middle
+        let user = g.color.map(|v| v as f32);
+        let ease = |cur: &mut Option<f32>, goal: f32, secs: f32| -> f32 {
+            let c = cur.get_or_insert(goal);
+            *c += (goal - *c) * (1.0 - (-dt / secs).exp());
+            *c
+        };
+        let mut zones = [[0f32; 3]; 4];
+        match effect {
+            E::AppColors => {
+                let target: [[f32; 3]; 4] = lv
+                    .app_palette
+                    .map(|p| p.map(|c| c.map(|v| v as f32)))
+                    .unwrap_or([user, scale(user, 0.7), user, scale(user, 0.7)]);
+                let p = pal.get_or_insert(target);
+                let k = 1.0 - (-dt / 0.6).exp();
+                for z in 0..4 {
+                    p[z] = mix(p[z], target[z], k);
+                }
+                // the colours drift slowly along the keys
+                let pos = clock / 10.0;
+                let (step, f) = (pos.floor() as usize, pos.fract());
+                let f = f * f * (3.0 - 2.0 * f);
+                for z in 0..4 {
+                    let wave = 0.9 + 0.1 * (clock * 0.7 + z as f32 * 1.1).sin();
+                    zones[z] = scale(mix(p[(z + step) % 4], p[(z + step + 1) % 4], f), wave);
+                }
+            }
+            E::LoadMeter => {
+                let (l, t) = match g.meter_src {
+                    0 => (lv.cpu_l, lv.cpu_t),
+                    1 => (lv.gpu_l, lv.gpu_t),
+                    _ => if lv.cpu_l >= lv.gpu_l { (lv.cpu_l, lv.cpu_t) } else { (lv.gpu_l, lv.gpu_t) },
+                };
+                let v = ease(&mut load, l.clamp(0.0, 100.0), 0.35);
+                temp += (t - temp) * (1.0 - (-dt / 1.5).exp());
+                // the peak marker holds a moment, then falls slowly
+                peak = if v > peak { v } else { (peak - dt * 12.0).max(v) };
+                let fill = v / 100.0 * 4.0;
+                let c = heat(temp, g.thermal_lo as f32, g.thermal_hi as f32);
+                for z in 0..4 {
+                    let lit = (fill - z as f32).clamp(0.0, 1.0);
+                    zones[z] = mix(scale(c, 0.07), c, lit);
+                }
+                let pz = ((peak / 100.0 * 4.0).ceil() as usize).clamp(1, 4) - 1;
+                if peak > 3.0 {
+                    zones[pz] = mix(zones[pz], [255.0, 255.0, 255.0], 0.35);
+                }
+            }
+            E::Battery => {
+                let pct = if lv.battery < 0 { 100.0 } else { lv.battery as f32 };
+                if was_ac == Some(false) && lv.on_ac {
+                    plug_flash = 1.0;
+                }
+                was_ac = Some(lv.on_ac);
+                let c = if pct > 50.0 {
+                    mix([255.0, 170.0, 0.0], [30.0, 255.0, 80.0], ((pct - 50.0) / 20.0).clamp(0.0, 1.0))
+                } else {
+                    mix([255.0, 25.0, 15.0], [255.0, 170.0, 0.0], ((pct - 15.0) / 20.0).clamp(0.0, 1.0))
+                };
+                let fill = (pct / 100.0 * 4.0).max(0.35);
+                // low on battery: breathe slowly so it's noticed
+                let breathe = if !lv.on_ac && pct < 20.0 { 0.6 + 0.4 * (clock * 2.0).sin().abs() } else { 1.0 };
+                for z in 0..4 {
+                    let lit = (fill - z as f32).clamp(0.0, 1.0);
+                    zones[z] = scale(mix(scale(c, 0.06), c, lit), breathe);
+                }
+                if lv.charging {
+                    // light flows up to the charge level, again and again
+                    let head = (clock * 1.6 * speed) % (fill + 1.0);
+                    for z in 0..4 {
+                        let d = (head - z as f32 - 0.5).abs();
+                        let band = (1.0 - d).clamp(0.0, 1.0);
+                        if (z as f32) < fill {
+                            zones[z] = mix(zones[z], [255.0, 255.0, 255.0], band * 0.45);
+                        }
+                    }
+                }
+                if plug_flash > 0.0 {
+                    plug_flash = (plug_flash - dt * 1.6).max(0.0);
+                    for z in 0..4 {
+                        zones[z] = mix(zones[z], [60.0, 255.0, 120.0], plug_flash);
+                    }
+                }
+            }
+            E::Aurora => {
+                let pal = AURORA[(g.aurora_palette as usize).min(3)];
+                for z in 0..4 {
+                    let x = z as f32;
+                    let u = 0.5
+                        + 0.25 * (clock * 0.23 * speed + x * 0.55).sin()
+                        + 0.18 * (clock * 0.37 * speed - x * 0.9 + 1.3).sin()
+                        + 0.07 * (clock * 0.71 * speed + x * 1.7).sin();
+                    let p = (u.clamp(0.0, 1.0)) * 2.0;
+                    let (i, f) = ((p.floor() as usize).min(1), p - p.floor().min(1.0));
+                    let f = f * f * (3.0 - 2.0 * f);
+                    let v = 0.72 + 0.28 * (clock * 0.5 * speed + x * 2.1).sin().abs();
+                    zones[z] = scale(mix(pal[i], pal[i + 1], f), v);
+                }
+            }
+            E::Fire => {
+                let heat_l = if g.fire_load { (lv.cpu_l / 100.0).clamp(0.0, 1.0) } else { 0.5 };
+                let rate = (0.6 + heat_l) * speed;
+                flame_next -= dt * rate;
+                if flame_next <= 0.0 {
+                    flame_next = 0.08 + rng.next() * 0.1;
+                    for z in 0..4 {
+                        flame_goal[z] = 0.35 + rng.next() * 0.65;
+                    }
+                }
+                let k = 1.0 - (-dt * 9.0 * rate).exp();
+                for z in 0..4 {
+                    flame[z] += (flame_goal[z] - flame[z]) * k;
+                    let i = (flame[z] * (0.6 + 0.4 * heat_l)).clamp(0.0, 1.0);
+                    let c = if i < 0.5 {
+                        mix([150.0, 10.0, 0.0], [255.0, 70.0, 0.0], i * 2.0)
+                    } else {
+                        mix([255.0, 70.0, 0.0], [255.0, 170.0, 30.0], (i - 0.5) * 2.0)
+                    };
+                    zones[z] = scale(c, 0.45 + 0.55 * i);
+                }
+            }
+            E::Airflow => {
+                let r = ease(&mut rpm, (lv.cpu_rpm + lv.gpu_rpm) / 2.0, 1.0);
+                if r < 300.0 {
+                    // fans stopped: a slow, faint breath
+                    let b = 0.12 + 0.08 * (clock * 1.2).sin();
+                    zones = [scale(user, b); 4];
+                } else {
+                    // zones per second: about one at 2000 rpm, four at 6000
+                    chase = (chase + dt * (r / 1700.0) * speed) % 5.0;
+                    for z in 0..4 {
+                        let behind = (chase - z as f32).rem_euclid(5.0);
+                        let b = (-behind * 1.4).exp().max(0.07);
+                        zones[z] = scale(user, b);
+                    }
+                }
+            }
+            E::PowerMode => {
+                let want = MODE[(lv.profile as usize).min(2)];
+                match mode_from {
+                    None => {
+                        mode_from = Some(want);
+                        mode_to = want;
+                    }
+                    Some(_) if want != mode_to => {
+                        mode_from = Some(mode_to);
+                        mode_to = want;
+                        sweep = 0.0;
+                    }
+                    _ => {}
+                }
+                sweep = (sweep + dt / 0.7).min(1.0);
+                let from = mode_from.unwrap_or(want);
+                let edge = sweep * 5.0 - 0.5;
+                for z in 0..4 {
+                    let f = (edge - z as f32).clamp(0.0, 1.0);
+                    let mut c = mix(from, mode_to, f);
+                    // a bright edge as the new colour passes
+                    let near = 1.0 - (edge - z as f32 - 0.5).abs().min(1.0);
+                    if sweep < 1.0 {
+                        c = mix(c, [255.0, 255.0, 255.0], near * 0.5);
+                    }
+                    zones[z] = scale(c, 0.9 + 0.1 * (clock * 0.8).sin());
+                }
+            }
+            E::Daylight => {
+                let h = local_hour();
+                let i = DAY.windows(2).position(|w| h >= w[0].0 && h < w[1].0).unwrap_or(0);
+                let (a, b) = (DAY[i], DAY[i + 1]);
+                let f = ((h - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
+                let c = scale(mix(a.1, b.1, f), a.2 + (b.2 - a.2) * f);
+                for z in 0..4 {
+                    zones[z] = scale(c, 0.94 + 0.06 * (clock * 0.3 + z as f32).sin());
+                }
+            }
+            E::Typing => {
+                // new presses, per zone
+                for z in 0..4 {
+                    let n = KEY_HITS[z].load(Ordering::Relaxed);
+                    let new = n.wrapping_sub(hits_seen[z]).min(4);
+                    hits_seen[z] = n;
+                    for _ in 0..new {
+                        let hue = if g.typing_style == 0 {
+                            next_hue = (next_hue + 47.0) % 360.0;
+                            next_hue
+                        } else {
+                            let (h, _, _) = rgb_to_hsv(user);
+                            h + (rng.next() - 0.5) * 30.0
+                        };
+                        sparks.push(Spark { origin: z as f32, born: clock, hue });
+                    }
+                }
+                if sparks.len() > 40 {
+                    sparks.drain(..sparks.len() - 40);
+                }
+                sparks.retain(|s| clock - s.born < 1.6);
+                // resting glow
+                let rest = if g.typing_style == 0 { scale(hsv(clock * 12.0, 0.9, 1.0), 0.07) } else { scale(user, 0.08) };
+                let spread = 5.0 + 4.0 * speed; // zones per second
+                let mut acc = [[0f32; 3]; 4];
+                for s in &sparks {
+                    let age = clock - s.born;
+                    let r = age * spread;
+                    for z in 0..4 {
+                        let d = (z as f32 - s.origin).abs();
+                        // the pressed zone flashes, then a ring travels outwards, each zone it
+                        // reaches lighting up in the next colour along: a chain reaction
+                        let ring = (-((d - r) * (d - r)) / 0.22).exp();
+                        let hit = if d < 0.5 { (-age * 5.0).exp() } else { 0.0 };
+                        let k = (ring * (-age * 2.2).exp() + hit).min(1.0);
+                        if k > 0.01 {
+                            let c = hsv(s.hue + d * 38.0, 0.95, 1.0);
+                            for i in 0..3 {
+                                acc[z][i] += c[i] * k;
+                            }
+                        }
+                    }
+                }
+                for z in 0..4 {
+                    zones[z] = std::array::from_fn(|i| (rest[i] + acc[z][i]).min(255.0));
+                }
+            }
+            _ => {}
+        }
+        let bright = g.brightness as f32 / 100.0;
+        let mut zones = zones.map(|c| scale(c, bright));
+        if g.mirror {
+            zones.reverse();
+        }
+        send(&acer, &shown, zones, &mut sent);
+        if let Some(rest) = frame.checked_sub(t0.elapsed()) {
+            std::thread::sleep(rest);
+        }
+    }
+    if effect == E::Typing {
+        TYPING_ON.store(false, Ordering::Relaxed);
+    }
+}
+
+fn rgb_to_hsv(c: [f32; 3]) -> (f32, f32, f32) {
+    let (r, g, b) = (c[0] / 255.0, c[1] / 255.0, c[2] / 255.0);
+    let mx = r.max(g).max(b);
+    let mn = r.min(g).min(b);
+    let d = mx - mn;
+    let h = if d == 0.0 {
+        0.0
+    } else if mx == r {
+        60.0 * (((g - b) / d).rem_euclid(6.0))
+    } else if mx == g {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
+    (h, if mx == 0.0 { 0.0 } else { d / mx }, mx)
 }

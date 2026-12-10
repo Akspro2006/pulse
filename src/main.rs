@@ -282,6 +282,12 @@ struct App {
     /// game boost: heavy apps found, and memory in use before closing them
     boost: Vec<actions::Heavy>,
     boost_scanning: bool,
+    /// the tray's quick panel, while open
+    quick: Option<QuickPanel>,
+    quick_timer: Timer,
+    quick_shown: Instant,
+    quick_closed: Instant,
+    tray_click: Instant,
 }
 
 thread_local! {
@@ -321,8 +327,8 @@ impl App {
         self.tray.set_effect(s.lighting.effect.index());
         let cols = match s.lighting.effect {
             Effect::Static => std::array::from_fn(|z| if s.lighting.zone_on[z] { s.lighting.zone_colors[z] } else { [0; 3] }),
-            Effect::ScreenGlow | Effect::Thermal | Effect::Audio | Effect::AlbumArt => self.last.zones,
             Effect::Breathing | Effect::Shifting | Effect::Zoom => [s.lighting.color; 4],
+            e if e.software() => self.last.zones,
             _ => rainbow4(),
         };
         let changed = (0..4).any(|z| (0..3).any(|i| (cols[z][i] as i32 - self.tray_cols[z][i] as i32).abs() > 10));
@@ -330,6 +336,7 @@ impl App {
             self.tray_cols = cols;
             self.tray.set_tray_image(tray_image(cols));
         }
+        push_quick(self);
     }
     fn retarget_accent(&mut self) {
         let to = accent_for(&self.settings(), &self.last.zones);
@@ -523,7 +530,8 @@ fn on_telemetry(t: Telemetry) {
         let dt = a.last_tick.elapsed().as_secs().clamp(1, 10) as u32;
         a.last_tick = Instant::now();
         if let Some(rep) = a.insights.tick(&t, sample.as_ref(), |exe| st.app_rules.iter().any(|r| r.exe == exe), st.fahrenheit, dt) {
-            a.toast(&format!("Session report ready: {}, {} min", insights::pretty(&rep.exe), (rep.secs + 30) / 60));
+            let hot = if rep.cpu_throttle_secs >= 20 || rep.gpu_throttle_secs >= 20 { ". It slowed down from heat" } else { "" };
+            a.toast(&format!("Session report ready: {}, {} min{hot}", insights::pretty(&rep.exe), (rep.secs + 30) / 60));
         }
         // apps seen in front, for adding game profiles
         let fg = t.fg_exe.clone();
@@ -600,6 +608,10 @@ fn fill_settings(ui: &AppWindow, st: &Settings) {
     s.set_thermal_lo(l.glow.thermal_lo as i32);
     s.set_thermal_hi(l.glow.thermal_hi as i32);
     s.set_thermal_breathe(l.glow.thermal_breathe);
+    s.set_meter_src(l.glow.meter_src as i32);
+    s.set_aurora_palette(l.glow.aurora_palette as i32);
+    s.set_fire_load(l.glow.fire_load);
+    s.set_typing_style(l.glow.typing_style as i32);
     s.set_presets(ModelRc::new(VecModel::from(st.presets.iter().map(|p| SharedString::from(p.name.as_str())).collect::<Vec<_>>())));
     s.set_fahrenheit(st.fahrenheit);
     s.set_win_keys(!st.block_win_keys);
@@ -615,6 +627,18 @@ fn fill_settings(ui: &AppWindow, st: &Settings) {
     s.set_notify_flash(st.notify_flash);
     s.set_notify_color(rgb(st.notify_color));
     s.set_overlay_on(st.overlay_on);
+    s.set_layer_mic(st.layer_mic);
+    s.set_layer_caps(st.layer_caps);
+    s.set_layer_battery(st.layer_battery);
+    s.set_shortcuts_on(st.shortcuts);
+    s.set_tray_quick(st.tray_quick);
+    s.set_overlay_corner(st.overlay_corner as i32);
+    s.set_overlay_size(st.overlay_size as i32);
+    s.set_overlay_opacity(st.overlay_opacity as f32);
+    s.set_overlay_mode_row(st.overlay_mode_row);
+    s.set_overlay_fps(st.overlay_fps);
+    s.set_overlay_chips(st.overlay_chips);
+    s.set_overlay_fans(st.overlay_fans);
 }
 
 fn rules_model(st: &Settings) -> ModelRc<Rule> {
@@ -682,6 +706,55 @@ fn push_overlay(a: &App) {
     o.set_fps_low(fps_low(a).map(|f| f.round() as i32).unwrap_or(-1));
 }
 
+/// Overlay corner (0 top right, 1 top left, 2 bottom right, 3 bottom left) and opacity (0-255).
+static OVERLAY_CORNER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static OVERLAY_ALPHA: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(230);
+
+/// What the overlay shows and how big it is, from the settings.
+fn overlay_layout(a: &App) {
+    let st = a.settings();
+    OVERLAY_CORNER.store(st.overlay_corner.min(3), std::sync::atomic::Ordering::Relaxed);
+    OVERLAY_ALPHA.store((st.overlay_opacity.clamp(40, 100) as u32 * 255 / 100) as u8, std::sync::atomic::Ordering::Relaxed);
+    let Some(o) = &a.overlay else { return };
+    // nothing chosen at all would be an empty box: keep the temperatures
+    let chips = st.overlay_chips || !(st.overlay_mode_row || st.overlay_fps || st.overlay_fans);
+    o.set_show_mode(st.overlay_mode_row);
+    o.set_show_fps(st.overlay_fps);
+    o.set_show_chips(chips);
+    o.set_show_fans(st.overlay_fans);
+    o.set_k([0.85, 1.0, 1.25][st.overlay_size.min(2) as usize]);
+    let w = o.as_weak();
+    Timer::single_shot(Duration::from_millis(60), move || {
+        if let Some(o) = w.upgrade() {
+            style_overlay(&o);
+        }
+    });
+}
+
+/// The overlay and lighting options in the sheets were changed.
+fn extras_changed(a: &mut App) {
+    let Some(ui) = &a.ui else { return };
+    let s = ui.global::<S>();
+    a.edit(|st| {
+        st.layer_mic = s.get_layer_mic();
+        st.layer_caps = s.get_layer_caps();
+        st.layer_battery = s.get_layer_battery();
+        st.shortcuts = s.get_shortcuts_on();
+        st.tray_quick = s.get_tray_quick();
+        st.overlay_corner = s.get_overlay_corner().clamp(0, 3) as u8;
+        st.overlay_size = s.get_overlay_size().clamp(0, 2) as u8;
+        st.overlay_opacity = (s.get_overlay_opacity().round() as i32).clamp(40, 100) as u8;
+        st.overlay_mode_row = s.get_overlay_mode_row();
+        st.overlay_fps = s.get_overlay_fps();
+        st.overlay_chips = s.get_overlay_chips();
+        st.overlay_fans = s.get_overlay_fans();
+    });
+    keys::SHORTCUTS.store(a.settings().shortcuts, std::sync::atomic::Ordering::Relaxed);
+    overlay_layout(a);
+    // layers show at once
+    let _ = a.tx.send(Cmd::ApplyLighting);
+}
+
 /// 1 % low frame rate over the last ten seconds.
 pub(crate) fn fps_low(a: &App) -> Option<f32> {
     let mut sum = vec![0u32; fps::BUCKETS];
@@ -747,7 +820,7 @@ pub(crate) fn save_preset(a: &mut App, name: &str) {
     if name.is_empty() {
         let base = match st.lighting.effect {
             Effect::Static => "Static colours".to_string(),
-            e => format!("{:?}", e).replace("ScreenGlow", "Screen glow").replace("AlbumArt", "Album art"),
+            e => effect_name(e).to_string(),
         };
         name = base.clone();
         let mut n = 2;
@@ -839,6 +912,7 @@ fn show_overlay(a: &mut App) {
     let Ok(o) = made else { return };
     a.overlay = Some(o);
     push_overlay(a);
+    overlay_layout(a);
     let o = a.overlay.as_ref().unwrap();
     let _ = o.show();
     for ms in [20u64, 200, 800] {
@@ -878,16 +952,17 @@ fn style_overlay(o: &Overlay) {
         let want = (ex | (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize) & !(WS_EX_APPWINDOW.0 as isize);
         if ex != want {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
-            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
         }
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), OVERLAY_ALPHA.load(std::sync::atomic::Ordering::Relaxed), LWA_ALPHA);
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         let fg = GetForegroundWindow();
         let mon = MonitorFromWindow(if fg.is_invalid() { hwnd } else { fg }, MONITOR_DEFAULTTOPRIMARY);
         if GetMonitorInfoW(mon, &mut mi).as_bool() {
             let sz = o.window().size();
             let m = (18.0 * o.window().scale_factor()) as i32;
-            let x = mi.rcMonitor.right - sz.width as i32 - m;
-            let y = mi.rcMonitor.top + m;
+            let corner = OVERLAY_CORNER.load(std::sync::atomic::Ordering::Relaxed);
+            let x = if corner % 2 == 1 { mi.rcMonitor.left + m } else { mi.rcMonitor.right - sz.width as i32 - m };
+            let y = if corner >= 2 { mi.rcMonitor.bottom - sz.height as i32 - m } else { mi.rcMonitor.top + m };
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
     }
@@ -1341,6 +1416,216 @@ fn set_effect(a: &mut App, i: i32) {
     a.retarget_accent();
 }
 
+/// Brightness before Ctrl+Alt+K switched the lights off.
+static LIGHTS_BEFORE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Ctrl+Alt+P / E / K, from anywhere (in a game too).
+fn shortcut(a: &mut App, k: keys::Shortcut) {
+    let st = a.settings();
+    match k {
+        keys::Shortcut::PowerMode => {
+            let next = (profile_idx(st.profile) + 1) % 3;
+            set_profile(a, next);
+            // the keyboard answers in the mode's colour, as the window isn't always open
+            let col = [[90, 110, 255], [0, 200, 255], [255, 60, 25]][next as usize];
+            let _ = a.tx.send(Cmd::Flash(col, 1));
+        }
+        keys::Shortcut::Effect => {
+            if let Some(next) = step_effect(a, 1) {
+                a.toast(&format!("Lighting: {}", effect_name(next)));
+            }
+        }
+        keys::Shortcut::Lights => {
+            let b = st.lighting.brightness;
+            let to = if b > 0 {
+                LIGHTS_BEFORE.store(b, std::sync::atomic::Ordering::Relaxed);
+                0
+            } else {
+                match LIGHTS_BEFORE.load(std::sync::atomic::Ordering::Relaxed) {
+                    0 => 100,
+                    v => v,
+                }
+            };
+            set_brightness(a, to);
+            a.toast(if to == 0 { "Keyboard lights off" } else { "Keyboard lights on" });
+        }
+    }
+}
+
+/// The next (dir 1) or previous (-1) effect this keyboard has.
+fn step_effect(a: &mut App, dir: i32) -> Option<Effect> {
+    let all: Vec<Effect> = match model::get().keyboard {
+        model::Keyboard::None => return None,
+        model::Keyboard::SingleColour => vec![Effect::Static, Effect::Breathing],
+        _ => Effect::ALL.to_vec(),
+    };
+    let at = all.iter().position(|e| *e == a.settings().lighting.effect).unwrap_or(0) as i32;
+    let next = all[(at + dir).rem_euclid(all.len() as i32) as usize];
+    set_effect(a, next.index());
+    Some(next)
+}
+
+/// Brightness from the quick panel or Ctrl+Alt+K.
+fn set_brightness(a: &mut App, to: u8) {
+    a.edit(|s| s.lighting.brightness = to);
+    if let Some(ui) = &a.ui {
+        ui.global::<S>().set_brightness(to as f32);
+    }
+    let _ = a.tx.send(Cmd::ApplyGlowCfg);
+    let _ = a.tx.send(Cmd::ApplyLighting);
+    a.refresh_tray();
+}
+
+// ---------------------------------------------------------------------- tray quick panel
+static QUICK_NEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Tray icon clicked: the quick panel (or the window, if the panel is switched off).
+/// A second click soon after is a double-click: open the window.
+fn tray_clicked(a: &mut App) {
+    if !a.settings().tray_quick {
+        open_window(a);
+        return;
+    }
+    let double = a.tray_click.elapsed() < Duration::from_millis(450);
+    a.tray_click = Instant::now();
+    if double {
+        hide_quick(a);
+        open_window(a);
+    } else if a.quick.is_some() {
+        hide_quick(a);
+    } else if a.quick_closed.elapsed() > Duration::from_millis(350) {
+        // (a click on the icon while the panel is open first takes the focus away and closes it)
+        show_quick(a);
+    }
+}
+
+fn show_quick(a: &mut App) {
+    QUICK_NEXT.store(true, std::sync::atomic::Ordering::Relaxed);
+    let made = QuickPanel::new();
+    QUICK_NEXT.store(false, std::sync::atomic::Ordering::Relaxed);
+    let Ok(q) = made else { return };
+    q.set_model_name(model::get().name.clone().into());
+    q.on_set_profile(|i| {
+        with_app(|a| set_profile(a, i));
+    });
+    q.on_set_fan(|i| {
+        with_app(|a| set_fan(a, i));
+    });
+    q.on_step_effect(|d| {
+        with_app(|a| {
+            step_effect(a, d);
+        });
+    });
+    q.on_brightness_done(|| {
+        with_app(|a| {
+            let Some(q) = &a.quick else { return };
+            let to = q.get_brightness().round().clamp(0.0, 100.0) as u8;
+            set_brightness(a, to);
+        });
+    });
+    q.on_open_pulse(|| {
+        with_app(|a| {
+            hide_quick(a);
+            open_window(a);
+        });
+    });
+    a.quick = Some(q);
+    push_quick(a);
+    let q = a.quick.as_ref().unwrap();
+    let _ = q.show();
+    a.quick_shown = Instant::now();
+    let w = q.as_weak();
+    Timer::single_shot(Duration::from_millis(30), move || {
+        if let Some(q) = w.upgrade() {
+            place_quick(&q);
+        }
+    });
+    // closes once another window takes the focus, like Windows' own panels
+    a.quick_timer.start(TimerMode::Repeated, Duration::from_millis(150), || {
+        with_app(|a| {
+            let Some(q) = &a.quick else { return };
+            if a.quick_shown.elapsed() < Duration::from_millis(400) {
+                return;
+            }
+            let fg = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+            if quick_hwnd(q) != Some(fg) {
+                hide_quick(a);
+            }
+        });
+    });
+}
+
+fn hide_quick(a: &mut App) {
+    a.quick_timer.stop();
+    if let Some(q) = a.quick.take() {
+        let _ = q.hide();
+        drop(q);
+        a.quick_closed = Instant::now();
+        trim_memory();
+    }
+}
+
+fn quick_hwnd(q: &QuickPanel) -> Option<windows::Win32::Foundation::HWND> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    q.window().with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(windows::Win32::Foundation::HWND(h.hwnd.get() as *mut _)),
+        _ => None,
+    })?
+}
+
+/// Bottom right of the screen the mouse is on, just above the taskbar, and in front.
+fn place_quick(q: &QuickPanel) {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let Some(hwnd) = quick_hwnd(q) else { return };
+    unsafe {
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), &mut mi).as_bool() {
+            let sz = q.window().size();
+            let m = (12.0 * q.window().scale_factor()) as i32;
+            let wa = mi.rcWork;
+            let x = wa.right - sz.width as i32 - m;
+            let y = wa.bottom - sz.height as i32 - m;
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
+        }
+    }
+    force_foreground(hwnd);
+}
+
+fn push_quick(a: &App) {
+    let Some(q) = &a.quick else { return };
+    let st = a.settings();
+    let t = &a.last;
+    q.set_profile(profile_idx(st.profile));
+    q.set_running(profile_idx(t.effective_profile));
+    q.set_fan(fan_ui(&st));
+    q.set_effect_name(effect_name(st.lighting.effect).into());
+    q.set_lights(model::get().keyboard != model::Keyboard::None);
+    q.set_brightness(st.lighting.brightness as f32);
+    q.set_cpu_temp(t.sensors.cpu_temp);
+    q.set_gpu_temp(t.sensors.gpu_temp);
+    if let Some(s) = t.stats {
+        q.set_cpu_load(s.cpu_load);
+        q.set_gpu_load(s.gpu_load);
+    }
+    q.set_cpu_rpm(t.sensors.cpu_rpm as i32);
+    q.set_gpu_rpm(t.sensors.gpu_rpm as i32);
+    q.set_battery(t.power.battery_pct);
+    q.set_charging(t.power.charging);
+    q.set_on_ac(t.power.on_ac);
+    q.set_fahrenheit(st.fahrenheit);
+}
+
+fn effect_name(e: Effect) -> &'static str {
+    [
+        "Static", "Breathing", "Neon", "Wave", "Shifting", "Zoom", "Screen glow", "Thermal", "Audio", "Album art",
+        "App colours", "Load meter", "Battery", "Aurora", "Fire", "Airflow", "Power mode", "Daylight", "Typing",
+    ][e.index() as usize]
+}
+
 fn set_profile(a: &mut App, i: i32) {
     let p = profile_from(i);
     a.edit(|st| st.profile = p);
@@ -1473,6 +1758,10 @@ fn wire(ui: &AppWindow) {
                 g.thermal_lo = s.get_thermal_lo().clamp(20, 90) as u8;
                 g.thermal_hi = s.get_thermal_hi().clamp(g.thermal_lo as i32 + 10, 105) as u8;
                 g.thermal_breathe = s.get_thermal_breathe();
+                g.meter_src = s.get_meter_src().clamp(0, 2) as u8;
+                g.aurora_palette = s.get_aurora_palette().clamp(0, 3) as u8;
+                g.fire_load = s.get_fire_load();
+                g.typing_style = s.get_typing_style().clamp(0, 1) as u8;
             });
             let _ = a.tx.send(Cmd::ApplyGlowCfg);
         });
@@ -1494,6 +1783,9 @@ fn wire(ui: &AppWindow) {
             }
             apply_lighting_from_ui(a);
         });
+    });
+    s.on_extras_changed(|| {
+        with_app(extras_changed);
     });
     s.on_settings_changed(|| {
         with_app(|a| {
@@ -2028,9 +2320,11 @@ notification events at: {}
     if let Ok(sel) = slint::BackendSelector::new()
         .renderer_name(renderer)
         .with_winit_window_attributes_hook(|attrs| {
+            use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
             if OVERLAY_NEXT.load(std::sync::atomic::Ordering::Relaxed) {
-                use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
                 attrs.with_active(false).with_skip_taskbar(true)
+            } else if QUICK_NEXT.load(std::sync::atomic::Ordering::Relaxed) {
+                attrs.with_skip_taskbar(true)
             } else {
                 attrs
             }
@@ -2067,6 +2361,7 @@ notification events at: {}
     keys::LAUNCH_SCAN.store(settings.launch_scan, std::sync::atomic::Ordering::Relaxed);
     keys::LAUNCH_BLOCK.store(settings.launch_block, std::sync::atomic::Ordering::Relaxed);
     keys::BLOCK_WIN.store(settings.block_win_keys, std::sync::atomic::Ordering::Relaxed);
+    keys::SHORTCUTS.store(settings.shortcuts, std::sync::atomic::Ordering::Relaxed);
     let sh = Arc::new(Shared { settings: Mutex::new(settings), acer: Arc::new(Mutex::new(acer)), hw_error });
 
     // keyboard hook -> UI thread
@@ -2080,6 +2375,9 @@ notification events at: {}
                 keys::KeyEvent::Release(vk, scan, extended) => release_key(vk, scan, extended),
                 keys::KeyEvent::Overlay => {
                     with_app(toggle_overlay);
+                }
+                keys::KeyEvent::Shortcut(k) => {
+                    with_app(|a| shortcut(a, k));
                 }
                 keys::KeyEvent::Learned(vk, scan) => {
                     with_app(|a| {
@@ -2169,7 +2467,7 @@ notification events at: {}
 
     let tray = Tray::new().expect("tray");
     tray.on_open(|| {
-        with_app(open_window);
+        with_app(tray_clicked);
     });
     tray.on_set_profile(|i| {
         with_app(|a| set_profile(a, i));
@@ -2220,6 +2518,11 @@ notification events at: {}
         fps_hist: VecDeque::new(),
         boost: Vec::new(),
         boost_scanning: false,
+        quick: None,
+        quick_timer: Timer::default(),
+        quick_shown: Instant::now(),
+        quick_closed: Instant::now() - Duration::from_secs(5),
+        tray_click: Instant::now() - Duration::from_secs(5),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     with_app(|a| {
@@ -2378,8 +2681,8 @@ fn snapshot_mode(dir: std::path::PathBuf) {
                 palette: Some([[255, 40, 140], [120, 60, 255], [0, 170, 255], [255, 150, 40]]), volume: 46, muted: false,
             });
             let t0 = remote::now();
-            a.insights.sessions.push_front(insights::Session { exe: "cyberpunk2077.exe".into(), start: t0 - 26 * 3600, secs: 5520, cpu_avg: 78.0, cpu_peak: 91.0, gpu_avg: 74.0, gpu_peak: 83.0, gpu_load: 94.0, hot_secs: 640, rpm_avg: 4870.0, rpm_peak: 5600, fps_avg: 71.0, fps_low: 48.0 });
-            a.insights.sessions.push_front(insights::Session { exe: "valorant.exe".into(), start: t0 - 3 * 3600, secs: 2580, cpu_avg: 71.0, cpu_peak: 84.0, gpu_avg: 63.0, gpu_peak: 72.0, gpu_load: 58.0, hot_secs: 0, rpm_avg: 3920.0, rpm_peak: 4700, fps_avg: 212.0, fps_low: 141.0 });
+            a.insights.sessions.push_front(insights::Session { exe: "cyberpunk2077.exe".into(), start: t0 - 26 * 3600, secs: 5520, cpu_avg: 78.0, cpu_peak: 91.0, gpu_avg: 74.0, gpu_peak: 83.0, gpu_load: 94.0, hot_secs: 640, rpm_avg: 4870.0, rpm_peak: 5600, fps_avg: 71.0, fps_low: 48.0, cpu_throttle_secs: 250, cpu_clock_drop: 17.0, ..Default::default() });
+            a.insights.sessions.push_front(insights::Session { exe: "valorant.exe".into(), start: t0 - 3 * 3600, secs: 2580, cpu_avg: 71.0, cpu_peak: 84.0, gpu_avg: 63.0, gpu_peak: 72.0, gpu_load: 58.0, hot_secs: 0, rpm_avg: 3920.0, rpm_peak: 4700, fps_avg: 212.0, fps_low: 141.0, ..Default::default() });
             a.insights.event("session", "Valorant session report".into(), "43 min. Peak CPU 84°, GPU 72°. Never above 85°.".into());
             a.insights.event("battery", "Battery at 15%".into(), "Plug in the charger soon.".into());
             if std::env::var_os("PULSE_DEMO_ALERT").is_some() {
@@ -2410,13 +2713,25 @@ fn snapshot_mode(dir: std::path::PathBuf) {
                 match p.get(2).copied() {
                     Some("boost") => { push_boost(ui, &a.boost); s.set_boost_open(true); }
                     Some("presets") => s.set_presets_open(true),
+                    Some("layers") => s.set_layers_open(true),
+                    Some("overlay") => s.set_overlay_open(true),
+                    Some("shortcuts") => s.set_shortcuts_open(true),
                     _ => {}
                 }
             });
         }
+        let quick = std::env::var("PULSE_DEMO_VIEW").is_ok_and(|v| v == "quick");
+        if quick {
+            with_app(|a| {
+                a.edit(|st| st.tray_quick = true);
+                show_quick(a);
+                a.quick_timer.stop();
+            });
+        }
         Timer::single_shot(Duration::from_millis(3000), move || {
             with_app(|a| {
-                if let Some(Ok(buf)) = a.ui.as_ref().map(|ui| ui.window().take_snapshot()) {
+                let shot = if quick { a.quick.as_ref().map(|q| q.window().take_snapshot()) } else { a.ui.as_ref().map(|ui| ui.window().take_snapshot()) };
+                if let Some(Ok(buf)) = shot {
                     save_bmp(std::path::Path::new(&path), &buf);
                 }
             });

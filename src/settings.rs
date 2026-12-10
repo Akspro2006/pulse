@@ -19,10 +19,28 @@ pub enum Effect {
     Audio,
     /// Colours from the cover art of whatever is playing.
     AlbumArt,
+    /// Colours from the icon of the app in front.
+    AppColors,
+    /// CPU / GPU load as a bar across the zones.
+    LoadMeter,
+    /// Battery level as a bar; charging fills in a loop.
+    Battery,
+    /// Slow drifting gradients from a palette.
+    Aurora,
+    /// Warm flicker, optionally growing with load.
+    Fire,
+    /// A light chasing across the keys at the fans' speed.
+    Airflow,
+    /// The power mode's colour, with a sweep when it changes.
+    PowerMode,
+    /// Colour temperature by time of day.
+    Daylight,
+    /// Key presses send colour ripples across the zones.
+    Typing,
 }
 
 impl Effect {
-    pub const ALL: [Effect; 10] = [
+    pub const ALL: [Effect; 19] = [
         Effect::Static,
         Effect::Breathing,
         Effect::Neon,
@@ -33,6 +51,15 @@ impl Effect {
         Effect::Thermal,
         Effect::Audio,
         Effect::AlbumArt,
+        Effect::AppColors,
+        Effect::LoadMeter,
+        Effect::Battery,
+        Effect::Aurora,
+        Effect::Fire,
+        Effect::Airflow,
+        Effect::PowerMode,
+        Effect::Daylight,
+        Effect::Typing,
     ];
     pub fn index(self) -> i32 {
         Self::ALL.iter().position(|e| *e == self).unwrap() as i32
@@ -53,7 +80,11 @@ impl Effect {
     }
     /// Effects Pulse draws itself, zone by zone.
     pub fn software(self) -> bool {
-        matches!(self, Effect::ScreenGlow | Effect::Thermal | Effect::Audio | Effect::AlbumArt)
+        !matches!(self, Effect::Static) && self.hw_mode().is_none()
+    }
+    /// Effects drawn by Pulse's shared effect engine (fx::run).
+    pub fn engine(self) -> bool {
+        self.index() >= Effect::AppColors.index()
     }
     pub fn uses_color(self) -> bool {
         matches!(self, Effect::Breathing | Effect::Shifting | Effect::Zoom)
@@ -82,6 +113,19 @@ pub struct GlowCfg {
     pub thermal_hi: u8,
     /// Thermal: keys breathe, faster as the load rises
     pub thermal_breathe: bool,
+    /// Load meter: 0 CPU, 1 GPU, 2 whichever is busier
+    pub meter_src: u8,
+    /// Aurora: 0 northern lights, 1 sunset, 2 ocean, 3 synthwave
+    pub aurora_palette: u8,
+    /// Fire: burns brighter and faster with the CPU load
+    pub fire_load: bool,
+    /// Typing: 0 rainbow (each press a new colour), 1 your colour
+    pub typing_style: u8,
+    /// Filled in from Lighting when the effect starts (not saved here)
+    #[serde(skip)]
+    pub color: [u8; 3],
+    #[serde(skip)]
+    pub speed: u8,
 }
 
 impl Default for GlowCfg {
@@ -90,6 +134,7 @@ impl Default for GlowCfg {
             single: false, reaction: 1, punch: 1, keep_lit: false, mirror: false, brightness: 100,
             audio_style: 0, audio_sens: 1, audio_idle: true,
             thermal_mode: 0, thermal_lo: 45, thermal_hi: 90, thermal_breathe: true,
+            meter_src: 2, aurora_palette: 0, fire_load: true, typing_style: 0, color: [255, 0, 40], speed: 5,
         }
     }
 }
@@ -180,6 +225,25 @@ pub struct Settings {
     pub presets: Vec<Preset>,
     /// Apps game boost should never suggest closing.
     pub boost_keep: Vec<String>,
+    /// Lighting layers shown over Pulse-driven effects and Static
+    pub layer_mic: bool,
+    pub layer_caps: bool,
+    /// Amber pulses at 20 % and 10 % on battery (any effect)
+    pub layer_battery: bool,
+    /// Ctrl+Alt+P power mode, Ctrl+Alt+E next effect, Ctrl+Alt+K lights on / off
+    pub shortcuts: bool,
+    /// Overlay: 0 top right, 1 top left, 2 bottom right, 3 bottom left
+    pub overlay_corner: u8,
+    /// Overlay: 0 small, 1 normal, 2 large
+    pub overlay_size: u8,
+    /// Overlay: 40..=100 %
+    pub overlay_opacity: u8,
+    pub overlay_mode_row: bool,
+    pub overlay_fps: bool,
+    pub overlay_chips: bool,
+    pub overlay_fans: bool,
+    /// Tray icon click opens the quick panel (else the window)
+    pub tray_quick: bool,
 }
 
 /// Set in demo/snapshot runs so sample changes never reach the real settings file.
@@ -289,6 +353,18 @@ impl Default for Settings {
             remote_key: String::new(),
             presets: Vec::new(),
             boost_keep: Vec::new(),
+            layer_mic: true,
+            layer_caps: false,
+            layer_battery: true,
+            shortcuts: true,
+            overlay_corner: 0,
+            overlay_size: 1,
+            overlay_opacity: 90,
+            overlay_mode_row: true,
+            overlay_fps: true,
+            overlay_chips: true,
+            overlay_fans: true,
+            tray_quick: true,
         }
     }
 }

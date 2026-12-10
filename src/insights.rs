@@ -33,6 +33,12 @@ pub struct Session {
     /// average frame rate and 1 % low, 0 if not measured
     pub fps_avg: f32,
     pub fps_low: f32,
+    /// seconds the CPU / GPU slowed itself down because it was too hot (thermal throttling)
+    pub cpu_throttle_secs: u32,
+    pub gpu_throttle_secs: u32,
+    /// how far the clock fell at worst while throttling, % below its normal top speed
+    pub cpu_clock_drop: f32,
+    pub gpu_clock_drop: f32,
 }
 
 #[derive(Default)]
@@ -48,7 +54,27 @@ struct Live {
     gpu_sum: f32,
     load_sum: f32,
     rpm_sum: f32,
+    /// highest clocks seen this session under load while not hot: the chip's normal top speed
+    cpu_ref: f32,
+    gpu_ref: f32,
     s: Session,
+}
+
+/// Throttling: hot, busy, and the clock well below what the chip managed earlier in the session.
+const CPU_HOT: f32 = 90.0;
+const GPU_HOT: f32 = 84.0;
+const SLOWER: f32 = 0.85;
+
+/// One second of throttle detection. `r`: the chip's reference clock (updated here).
+fn throttled(temp: f32, load: f32, mhz: f32, hot: f32, r: &mut f32) -> Option<f32> {
+    if mhz <= 0.0 || load < 50.0 {
+        return None;
+    }
+    if temp < hot - 8.0 {
+        *r = r.max(mhz);
+        return None;
+    }
+    (temp >= hot && *r > 0.0 && mhz < *r * SLOWER).then(|| (1.0 - mhz / *r) * 100.0)
 }
 
 /// Readings taken with a fan working hard under heavy load, summed for one day.
@@ -225,6 +251,16 @@ impl Insights {
                 if cpu >= 85.0 || gpu >= 85.0 {
                     l.s.hot_secs += 1;
                 }
+                if let Some(st) = t.stats {
+                    if let Some(d) = throttled(cpu, cl, st.cpu_mhz, CPU_HOT, &mut l.cpu_ref) {
+                        l.s.cpu_throttle_secs += 1;
+                        l.s.cpu_clock_drop = l.s.cpu_clock_drop.max(d);
+                    }
+                    if let Some(d) = throttled(gpu, gl, st.gpu_mhz.unwrap_or(0.0), GPU_HOT, &mut l.gpu_ref) {
+                        l.s.gpu_throttle_secs += 1;
+                        l.s.gpu_clock_drop = l.s.gpu_clock_drop.max(d);
+                    }
+                }
                 if let Some(f) = fps {
                     l.fps_sum += f.fps;
                     l.fps_n += 1;
@@ -264,10 +300,11 @@ impl Insights {
                 self.event(
                     "session",
                     format!("{} session report", pretty(&s.exe)),
-                    format!("{mins} min{}. Peak CPU {}, GPU {}. {}",
+                    format!("{mins} min{}. Peak CPU {}, GPU {}. {}{}",
                         if s.fps_avg > 0.0 { format!(", {:.0} fps", s.fps_avg) } else { String::new() },
                         deg(s.cpu_peak), deg(s.gpu_peak),
-                        if s.hot_secs > 0 { format!("{} min above 85°.", (s.hot_secs + 30) / 60) } else { "Never above 85°.".into() }),
+                        if s.hot_secs > 0 { format!("{} min above 85°.", (s.hot_secs + 30) / 60) } else { "Never above 85°.".into() },
+                        throttle_note(&s)),
                 );
                 self.sessions.push_front(s.clone());
                 self.sessions.truncate(300);
@@ -365,5 +402,47 @@ pub fn pretty(exe: &str) -> String {
     match c.next() {
         Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
         None => String::new(),
+    }
+}
+
+/// " The CPU slowed down from heat for 4 min (up to 18 % slower)." or "".
+pub fn throttle_note(s: &Session) -> String {
+    let part = |name: &str, secs: u32, drop: f32| {
+        // under 20 s is a blip, not worth a line
+        (secs >= 20).then(|| format!("the {name} slowed down from heat for {} (up to {:.0}% slower)", dur(secs), drop))
+    };
+    let parts: Vec<String> = [part("CPU", s.cpu_throttle_secs, s.cpu_clock_drop), part("GPU", s.gpu_throttle_secs, s.gpu_clock_drop)].into_iter().flatten().collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    let mut t = parts.join(" and ");
+    t.replace_range(..1, "T");
+    format!(" {t}. Max fans or a cooler room would help.")
+}
+
+fn dur(secs: u32) -> String {
+    if secs < 90 { format!("{secs} s") } else { format!("{} min", (secs + 30) / 60) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn throttle_detection() {
+        let mut r = 0.0;
+        // cool and busy: learns the normal top clock
+        assert_eq!(throttled(70.0, 90.0, 4200.0, CPU_HOT, &mut r), None);
+        assert_eq!(r, 4200.0);
+        // hot but still fast: not throttling
+        assert_eq!(throttled(93.0, 90.0, 4000.0, CPU_HOT, &mut r), None);
+        // hot and much slower: throttling, 25 % down
+        let d = throttled(95.0, 90.0, 3150.0, CPU_HOT, &mut r).unwrap();
+        assert!((d - 25.0).abs() < 0.1);
+        // idle: never counts
+        assert_eq!(throttled(95.0, 10.0, 1200.0, CPU_HOT, &mut r), None);
+        let s = Session { cpu_throttle_secs: 240, cpu_clock_drop: 25.0, gpu_throttle_secs: 5, ..Default::default() };
+        assert_eq!(throttle_note(&s), " The CPU slowed down from heat for 4 min (up to 25% slower). Max fans or a cooler room would help.");
+        assert_eq!(throttle_note(&Session::default()), "");
     }
 }

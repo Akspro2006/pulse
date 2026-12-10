@@ -49,6 +49,14 @@ A small app (about 40 KB) around the phone page the laptop serves, adding:
 - real phone notifications for alerts
 - keeping the screen on for the Display view
 - opening Pulse pairing links straight from the camera
+- a **home-screen widget**: CPU and GPU temperature and load, fan speeds and the power mode.
+  It updates every 30 minutes, when you leave the app, and when you tap the readings; tap
+  "Pulse" to open the app. Away from the laptop's Wi-Fi it shows the last readings, marked Offline.
+- a **quick-settings tile**, "Laptop power": shows the power mode, and a tap switches to the next
+  one (Quiet, Balanced, Performance). Add it by editing the tiles in the notification shade.
+
+The widget and tile use the same pairing key and API as the page; the key is kept in the app's
+private storage and forgotten when you tap Unpair.
 
 It needs Android 8 or newer. Permissions: network, camera (only when you tap Scan code),
 notifications, vibration. Source: `android/`.

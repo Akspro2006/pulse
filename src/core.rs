@@ -74,6 +74,14 @@ struct Core {
     curve_now: Option<(u8, u8)>,
     alert_since: Option<Instant>,
     alert_armed: bool,
+    /// What the shared effects show (fx::run)
+    live: crate::fx::LiveRef,
+    /// App colours: the app whose icon colours are in `live`
+    pal_exe: String,
+    /// Battery-low layer: the last level warned about (20, 10), reset on the charger
+    batt_warned: u8,
+    /// Layers (Caps Lock, mic) as last drawn on Static
+    layers_drawn: (bool, bool),
 }
 
 pub fn spawn(sh: Arc<Shared>, first_run: bool, on_tel: impl Fn(Telemetry) + Send + 'static) -> (Sender<Cmd>, JoinHandle<()>) {
@@ -103,6 +111,10 @@ pub fn spawn(sh: Arc<Shared>, first_run: bool, on_tel: impl Fn(Telemetry) + Send
                 curve_now: None,
                 alert_since: None,
                 alert_armed: true,
+                live: Default::default(),
+                pal_exe: String::new(),
+                batt_warned: 0,
+                layers_drawn: (false, false),
             };
             c.startup(first_run);
             c.run(rx, on_tel);
@@ -327,6 +339,7 @@ impl Core {
             stop.store(true, Ordering::Relaxed);
             let _ = h.join();
         }
+        crate::fx::TYPING_ON.store(false, Ordering::Relaxed);
     }
 
     fn start_fx(&mut self, e: Effect) {
@@ -335,15 +348,25 @@ impl Core {
         }
         self.stop_fx();
         let stop = Arc::new(AtomicBool::new(false));
-        let (acer, cfg, st, shown, paused, rd) =
-            (self.sh.acer.clone(), self.glow_cfg.clone(), stop.clone(), self.zones.clone(), self.glow_paused.clone(), self.readings.clone());
+        let (acer, cfg, st, shown, paused, rd, live) = (
+            self.sh.acer.clone(),
+            self.glow_cfg.clone(),
+            stop.clone(),
+            self.zones.clone(),
+            self.glow_paused.clone(),
+            self.readings.clone(),
+            self.live.clone(),
+        );
+        self.update_live();
         let h = std::thread::Builder::new()
             .name("fx".into())
             .spawn(move || {
                 if e == Effect::Thermal {
                     crate::fx::thermal(acer, cfg, st, shown, paused, rd)
-                } else {
+                } else if e == Effect::AlbumArt {
                     crate::fx::album(acer, cfg, st, shown, paused)
+                } else {
+                    crate::fx::run(e, acer, cfg, st, shown, paused, live)
                 }
             })
             .unwrap();
@@ -361,6 +384,8 @@ impl Core {
         let l = self.settings().lighting;
         let mut g = l.glow.clone();
         g.brightness = l.brightness;
+        g.color = l.color;
+        g.speed = l.speed;
         *self.glow_cfg.lock().unwrap() = g;
     }
 
@@ -372,7 +397,7 @@ impl Core {
         if l.effect != Effect::Audio {
             self.stop_audio();
         }
-        if !matches!(l.effect, Effect::Thermal | Effect::AlbumArt) {
+        if !matches!(l.effect, Effect::Thermal | Effect::AlbumArt) && !l.effect.engine() {
             self.stop_fx();
         }
         if self.kb_off {
@@ -399,13 +424,27 @@ impl Core {
         match l.effect {
             Effect::Static => {
                 let zones: Zones = std::array::from_fn(|z| if l.zone_on[z] { l.zone_colors[z] } else { [0; 3] });
-                self.hw(|a| {
-                    let _ = a.set_kb_effect(0, 0, l.brightness, 0, [0; 3]);
-                    for (z, c) in zones.iter().enumerate() {
-                        let _ = a.set_zone(z, *c);
-                    }
-                });
-                *self.zones.lock().unwrap() = zones.map(|c| c.map(|v| (v as u32 * l.brightness as u32 / 100) as u8));
+                self.layers_drawn = (crate::fx::CAPS_ON.load(Ordering::Relaxed), crate::fx::MIC_MUTED.load(Ordering::Relaxed));
+                if crate::fx::layers_active() {
+                    // layers need the zones at full brightness, already dimmed
+                    let lit = crate::fx::layers(zones.map(|c| c.map(|v| v as f32 * l.brightness as f32 / 100.0)));
+                    let lit: Zones = lit.map(|c| c.map(|v| v.round().clamp(0.0, 255.0) as u8));
+                    self.hw(|a| {
+                        let _ = a.set_kb_effect(0, 0, 100, 0, [0; 3]);
+                        for (z, c) in lit.iter().enumerate() {
+                            let _ = a.set_zone(z, *c);
+                        }
+                    });
+                    *self.zones.lock().unwrap() = lit;
+                } else {
+                    self.hw(|a| {
+                        let _ = a.set_kb_effect(0, 0, l.brightness, 0, [0; 3]);
+                        for (z, c) in zones.iter().enumerate() {
+                            let _ = a.set_zone(z, *c);
+                        }
+                    });
+                    *self.zones.lock().unwrap() = zones.map(|c| c.map(|v| (v as u32 * l.brightness as u32 / 100) as u8));
+                }
             }
             Effect::ScreenGlow => {
                 self.sync_glow_cfg();
@@ -437,11 +476,11 @@ impl Core {
                     self.audio = Some((stop, h));
                 }
             }
-            Effect::Thermal | Effect::AlbumArt => {
+            e if e.engine() || matches!(e, Effect::Thermal | Effect::AlbumArt) => {
                 self.sync_glow_cfg();
                 self.hw(|a| a.set_kb_effect(0, 0, 100, 0, [0; 3]));
                 self.glow_paused.store(false, Ordering::Relaxed);
-                self.start_fx(l.effect);
+                self.start_fx(e);
             }
             e => {
                 let mode = e.hw_mode().unwrap();
@@ -502,6 +541,62 @@ impl Core {
         }
     }
 
+    /// Fills in what the shared effects show. The app-colour palette is worked out once per app.
+    fn update_live(&mut self) {
+        let r = *self.readings.lock().unwrap();
+        let effect = self.settings().lighting.effect;
+        if effect == Effect::AppColors && self.pal_exe != self.fg_exe {
+            self.pal_exe = self.fg_exe.clone();
+            let pal = if self.fg_exe.is_empty() || self.fg_exe == "pulse.exe" || self.fg_exe == "explorer.exe" {
+                None
+            } else {
+                crate::appinfo::get(&self.fg_exe).icon.map(|px| crate::media::palette_of(&px))
+            };
+            // Pulse itself and the desktop keep the last app's colours
+            if pal.is_some() || self.live.lock().unwrap().app_palette.is_none() {
+                self.live.lock().unwrap().app_palette = pal;
+            }
+        }
+        let mut l = self.live.lock().unwrap();
+        l.cpu_t = r[0];
+        l.gpu_t = r[1];
+        l.cpu_l = r[2];
+        l.gpu_l = r[3];
+        l.cpu_rpm = self.last_sensors.cpu_rpm as f32;
+        l.gpu_rpm = self.last_sensors.gpu_rpm as f32;
+        l.battery = self.power.battery_pct;
+        l.on_ac = self.power.on_ac;
+        l.charging = self.power.charging;
+        l.profile = match self.effective_profile {
+            Profile::Quiet => 0,
+            Profile::Performance => 2,
+            _ => 1,
+        };
+    }
+
+    /// Lighting layers: a muted microphone, Caps Lock, and a warning pulse when the battery runs low.
+    fn update_layers(&mut self, s: &Settings) {
+        let mic = s.layer_mic && crate::audio::mic_muted().unwrap_or(false);
+        crate::fx::MIC_MUTED.store(mic, Ordering::Relaxed);
+        crate::fx::CAPS_ON.store(s.layer_caps && crate::keys::caps_on(), Ordering::Relaxed);
+        let now = (crate::fx::CAPS_ON.load(Ordering::Relaxed), mic);
+        if s.lighting.effect == Effect::Static && now != self.layers_drawn && !self.kb_off {
+            self.apply_lighting();
+        }
+        // battery low: two amber pulses at 20 %, three at 10 %, once each until the charger goes in
+        let p = self.power;
+        if p.on_ac || p.battery_pct < 0 {
+            self.batt_warned = 0;
+        } else if s.layer_battery {
+            let level = if p.battery_pct <= 10 { 10 } else if p.battery_pct <= 20 { 20 } else { 0 };
+            if level != 0 && (self.batt_warned == 0 || level < self.batt_warned) {
+                self.batt_warned = level;
+                crate::log(&format!("battery low: {} %", p.battery_pct));
+                self.flash([255, 140, 0], if level == 10 { 3 } else { 2 });
+            }
+        }
+    }
+
     fn poll(&mut self, on_tel: &dyn Fn(Telemetry)) {
         if let Some(sn) = self.hw(|a| a.sensors()) {
             self.last_sensors = sn;
@@ -522,6 +617,8 @@ impl Core {
         if let Some(x) = st {
             *self.readings.lock().unwrap() = [self.last_sensors.cpu_temp, self.last_sensors.gpu_temp, x.cpu_load, x.gpu_load];
         }
+        self.update_live();
+        self.update_layers(&s);
         on_tel(Telemetry {
             sensors: self.last_sensors,
             stats: st,
