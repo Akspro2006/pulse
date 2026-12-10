@@ -11,4 +11,3 @@ Categories=Settings;HardwareSettings;
 Keywords=Acer;Nitro;Predator;fan;keyboard;RGB;NitroSense;PredatorSense;
 StartupNotify=false
 StartupWMClass=pulse-acer
-SingleMainWindow=true
