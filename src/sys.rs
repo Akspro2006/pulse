@@ -407,6 +407,11 @@ pub fn nitrosense_disabled() -> bool {
 }
 
 /// Where the original state of Acer's app is kept until Pulse is uninstalled.
+/// True when Pulse switched Acer's app off and saved how it was (uninstalling restores it).
+pub fn acer_backup_exists() -> bool {
+    backup_file().exists()
+}
+
 fn backup_file() -> std::path::PathBuf {
     let pd = std::env::var_os("ProgramData").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\ProgramData".into());
     pd.join("Pulse").join("acer-app-backup.json")

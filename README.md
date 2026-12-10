@@ -206,14 +206,26 @@ earlier choices, and replaces the running copy.
 
 ### Uninstall
 
-**Settings > Apps > Installed apps > Pulse > Uninstall** (Windows asks for permission once). This:
+**Settings > Apps > Installed apps > Pulse > Uninstall** (Windows asks for permission once).
+The uninstaller looks like the setup: choose whether to **keep your Pulse settings** and whether to
+**restart when done**, then watch each step.
 
-- closes Pulse and removes its task, firewall rule, Start menu entry, Settings > Apps entry and the `C:\Program Files\Pulse` folder
+<table>
+<tr>
+<td><img src="docs/uninstall-confirm.png" alt="Uninstall: confirm"></td>
+<td><img src="docs/uninstall-removing.png" alt="Uninstall: removing"></td>
+<td><img src="docs/uninstall-done.png" alt="Uninstall: done"></td>
+</tr>
+</table>
+
+It:
+
+- closes Pulse and removes its task, firewall rules, Start menu entry, Settings > Apps entry and the `C:\Program Files\Pulse` folder
 - switches NitroSense / PredatorSense / AcerSense back on **exactly as it was**, from the saved
   backup: each service's start type (including delayed start), whether it was running, and which sign-in tasks were on
-- keeps your Pulse settings in `%APPDATA%\Pulse` in case you install again; delete that folder to remove them too
-
-Acer's app runs again at your next sign-in, or when you press its key.
+- keeps your Pulse settings in `%APPDATA%\Pulse` in case you install again, unless you switch **Keep my Pulse settings** off
+- restarts the laptop 15 seconds after it's done, so Acer's app and its key work again. **Not now**
+  stops the countdown; Acer's app then starts at your next sign-in.
 
 **Switching Acer's app back on without uninstalling:** Settings > **Replace NitroSense** off.
 

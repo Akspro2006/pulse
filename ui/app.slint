@@ -407,14 +407,15 @@ component Setting inherits Rectangle {
 component TextButton inherits Rectangle {
     in property <string> label;
     in property <bool> primary;
+    in property <bool> danger;          // a primary button for removing something
     callback clicked();
     height: 34px;
     width: txt.preferred-width + 32px;
     border-radius: 17px;
-    background: primary ? (ta.has-hover ? #7fe0ff : S.glacier) : transparent;
-    border-width: primary ? 0px : 1px;
+    background: danger ? (ta.has-hover ? #ff5560 : #e5303a) : primary ? (ta.has-hover ? #7fe0ff : S.glacier) : transparent;
+    border-width: primary || danger ? 0px : 1px;
     border-color: ta.has-hover ? S.frost : S.wire;
-    txt := Text { text: root.label; color: root.primary ? S.night : S.frost; font-size: 13.5px; font-weight: root.primary ? 600 : 400; }
+    txt := Text { text: root.label; color: root.danger ? #ffffff : root.primary ? S.night : S.frost; font-size: 13.5px; font-weight: root.primary || root.danger ? 600 : 400; }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
@@ -1915,6 +1916,126 @@ export component SetupWindow inherits Window {
             x: 0px; y: parent.height - 56px; width: parent.width; height: 34px; spacing: 10px; alignment: end;
             if root.stage >= 2 : TextButton { label: "Close"; clicked => { root.cancel(); } }
             if root.stage == 2 : TextButton { label: "Open Pulse"; primary: true; clicked => { root.open-pulse(); } }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------- uninstall
+// "pulse.exe --uninstall", from Settings > Apps. Same look as the setup.
+export component UninstallWindow inherits Window {
+    width: 600px;
+    height: 484px;
+    title: "Uninstall Pulse";
+    icon: @image-url("icons/app.png");
+    background: S.night;
+    default-font-family: "Bahnschrift";
+
+    in property <string> model-name;
+    in property <string> acer-app;
+    in property <bool> acer-back;       // Acer's app was switched off by Pulse and comes back
+    in property <string> version;
+    in property <int> stage;            // 0 confirm, 1 removing, 2 done, 3 failed
+    in property <[string]> steps;
+    in property <int> step;             // steps before this one are done
+    in property <string> error;
+    in property <int> countdown;        // seconds until the restart, 0 = none planned
+    in-out property <bool> keep-settings: true;
+    in-out property <bool> restart: true;
+    callback uninstall();
+    callback restart-now();
+    callback not-now();
+    callback cancel();
+
+    // the setup's glow, in a warmer tone: this takes something away
+    Rectangle {
+        x: 0px; y: 0px; width: parent.width; height: 220px;
+        background: @linear-gradient(180deg, #ff6a3d12 0%, #ff6a3d00 100%);
+    }
+
+    Image { x: 40px; y: 38px; width: 52px; height: 52px; source: @image-url("icons/app.png"); }
+    Text { x: 108px; y: 36px; text: "Uninstall Pulse"; color: S.frost; font-size: 30px; font-weight: 500; }
+    Text {
+        x: 108px; y: 74px; width: 450px; overflow: elide;
+        text: "Version " + root.version + (root.model-name != "" ? ", on this Acer " + root.model-name : "");
+        color: S.haze; font-size: 13.5px;
+    }
+
+    // ---- confirm
+    if root.stage == 0 : Rectangle {
+        x: 40px; y: 136px; width: parent.width - 80px; height: parent.height - 136px;
+        Text {
+            x: 0px; y: 0px; width: parent.width; wrap: word-wrap;
+            text: root.acer-back
+                ? "Pulse is removed from this laptop, and " + root.acer-app + " comes back exactly as it was before Pulse."
+                : "Pulse is removed from this laptop.";
+            color: S.frost; font-size: 15px;
+        }
+        Setting {
+            x: 0px; y: 58px; width: parent.width; label: "Keep my Pulse settings";
+            note: "Fan curves, lighting and game profiles, in case you install Pulse again.";
+            Toggle { x: parent.width - self.width; y: 16px; checked <=> root.keep-settings; }
+        }
+        Setting {
+            x: 0px; y: 128px; width: parent.width; label: "Restart when done";
+            note: root.acer-back ? root.acer-app + " and its key work again after a restart." : "Finishes removing Pulse's files.";
+            Toggle { x: parent.width - self.width; y: 16px; checked <=> root.restart; }
+        }
+        Text {
+            x: 0px; y: 204px; width: parent.width; wrap: word-wrap;
+            text: root.restart ? "Save your work in other apps first: the laptop restarts a few seconds after Pulse is removed, and you can stop it."
+                : "You can restart later. " + (root.acer-back ? root.acer-app + " starts again at your next sign-in." : "");
+            color: S.haze; font-size: 12.5px;
+        }
+        Rectangle { x: 0px; y: parent.height - 76px; width: parent.width; height: 1px; background: S.wire; }
+        Text { x: 0px; y: parent.height - 48px; text: "Removes C:\\Program Files\\Pulse"; color: S.haze; font-size: 12.5px; }
+        HorizontalLayout {
+            x: 0px; y: parent.height - 56px; width: parent.width; height: 34px; spacing: 10px; alignment: end;
+            TextButton { label: "Cancel"; clicked => { root.cancel(); } }
+            TextButton { label: "Uninstall"; danger: true; clicked => { root.uninstall(); } }
+        }
+    }
+
+    // ---- removing, done, failed
+    if root.stage > 0 : Rectangle {
+        x: 40px; y: 136px; width: parent.width - 80px; height: parent.height - 136px;
+        Text {
+            x: 0px; y: 0px;
+            text: root.stage == 1 ? "Removing Pulse" : root.stage == 2 ? "Pulse is removed" : "Uninstall couldn't finish";
+            color: root.stage == 3 ? #ff6a3d : S.frost; font-size: 20px; font-weight: 500;
+        }
+        for t[i] in root.steps : Rectangle {
+            x: 0px; y: 44px + i * 30px; width: parent.width; height: 26px;
+            property <bool> done: i < root.step;
+            property <bool> now: i == root.step && root.stage == 1;
+            property <bool> failed: i == root.step && root.stage == 3;
+            Rectangle {
+                x: 2px; y: 8px; width: 10px; height: 10px; border-radius: 5px;
+                background: parent.failed ? #ff6a3d : parent.done ? S.glacier : transparent;
+                border-width: 1.5px;
+                border-color: parent.failed ? #ff6a3d : parent.done || parent.now ? S.glacier : S.wire;
+            }
+            Text {
+                x: 24px; y: 4px; text: t;
+                color: parent.done || parent.now ? S.frost : S.haze; font-size: 14px;
+            }
+        }
+        if root.stage == 3 : Text {
+            x: 0px; y: 52px + root.steps.length * 30px; width: parent.width; wrap: word-wrap;
+            text: root.error; color: #ffb4a0; font-size: 13px;
+        }
+        if root.stage == 2 : Text {
+            x: 0px; y: 52px + root.steps.length * 30px; width: parent.width; wrap: word-wrap;
+            text: root.countdown > 0
+                ? "Restarting in " + root.countdown + (root.countdown == 1 ? " second" : " seconds") + (root.acer-back ? ", so " + root.acer-app + " starts again." : ".")
+                : (root.acer-back ? root.acer-app + " starts again when you restart or sign in again." : "Thanks for trying Pulse.");
+            color: root.countdown > 0 ? S.frost : S.haze; font-size: 13.5px;
+        }
+        Rectangle { x: 0px; y: parent.height - 76px; width: parent.width; height: 1px; background: S.wire; }
+        HorizontalLayout {
+            x: 0px; y: parent.height - 56px; width: parent.width; height: 34px; spacing: 10px; alignment: end;
+            if root.stage == 2 && root.countdown > 0 : TextButton { label: "Not now"; clicked => { root.not-now(); } }
+            if root.stage == 3 || (root.stage == 2 && root.countdown == 0) : TextButton { label: "Close"; clicked => { root.cancel(); } }
+            if root.stage == 2 : TextButton { label: "Restart now"; primary: true; clicked => { root.restart-now(); } }
         }
     }
 }

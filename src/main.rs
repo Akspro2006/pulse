@@ -21,6 +21,7 @@ mod settings;
 mod setup;
 mod stats;
 mod sys;
+mod uninstall;
 
 use crate::core::{Cmd, Shared, Telemetry};
 use crate::hw::{FanMode, Profile};
@@ -1889,38 +1890,11 @@ fn single_instance() -> bool {
 
 /// "pulse.exe --uninstall" (Settings > Apps): removes Pulse and brings Acer's app back as it was.
 fn uninstall() {
-    use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNO, MessageBoxW};
     if !sys::is_elevated() {
         sys::relaunch_elevated("--uninstall");
         return;
     }
-    model::init(None);
-    let app = model::get().acer_app;
-    let ask = format!(
-        "Remove Pulse from this laptop?\n\n{app} is switched back on, set up the way it was before Pulse. Your Pulse settings stay in case you install it again."
-    );
-    let yes = unsafe { MessageBoxW(None, &windows::core::HSTRING::from(ask), windows::core::w!("Uninstall Pulse"), MB_YESNO | MB_ICONQUESTION) };
-    if yes != IDYES {
-        return;
-    }
-    close_other_pulses(true);
-    sys::restore_nitrosense();
-    sys::remove_task();
-    sys::remove_firewall_rule();
-    sys::remove_start_menu_entry();
-    sys::unregister_uninstall();
-    sys::remove_program_data();
-    log("uninstalled");
-    let done = format!("Pulse is removed.\n\n{app} starts again at your next sign-in, or when you press its key.");
-    unsafe {
-        MessageBoxW(None, &windows::core::HSTRING::from(done), windows::core::w!("Uninstall Pulse"), MB_OK | MB_ICONINFORMATION);
-    }
-    // the folder (with this exe) goes once this process has ended
-    if let Some(dir) = sys::installed_exe().parent() {
-        use std::os::windows::process::CommandExt;
-        let cmd = format!("ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{}\"", dir.display());
-        let _ = std::process::Command::new("cmd").args(["/c", &cmd]).creation_flags(0x0800_0000 | 0x0000_0008).spawn();
-    }
+    uninstall::run(false);
 }
 
 // ---------------------------------------------------------------------- main
@@ -2002,6 +1976,11 @@ notification events at: {}
     // dev: "--setup-preview" shows the setup window and walks through its steps without changing anything
     let setup_preview = std::env::args().any(|a| a == "--setup-preview");
     let dev_snapshot = std::env::args().any(|a| a == "--snapshot") || setup_preview;
+    // dev: "--uninstall-preview" shows the uninstall window and walks through it without changing anything
+    if std::env::args().any(|a| a == "--uninstall-preview") {
+        uninstall::run(true);
+        return;
+    }
     if std::env::args().any(|a| a == "--uninstall") {
         uninstall();
         return;
