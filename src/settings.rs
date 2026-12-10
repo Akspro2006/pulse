@@ -216,11 +216,13 @@ pub struct AppRule {
     pub effect: i8,
     /// A saved lighting preset by name; overrides `effect` when set.
     pub preset: String,
+    /// Where the exe was when the profile was made, for its name and icon
+    pub path: String,
 }
 
 impl Default for AppRule {
     fn default() -> Self {
-        AppRule { exe: String::new(), profile: 2, fan: -1, effect: -1, preset: String::new() }
+        AppRule { exe: String::new(), profile: 2, fan: -1, effect: -1, preset: String::new(), path: String::new() }
     }
 }
 

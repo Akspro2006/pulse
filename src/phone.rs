@@ -64,6 +64,14 @@ fn state_json(a: &App) -> String {
     let g = &l.glow;
     let h = a.insights.health();
     let rules: Vec<Value> = st.app_rules.iter().map(|r| json!({ "exe": r.exe, "profile": r.profile, "fan": r.fan, "effect": r.effect, "preset": r.preset })).collect();
+    // display names ("VALORANT", not "valorant.exe"); icons come from /api/icon/<exe>
+    let app_names: serde_json::Map<String, Value> = st
+        .app_rules
+        .iter()
+        .map(|r| &r.exe)
+        .chain(a.recent.iter())
+        .map(|e| (e.clone(), Value::from(crate::appinfo::name(e))))
+        .collect();
     let m = crate::media::now();
     json!({
         "name": crate::model::get().name,
@@ -108,6 +116,7 @@ fn state_json(a: &App) -> String {
         "rule": t.rule,
         "rules": rules,
         "recent_apps": a.recent,
+        "app_names": app_names,
         "hist": { "cpu": round1(&a.hist.cpu_t), "gpu": round1(&a.hist.gpu_t), "cpu_l": round1(&a.hist.cpu_l), "gpu_l": round1(&a.hist.gpu_l) },
         "sessions": a.insights.sessions,
         "health": { "state": h.state, "delta": h.delta, "days": h.days, "since": h.since_day as u64 * 86400 },
@@ -350,7 +359,7 @@ fn handle(a: &mut App, v: Value) {
         if exe.len() > 4 && exe.len() < 80 && exe.ends_with(".exe") && !exe.contains(['/', '\\']) {
             a.edit(|st| {
                 if !st.app_rules.iter().any(|r| r.exe == exe) {
-                    st.app_rules.push(AppRule { exe: exe.clone(), ..Default::default() });
+                    st.app_rules.push(AppRule { exe: exe.clone(), path: crate::appinfo::path_of(&exe).unwrap_or_default(), ..Default::default() });
                 }
             });
             rules_edited(a);

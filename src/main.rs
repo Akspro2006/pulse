@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 
 mod acpi;
+mod appinfo;
 mod actions;
 mod audio;
 mod core;
@@ -619,14 +620,27 @@ fn rules_model(st: &Settings) -> ModelRc<Rule> {
     ModelRc::new(VecModel::from(
         st.app_rules
             .iter()
-            .map(|r| Rule { exe: r.exe.clone().into(), profile: r.profile as i32, fan: r.fan as i32, effect: r.effect as i32, preset: r.preset.clone().into() })
+            .map(|r| {
+                appinfo::remember(&r.exe, &r.path);
+                Rule {
+                    exe: r.exe.clone().into(),
+                    name: appinfo::name(&r.exe).into(),
+                    icon: appinfo::slint_icon(&r.exe),
+                    profile: r.profile as i32,
+                    fan: r.fan as i32,
+                    effect: r.effect as i32,
+                    preset: r.preset.clone().into(),
+                }
+            })
             .collect::<Vec<_>>(),
     ))
 }
 
 fn push_recent(a: &App) {
     if let Some(ui) = &a.ui {
-        ui.global::<S>().set_recent_apps(ModelRc::new(VecModel::from(a.recent.iter().map(|r| SharedString::from(r.as_str())).collect::<Vec<_>>())));
+        let apps: Vec<AppItem> =
+            a.recent.iter().map(|r| AppItem { exe: r.as_str().into(), name: appinfo::name(r).into(), icon: appinfo::slint_icon(r) }).collect();
+        ui.global::<S>().set_recent_apps(ModelRc::new(VecModel::from(apps)));
     }
 }
 
@@ -901,6 +915,15 @@ fn hwnd_of(ui: &AppWindow) -> Option<windows::Win32::Foundation::HWND> {
     })?
 }
 
+fn guard_frame(ui: &AppWindow) {
+    if let Some(hwnd) = hwnd_of(ui) {
+        unsafe {
+            let _ = windows::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(frame_proc), 1, 0);
+        }
+        FULL_REPAINT.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 fn style_window(ui: &AppWindow) {
     use windows::Win32::Graphics::Dwm::*;
     // DWM won't round a frameless window here and a see-through window costs twice the GPU
@@ -925,9 +948,14 @@ fn style_window(ui: &AppWindow) {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
             // same id each time, so calling this again doesn't stack handlers
             let _ = windows::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(frame_proc), 1, 0);
+            FULL_REPAINT.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 }
+
+/// Set when Windows may have painted over the window. The renderer only redraws what
+/// changed, so the next animation tick redraws everything.
+static FULL_REPAINT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The window keeps a caption style (for snapping and the minimise animation) with no caption
 /// area. With a window region, Windows treats it as a classic window and would paint the old
@@ -947,8 +975,18 @@ unsafe extern "system" fn frame_proc(
     unsafe {
         match msg {
             // -1: change the active state without repainting the frame
-            WM_NCACTIVATE => DefSubclassProc(hwnd, msg, wp, LPARAM(-1)),
+            WM_NCACTIVATE => {
+                FULL_REPAINT.store(true, std::sync::atomic::Ordering::Relaxed);
+                DefSubclassProc(hwnd, msg, wp, LPARAM(-1))
+            }
             WM_NCPAINT => LRESULT(0),
+            // undocumented "draw caption / frame" messages that classic windows get on
+            // activation and restore (from the taskbar): never draw the old title bar
+            0x00AE | 0x00AF => LRESULT(0),
+            WM_ACTIVATE | WM_SHOWWINDOW | WM_SIZE | WM_SYSCOMMAND => {
+                FULL_REPAINT.store(true, std::sync::atomic::Ordering::Relaxed);
+                DefSubclassProc(hwnd, msg, wp, lp)
+            }
             WM_SETTEXT | WM_SETICON => {
                 // the default handler paints the caption while the window is visible
                 let style = GetWindowLongW(hwnd, GWL_STYLE);
@@ -998,6 +1036,7 @@ fn open_window(a: &mut App) {
             w.set_minimized(false);
             w.focus_window();
         });
+        FULL_REPAINT.store(true, std::sync::atomic::Ordering::Relaxed);
         return;
     }
     let ui = AppWindow::new().expect("create window");
@@ -1015,6 +1054,11 @@ fn open_window(a: &mut App) {
     let m = model::get();
     s.set_model_name(m.name.clone().into());
     s.set_kb_kind(m.keyboard.ui());
+    // one-colour keyboards: red on the 2018-19 Nitro 5, white on the rest
+    if m.keyboard == model::Keyboard::SingleColour {
+        let red = m.family == model::Family::Nitro;
+        s.set_kb_tint(if red { slint::Color::from_rgb_u8(255, 48, 48) } else { slint::Color::from_rgb_u8(238, 243, 255) });
+    }
     s.set_has_profiles(m.profiles);
     s.set_acer_app(m.acer_app.into());
     s.set_version(env!("CARGO_PKG_VERSION").into());
@@ -1030,9 +1074,11 @@ fn open_window(a: &mut App) {
         slint::CloseRequestResponse::KeepWindowShown
     });
     let _ = ui.show();
-    // the native window only exists once the event loop has run, so style it a moment later
-    // (and again in case the first frame came late)
-    for ms in [30u64, 250, 900] {
+    // guard the frame at once if the native window exists already, so Windows never gets
+    // to paint its title bar; the window is styled fully a moment later (and again in case
+    // the first frame came late)
+    guard_frame(&ui);
+    for ms in [0u64, 30, 250, 900] {
         let w = ui.as_weak();
         Timer::single_shot(Duration::from_millis(ms), move || {
             if let Some(ui) = w.upgrade() {
@@ -1045,6 +1091,10 @@ fn open_window(a: &mut App) {
     a.anim.start(TimerMode::Repeated, Duration::from_millis(33), || {
         with_app(|a| {
             let Some(ui) = &a.ui else { return };
+            if FULL_REPAINT.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                let s = ui.global::<S>();
+                s.set_repaint(!s.get_repaint());
+            }
             // nothing to draw while minimised; 2 fps while another window is in front
             if ui.window().with_winit_window(|w| w.is_minimized().unwrap_or(false)).unwrap_or(false) {
                 return;
@@ -1414,7 +1464,7 @@ fn wire(ui: &AppWindow) {
             let exe = exe.to_string();
             a.edit(|st| {
                 if !st.app_rules.iter().any(|r| r.exe == exe) {
-                    st.app_rules.push(AppRule { exe: exe.clone(), ..Default::default() });
+                    st.app_rules.push(AppRule { exe: exe.clone(), path: appinfo::path_of(&exe).unwrap_or_default(), ..Default::default() });
                 }
             });
             rules_edited(a);
@@ -1873,7 +1923,7 @@ notification events at: {}
     }
     // the NitroSense / PredatorSense key arrives as a firmware event (see hw::enable_hotkeys),
     // so no keyboard key is bound to it by default
-    let (settings, existed) = Settings::load();
+    let (mut settings, existed) = Settings::load();
     // a snapshot without admin rights shows sample data only: no "access denied" line
     let (acer, hw_error) = match hw::Acer::open() {
         Ok(a) => (Some(a), None),
@@ -1884,7 +1934,11 @@ notification events at: {}
         }
     };
     let hw_ok = hw_error.is_none();
-    model::init(acer.as_ref());
+    let machine = model::init(acer.as_ref());
+    // a one-colour keyboard has only Static and Breathing
+    if machine.keyboard == model::Keyboard::SingleColour && !matches!(settings.lighting.effect, Effect::Static | Effect::Breathing) {
+        settings.lighting.effect = Effect::Static;
+    }
     keys::LAUNCH_VK.store(settings.launch_vk, std::sync::atomic::Ordering::Relaxed);
     keys::LAUNCH_SCAN.store(settings.launch_scan, std::sync::atomic::Ordering::Relaxed);
     keys::LAUNCH_BLOCK.store(settings.launch_block, std::sync::atomic::Ordering::Relaxed);
@@ -2124,7 +2178,12 @@ fn snapshot_mode(dir: std::path::PathBuf) {
         t.effective_profile = Profile::Balanced;
         a.last = t;
         a.angles = (20.0, 60.0);
-        a.recent = vec!["obs64.exe".into(), "spotify.exe".into()];
+        // apps every Windows has, so the demo shows real names and icons
+        let sys = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        appinfo::remember("notepad.exe", &format!(r"{sys}\System32\notepad.exe"));
+        appinfo::remember("mspaint.exe", &format!(r"{sys}\System32\mspaint.exe"));
+        appinfo::remember("msedge.exe", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe");
+        a.recent = vec!["msedge.exe".into(), "notepad.exe".into()];
         if let Some(v) = std::env::var_os("PULSE_OVERLAY_ONLY") {
             show_overlay(a);
             // "PULSE_OVERLAY_ONLY=path.bmp": also render the overlay to an image
@@ -2147,9 +2206,9 @@ fn snapshot_mode(dir: std::path::PathBuf) {
         if let Some(ui) = &a.ui {
             let sample = Settings {
                 app_rules: vec![
-                    AppRule { exe: "valorant.exe".into(), profile: 2, fan: 1, effect: 6, preset: String::new() },
-                    AppRule { exe: "cyberpunk2077.exe".into(), profile: 2, fan: 3, effect: -1, preset: "Night".into() },
-                    AppRule { exe: "vlc.exe".into(), profile: 0, fan: -1, effect: 8, preset: String::new() },
+                    AppRule { exe: "valorant.exe".into(), profile: 2, fan: 1, effect: 6, preset: String::new(), path: String::new() },
+                    AppRule { exe: "cyberpunk2077.exe".into(), profile: 2, fan: 3, effect: -1, preset: "Night".into(), path: String::new() },
+                    AppRule { exe: "vlc.exe".into(), profile: 0, fan: -1, effect: 8, preset: String::new(), path: String::new() },
                 ],
                 ..Default::default()
             };

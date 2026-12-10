@@ -175,7 +175,9 @@
 
   /* automate */
   .rules li { display: grid; grid-template-columns: 1fr auto; gap: 8px 10px; }
-  .rules .name { font-weight: 600; align-self: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rules .name { font-weight: 600; align-self: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 10px; }
+  .appicon { width: 28px; height: 28px; border-radius: 22%; flex: none; vertical-align: middle; object-fit: contain; }
+  #addRecent .appicon { width: 20px; height: 20px; margin-right: 6px; }
   .rules .name.on { color: var(--glacier); }
   .rules .x { width: 32px; height: 32px; border-radius: 16px; border: 1px solid var(--wire); color: var(--haze); font-size: 18px; line-height: 1; }
   .rules .picks { grid-column: span 2; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
@@ -625,7 +627,22 @@ function heat(t) {
 }
 const rgb = a => `rgb(${a.map(Math.round).join(",")})`;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const pretty = exe => { const b = exe.replace(/\.exe$/i, ""); return b.charAt(0).toUpperCase() + b.slice(1); };
+const pretty = exe => { const n = typeof S !== "undefined" && S && S.app_names && S.app_names[exe]; if (n) return n; const b = exe.replace(/\.exe$/i, ""); return b.charAt(0).toUpperCase() + b.slice(1); };
+// app icons: fetched once each with the pairing key, then reused
+const icons = {};
+const appIcon = exe => `<img class="appicon" data-icon="${esc(exe)}" alt="" src="${icons[exe] || "data:,"}">`;
+function loadIcons(root) {
+  root.querySelectorAll("img[data-icon]").forEach(img => {
+    const exe = img.dataset.icon;
+    if (icons[exe]) { img.src = icons[exe]; return; }
+    if (icons[exe] === null) return;
+    icons[exe] = null;
+    fetch("/api/icon/" + encodeURIComponent(exe), { headers: { "X-Pulse-Key": key || "" } })
+      .then(r => r.ok ? r.blob() : Promise.reject())
+      .then(b => { icons[exe] = URL.createObjectURL(b); document.querySelectorAll(`img[data-icon="${CSS.escape(exe)}"]`).forEach(i => i.src = icons[exe]); })
+      .catch(() => {});
+  });
+}
 const deg = c => (S && S.fahrenheit) ? Math.round(c * 9 / 5 + 32) + "°" : Math.round(c) + "°";
 const setP = (el, v, min = 0, max = 100) => el.style.setProperty("--p", ((v - min) / (max - min) * 100) + "%");
 function when(t) {
@@ -1139,9 +1156,9 @@ const SEL_F = [[-1, "Keep"], [0, "Auto"], [1, "Max"], [2, "Custom"], [3, "Curve"
 const SEL_E = [[-1, "Keep"], ...FX_NAME.map((n, i) => [i, n])];  // presets follow as "p:name"
 const opts = (list, v) => list.map(([k, n]) => `<option value="${k}"${k === v ? " selected" : ""}>${n}</option>`).join("");
 function renderAutomate() {
-  if (changed("rules", [S.rules, S.rule, S.light.presets.map(p => p.name)])) {
+  if (changed("rules", [S.rules, S.rule, S.light.presets.map(p => p.name), S.app_names])) {
     $("rules").innerHTML = S.rules.length ? S.rules.map((r, i) => `<li>
-      <span class="name${S.rule === r.exe ? " on" : ""}">${esc(pretty(r.exe))}${S.rule === r.exe ? ", on now" : ""}</span>
+      <span class="name${S.rule === r.exe ? " on" : ""}">${appIcon(r.exe)}${esc(pretty(r.exe))}${S.rule === r.exe ? ", on now" : ""}</span>
       <button class="x" data-i="${i}" aria-label="Remove ${esc(r.exe)}">×</button>
       <div class="picks">
         <label>Power<select data-i="${i}" data-f="profile">${opts(SEL_P, r.profile)}</select></label>
@@ -1149,9 +1166,11 @@ function renderAutomate() {
         <label>Lighting<select data-i="${i}" data-f="effect">${opts(SEL_E, r.preset ? -2 : r.effect)}${S.light.presets.map(p => `<option value="p:${esc(p.name)}"${r.preset === p.name ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
       </div></li>`).join("")
       : `<li class="empty">No game profiles yet. Open a game on the laptop and it shows up below.</li>`;
+    loadIcons($("rules"));
   }
-  if (changed("recentApps", S.recent_apps)) {
-    $("addRecent").innerHTML = S.recent_apps.map(e => `<button data-exe="${esc(e)}">+ ${esc(pretty(e))}</button>`).join("");
+  if (changed("recentApps", [S.recent_apps, S.app_names])) {
+    $("addRecent").innerHTML = S.recent_apps.map(e => `<button data-exe="${esc(e)}">${appIcon(e)}+ ${esc(pretty(e))}</button>`).join("");
+    loadIcons($("addRecent"));
   }
   const B = S.boost, busy = B.busy || val("boost_busy", false);
   const mb = B.apps.reduce((a, h) => a + h.mb, 0);

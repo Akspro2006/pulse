@@ -3,22 +3,52 @@
 Pulse runs all day next to games, so it's built to cost close to nothing in the background
 and stay small when its window is open.
 
-![Pulse performance](performance.svg)
+## Pulse and NitroSense
 
-## Numbers
+Measured on the same laptop, a Nitro 5 AN515-58 (i5-12500H, 16 GB, Windows 11), on 10 December
+2026, with NitroSense 3.1 and Pulse 1.6.
 
-All measured on the Nitro 5 AN515-58 (i5-12500H, 16 GB, Windows 11) during development.
+![Memory and CPU: NitroSense, Pulse 1.5 and Pulse 1.6](performance.svg)
+
+![Time to open: NitroSense and Pulse](open-time.svg)
+
+| | NitroSense 3.1 | Pulse 1.5 | Pulse 1.6 |
+|---|---|---|---|
+| Time to open the window, first time | 11.7 s | | **0.084 s** |
+| Time to open the window, again | 6.5 s (3 tries: 6.50, 6.52, 6.52) | | **0.08 to 0.10 s** (3 tries: 77, 96, 90 ms) |
+| Memory with the window open, working set | 184 MB (app 159 + service 25) | 176 MB | **76 MB** |
+| Memory with the window open, private | 160 MB | 99 MB | **49 MB** |
+| CPU with the window open | 4.4 % | | **0.41 %** |
+| Memory with the window closed, private | 13 MB (service only) | | 41 MB (with Screen glow running) |
+| CPU with the window closed | 0 % | | 0.04 % |
+
+**How:** a script (run as administrator) switched NitroSense's service on, opened NitroSense
+from the Start menu four times and timed each until its window was on screen, waited 20 seconds,
+read memory and averaged CPU over 10 seconds, then switched the service off again. For Pulse it
+sent the same signal the NitroSense key sends, timed the window the same way, and read memory
+and CPU the same way. CPU is a share of the whole processor (16 threads).
+
+**Reading it fairly:**
+- NitroSense quits when its window is closed and only its service keeps running. That's why it
+  uses less memory than Pulse with the window closed. Pulse keeps running to answer the key at
+  once and to run fan curves, the safety guard, game profiles and lighting effects. On this
+  laptop Screen glow was on, and its screen capture is about 30 MB of Pulse's 41 MB.
+- NitroSense's open time includes starting its app each time; Pulse is already running in the tray.
+  That is the point: pressing the key shows Pulse at once.
+- Pulse 1.5's window figure was measured in demo mode, where Pulse 1.6 uses 42 MB (13 MB private).
+  The 76 MB for Pulse 1.6 above is on the real laptop with Screen glow running.
+
+## More numbers
 
 | What | Result | How it was measured |
 |---|---|---|
-| In the tray | **6 MB** working set, about 22 MB private | Window closed, Task Manager / `GetProcessMemoryInfo` |
+| In the tray, without Screen glow | **6 MB** working set once Windows trims it, about 22 MB private | Window closed, Task Manager / `GetProcessMemoryInfo` |
 | In the tray with Screen glow running | **0.18 % CPU** average (0.58 % peak) | Screen glow capturing at 30 fps, tray only |
-| Window open | **42 MB** working set, 13 MB private (was 176 MB / 99 MB) | Demo mode, window open, after it settles |
-| Screen glow's capture | **+30 MB** private (was +49 MB) | Added memory when capture starts |
+| Window open, demo mode | **42 MB** working set, 13 MB private (Pulse 1.5: 176 MB / 99 MB) | Demo mode, window open, after it settles |
+| Screen glow's capture | **+30 MB** private (Pulse 1.5: +49 MB) | Added memory when capture starts |
 | Phone remote and media controls | +13 MB working set, under 1 MB private | Added memory when started |
 | One keyboard colour update | **0.25 ms** (the Python / WMI prototype took 30 ms) | Timing the firmware call |
 | Reading all five sensors | **0.6 ms** | CPU and GPU temperature, system temperature, both fan speeds |
-| Window open, animating (v1.3, GPU renderer) | 0.7 to 1.7 % CPU | Real hardware, window in front |
 
 Earlier versions used up to 400 to 500 MB in some sessions. Most of that was the graphics
 driver, loaded just to draw the window, plus a second copy for the overlay.
@@ -61,3 +91,4 @@ thread only while selected.
 - **Task Manager > Details**: `pulse.exe`, "Memory (active private working set)".
 - Pulse's log, `%APPDATA%\Pulse\pulse.log`, notes when screen capture starts and stops.
 - Developers: `pulse.exe --mem out.txt` starts each background part in turn and writes the memory each adds.
+- The graphs are drawn from these numbers by `docs/charts.py`.

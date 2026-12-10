@@ -356,7 +356,7 @@ fn acer_services() -> Vec<String> {
                 let sub = windows::core::HSTRING::from(svc.as_str());
                 if RegGetValueW(root, &sub, w!("ImagePath"), RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut blen)).is_ok() {
                     let path = String::from_utf16_lossy(&buf[..(blen as usize / 2).saturating_sub(1)]).to_lowercase();
-                    if path.contains(r"\acer\") && path.contains("sense") && !out.iter().any(|o| o.eq_ignore_ascii_case(&svc)) {
+                    if is_acer_app_path(&path) && !out.iter().any(|o| o.eq_ignore_ascii_case(&svc)) {
                         out.push(svc);
                     }
                 }
@@ -368,12 +368,37 @@ fn acer_services() -> Vec<String> {
     out
 }
 
+/// A service binary of NitroSense, PredatorSense or AcerSense (AcerSense lives in
+/// Program Files\Acer\XSense on some models). `path` is lowercase.
+fn is_acer_app_path(path: &str) -> bool {
+    let vendor = path.contains(r"\acer\") || path.contains("predator") || path.contains("nitro");
+    let app = path.contains("sense") || path.contains("pssvc") || path.contains("psagent");
+    vendor && app
+}
+
 /// Sign-in tasks Acer's apps use to start themselves.
 const ACER_TASKS: [&str; 4] = ["NitroSense", "PredatorSense", "AcerSense", "Acer Sense"];
-const ACER_PROCESSES: [&str; 7] = ["NitroSense.exe", "PredatorSense.exe", "AcerSense.exe", "PSLauncher.exe", "PSAgent.exe", "PSAdminAgent.exe", "AcerSenseAgent.exe"];
+const ACER_PROCESSES: [&str; 8] =
+    ["NitroSense.exe", "PredatorSense.exe", "AcerSense.exe", "XSense.exe", "PSLauncher.exe", "PSAgent.exe", "PSAdminAgent.exe", "AcerSenseAgent.exe"];
+
+/// The known task names, plus any other task whose name says NitroSense, PredatorSense
+/// or AcerSense (newer versions add their own).
+fn acer_task_names() -> Vec<String> {
+    let mut names: Vec<String> = ACER_TASKS.iter().map(|t| t.to_string()).collect();
+    for line in run("schtasks", &["/Query", "/FO", "CSV", "/NH"]).lines() {
+        let Some(name) = line.split(',').next().map(|n| n.trim_matches('"').to_string()) else { continue };
+        let l = name.to_lowercase();
+        let ours = ["nitrosense", "predatorsense", "acersense", "acer sense", "xsense"].iter().any(|k| l.contains(k));
+        let known = names.iter().any(|n| n.eq_ignore_ascii_case(&name) || format!(r"\{n}").eq_ignore_ascii_case(&name));
+        if ours && !known {
+            names.push(name);
+        }
+    }
+    names
+}
 
 pub fn nitrosense_installed() -> bool {
-    !acer_services().is_empty()
+    !acer_services().is_empty() || !acer_tasks().is_empty()
 }
 
 pub fn nitrosense_disabled() -> bool {
@@ -388,7 +413,7 @@ fn backup_file() -> std::path::PathBuf {
 }
 
 fn acer_tasks() -> Vec<(String, bool)> {
-    ACER_TASKS
+    acer_task_names()
         .iter()
         .filter_map(|t| {
             let out = run("schtasks", &["/Query", "/TN", t, "/FO", "CSV", "/NH"]);
@@ -433,8 +458,8 @@ pub fn disable_nitrosense() {
         run("sc", &["config", &svc, "start=", "disabled"]);
         run("sc", &["stop", &svc]);
     }
-    for t in ACER_TASKS {
-        run("schtasks", &["/Change", "/TN", t, "/DISABLE"]);
+    for (t, _) in acer_tasks() {
+        run("schtasks", &["/Change", "/TN", &t, "/DISABLE"]);
     }
     for im in ACER_PROCESSES {
         run("taskkill", &["/F", "/IM", im]);
@@ -523,8 +548,11 @@ pub fn foreground_exe() -> Option<String> {
         if !ok {
             return None;
         }
-        let path = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
-        path.file_name().map(|n| n.to_string_lossy().to_lowercase())
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        let path = std::path::PathBuf::from(&full);
+        let exe = path.file_name().map(|n| n.to_string_lossy().to_lowercase())?;
+        crate::appinfo::remember(&exe, &full);
+        Some(exe)
     }
 }
 

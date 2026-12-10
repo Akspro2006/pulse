@@ -85,7 +85,6 @@ Columns:
 | Rear light bar, lid logo LEDs | n/a | n/a | n/a | n/a | Not yet ⁶ | Not yet ⁶ | Not yet ⁶ | Not yet ⁶ | n/a |
 | NitroSense / PredatorSense key opens Pulse | Expected | Expected ⁷ | Expected | Expected | Expected | Expected | Expected | Expected | Expected |
 | Switch off Acer's app, restore on uninstall | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected |
-| Battery charge limit (80 %) | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet |
 | CPU / GPU overclocking profiles | n/a | n/a | n/a | n/a | Not yet | Not yet | Not yet | Not yet | n/a |
 | GPU mode / MUX switch | n/a | n/a | Not yet | n/a | n/a | Not yet | Not yet | n/a | n/a |
 | USB charging when off, boot sound | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet |
@@ -141,7 +140,6 @@ Each "Not yet" in the table, with what's known about it. Firmware method numbers
 | Turbo button | Older Helios 300s send a firmware event for it | Map the event to "cycle power mode", like NitroSense |
 | Per-key RGB | Helios 16 / 18 and Triton 17 X keyboards are USB devices with Acer's own protocol | Find the USB report format (other projects have started), add a per-key layer under the effects |
 | Light bar, lid logo | `SetGamingLED` (2), `SetGamingLEDBehavior` (10), `SetGamingLEDColor` (12) | Probe on a Predator, then add a "Lights" section to Lighting |
-| Battery charge limit | Acer Care Center sets an 80 % limit through a separate Acer battery interface | Identify the interface, add a switch to Power |
 | Overclocking profiles | `SetCPUOverclockingProfile` (24) / `GetCPUOverclockingProfile` (25); PredatorSense's GPU OC | Probe values on a Predator; add with clear warnings |
 | GPU mode / MUX | PredatorSense switches it on MUX laptops (restart needed) | Find the setting, add it with the restart prompt |
 | USB charging when off, boot sound | PredatorSense "misc" settings (`SetGamingMiscSetting`, 22) | Probe the setting numbers |

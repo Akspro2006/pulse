@@ -29,12 +29,13 @@ pub enum Keyboard {
 }
 
 impl Keyboard {
-    /// 0 colour zones, 1 one colour, 2 none (for the UI)
+    /// 0 four colour zones, 1 one colour, 2 none, 3 per-key (for the UI)
     pub fn ui(self) -> i32 {
         match self {
-            Keyboard::FourZone | Keyboard::PerKey => 0,
+            Keyboard::FourZone => 0,
             Keyboard::SingleColour => 1,
             Keyboard::None => 2,
+            Keyboard::PerKey => 3,
         }
     }
     pub fn zones(self) -> bool {
@@ -84,7 +85,17 @@ pub fn get() -> &'static Machine {
 
 /// Detects once, with the firmware open. Later calls return the same answer.
 pub fn init(acer: Option<&Acer>) -> &'static Machine {
-    let m = MACHINE.get_or_init(|| detect(acer));
+    let m = MACHINE.get_or_init(|| {
+        let mut m = detect(acer);
+        // for development: see how Pulse looks with another keyboard
+        match std::env::var("PULSE_KEYBOARD").as_deref() {
+            Ok("one") => m.keyboard = Keyboard::SingleColour,
+            Ok("perkey") => m.keyboard = Keyboard::PerKey,
+            Ok("none") => m.keyboard = Keyboard::None,
+            _ => {}
+        }
+        m
+    });
     crate::log(&format!(
         "machine: {} ({:?}), keyboard {:?} from {}, fans cpu {} gpu {}, power modes {}, {}",
         m.product, m.family, m.keyboard, m.keyboard_source, m.cpu_fan, m.gpu_fan, m.profiles, m.acer_app
