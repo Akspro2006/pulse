@@ -1036,6 +1036,9 @@ fn open_window(a: &mut App) {
             w.set_minimized(false);
             w.focus_window();
         });
+        if let Some(h) = hwnd_of(ui) {
+            force_foreground(h);
+        }
         FULL_REPAINT.store(true, std::sync::atomic::Ordering::Relaxed);
         return;
     }
@@ -1087,6 +1090,15 @@ fn open_window(a: &mut App) {
         });
     }
     ui.window().with_winit_window(|w| w.focus_window());
+    // take focus once the native window exists (a key press doesn't give it to us)
+    for ms in [0u64, 60] {
+        let w = ui.as_weak();
+        Timer::single_shot(Duration::from_millis(ms), move || {
+            if let Some(h) = w.upgrade().as_ref().and_then(hwnd_of) {
+                force_foreground(h);
+            }
+        });
+    }
     a.anim_last = Instant::now();
     a.anim.start(TimerMode::Repeated, Duration::from_millis(33), || {
         with_app(|a| {
@@ -1159,11 +1171,59 @@ fn trim_memory() {
     }
 }
 
+/// The NitroSense key: closes Pulse when it's open with no other app in front of it
+/// (it may not have focus: Windows doesn't always give it to a window opened by the key),
+/// otherwise opens it or brings it to the front.
 fn toggle_window() {
     with_app(|a| {
-        let fg = a.ui.as_ref().map(is_foreground).unwrap_or(false);
-        if fg { close_window(a) } else { open_window(a) }
+        let showing = a.ui.as_ref().map(|ui| {
+            let minimized = ui.window().with_winit_window(|w| w.is_minimized().unwrap_or(false)).unwrap_or(false);
+            ui.window().is_visible() && !minimized && (is_foreground(ui) || nothing_in_front())
+        });
+        if showing.unwrap_or(false) { close_window(a) } else { open_window(a) }
     });
+}
+
+/// True when the active window is Pulse's own (window, overlay), the desktop or the taskbar.
+fn nothing_in_front() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let h = GetForegroundWindow();
+        if h.is_invalid() {
+            return true;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid == std::process::id() {
+            return true;
+        }
+        let mut buf = [0u16; 64];
+        let n = GetClassNameW(h, &mut buf) as usize;
+        let class = String::from_utf16_lossy(&buf[..n]);
+        matches!(class.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Progman" | "WorkerW")
+    }
+}
+
+/// Makes the window the active one even when the request came from a key Windows didn't
+/// deliver to Pulse (a background process may not take focus on its own).
+fn force_foreground(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::WindowsAndMessaging::{BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow, ShowWindow, SW_SHOW};
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg == hwnd {
+            return;
+        }
+        let me = GetCurrentThreadId();
+        let other = if fg.is_invalid() { 0 } else { GetWindowThreadProcessId(fg, None) };
+        let attached = other != 0 && other != me && AttachThreadInput(other, me, true).as_bool();
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        if attached {
+            let _ = AttachThreadInput(other, me, false);
+        }
+    }
 }
 
 fn apply_lighting_from_ui(a: &mut App) {
