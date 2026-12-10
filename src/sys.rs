@@ -510,8 +510,48 @@ pub fn remove_program_data() {
     }
 }
 
+const FW_ALLOW: &str = "name=Pulse phone remote";
+const FW_PUBLIC: &str = "name=Pulse phone remote, Public networks";
+
+/// Firewall rules for the phone remote, made by the setup so Windows never asks
+/// "Allow access?" when the remote is switched on:
+/// - allow: the remote's port, for `exe` only, from the local subnet, on Private and Domain
+///   networks (a home network);
+/// - block: `exe`, on Public networks (cafe, airport Wi-Fi), so the remote stays unreachable
+///   there and Windows has an answer instead of asking.
+/// Nothing is reachable while the remote is off: Pulse only listens when it is on.
+pub fn add_firewall_rules(exe: &std::path::Path) {
+    remove_firewall_rule();
+    remove_prompt_rules(exe);
+    let prog = format!("program={}", exe.display());
+    let port = format!("localport={}", crate::remote::PORT);
+    let allow = run("netsh", &[
+        "advfirewall", "firewall", "add", "rule", FW_ALLOW, "dir=in", "action=allow", "protocol=TCP", &port,
+        "remoteip=localsubnet", "profile=private,domain", &prog,
+    ]);
+    let block = run("netsh", &[
+        "advfirewall", "firewall", "add", "rule", FW_PUBLIC, "dir=in", "action=block", "protocol=any", "profile=public", &prog,
+    ]);
+    crate::log(&format!("firewall rules: allow {}, block public {}", allow.trim(), block.trim()));
+}
+
+/// True when both rules exist for `exe` (older installs made only the allow rule, and only
+/// with the remote on).
+pub fn firewall_rules_present(exe: &std::path::Path) -> bool {
+    let exe = exe.display().to_string().to_ascii_lowercase();
+    [FW_ALLOW, FW_PUBLIC].iter().all(|r| run("netsh", &["advfirewall", "firewall", "show", "rule", r, "verbose"]).to_ascii_lowercase().contains(&exe))
+}
+
 pub fn remove_firewall_rule() {
-    run("netsh", &["advfirewall", "firewall", "delete", "rule", "name=Pulse phone remote"]);
+    run("netsh", &["advfirewall", "firewall", "delete", "rule", FW_ALLOW]);
+    run("netsh", &["advfirewall", "firewall", "delete", "rule", FW_PUBLIC]);
+}
+
+/// Windows' own rules from an earlier "Allow access?" box for this program, answered or not.
+/// The setup's rules replace them.
+pub fn remove_prompt_rules(exe: &std::path::Path) {
+    let prog = format!("program={}", exe.display());
+    run("netsh", &["advfirewall", "firewall", "delete", "rule", "name=pulse", &prog]);
 }
 
 /// File name (lower case) of the app whose window is in front, e.g. "valorant.exe".

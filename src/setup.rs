@@ -36,7 +36,7 @@ pub fn run(preview: bool) {
             steps.push(format!("Leaving {app} on"));
         }
         steps.push("Letting Pulse start without a permission prompt".into());
-        steps.push("Adding Pulse to Settings > Apps".into());
+        steps.push("Adding Pulse to Settings > Apps and the firewall".into());
         steps.push("Starting Pulse".into());
         ui.set_steps(ModelRc::new(VecModel::from(steps.iter().map(SharedString::from).collect::<Vec<_>>())));
         ui.set_step(0);
@@ -104,8 +104,9 @@ pub fn run(preview: bool) {
                 return;
             }
             next(&mut i);
-            // 5. Settings > Apps entry
+            // 5. Settings > Apps entry, and the phone remote's firewall rules
             sys::register_uninstall();
+            sys::add_firewall_rules(&sys::installed_exe());
             next(&mut i);
             // 6. start it
             sys::run_task();

@@ -449,6 +449,10 @@ pub fn sync(a: &mut App, demo: bool) {
         let key = a.settings().remote_key;
         // the demo only listens on this computer, so no firewall prompt appears
         let bind = if demo { [127, 0, 0, 1] } else { [0, 0, 0, 0] };
+        // rules first: a program that starts listening with none makes Windows ask "Allow access?"
+        if !demo {
+            firewall();
+        }
         match remote::start(bind, key, |v| {
             let _ = slint::invoke_from_event_loop(move || {
                 with_app(|a| handle(a, v));
@@ -456,9 +460,6 @@ pub fn sync(a: &mut App, demo: bool) {
         }) {
             Ok(r) => {
                 a.remote = Some(r);
-                if !demo {
-                    firewall(true);
-                }
             }
             Err(e) => {
                 crate::log(&format!("phone remote: {e}"));
@@ -468,9 +469,6 @@ pub fn sync(a: &mut App, demo: bool) {
         }
     } else if !on && a.remote.is_some() {
         a.remote = None;
-        if !demo {
-            firewall(false);
-        }
     }
     fill(a);
     push(a);
@@ -518,22 +516,11 @@ fn qr_image(text: &str) -> slint::Image {
     slint::Image::from_rgba8(buf)
 }
 
-/// Lets phones on the home network reach the remote's port, and only them: private
-/// networks, local subnet, this program. Removed again when the remote is switched off.
-fn firewall(on: bool) {
-    use std::os::windows::process::CommandExt;
-    const NAME: &str = "name=Pulse phone remote";
-    let run = |args: &[&str]| {
-        let _ = std::process::Command::new("netsh").args(args).creation_flags(0x0800_0000).output();
-    };
-    run(&["advfirewall", "firewall", "delete", "rule", NAME]);
-    if on {
-        let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
-        let prog = format!("program={exe}");
-        let port = format!("localport={}", remote::PORT);
-        run(&[
-            "advfirewall", "firewall", "add", "rule", NAME, "dir=in", "action=allow", "protocol=TCP", &port,
-            "remoteip=localsubnet", "profile=private,domain", &prog,
-        ]);
+/// Makes sure the firewall rules the setup adds are there for this copy of Pulse (an older
+/// setup, or a copy run from elsewhere, didn't add them). See sys::add_firewall_rules.
+fn firewall() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    if !crate::sys::firewall_rules_present(&exe) {
+        crate::sys::add_firewall_rules(&exe);
     }
 }

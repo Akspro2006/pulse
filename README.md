@@ -415,7 +415,7 @@ administrators, and so do Windows' graphics events used for fps.
 
 - Pulse never connects to the internet. No accounts, no telemetry, no updates in the background.
 - The phone remote answers only devices on your local network that know the 128-bit pairing key.
-  Its firewall rule allows the local subnet on Private networks only, and is removed when you switch the remote off.
+  The setup adds its firewall rules, so Windows never asks: the local subnet is allowed on Private networks only, Public networks are blocked, and uninstalling removes both.
 - Screen glow reads a tiny shrunk copy of the screen on the graphics card to pick colours. Nothing is saved or sent.
 - The NitroSense key, the overlay shortcut and "Teach the key" compare key codes only. Typed keys are never recorded.
 - Everything Pulse keeps is in `%APPDATA%\Pulse` (settings, history, log) and `C:\ProgramData\Pulse` (the backup of Acer's app).
