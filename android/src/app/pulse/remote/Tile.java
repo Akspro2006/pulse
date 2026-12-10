@@ -33,15 +33,24 @@ public class Tile extends TileService {
 
     @Override
     public void onClick() {
-        if (!Laptop.paired(this) || profile < 0) {
-            onStartListening();
+        if (!Laptop.paired(this)) {
+            show(-2, "Not paired");
             return;
         }
-        final int next = (profile + 1) % 3;
-        show(next, null);
+        // read the laptop's mode first: Android may have restarted this tile since it last showed it
+        final int known = profile;
+        if (known >= 0) show((known + 1) % 3, null);
         new Thread(() -> {
-            boolean ok = Laptop.send(this, "{\"profile\":" + next + "}");
-            main.post(() -> { if (!ok) show(-2, "Not reachable"); });
+            JSONObject s = Laptop.state(this);
+            boolean ok = false;
+            int next = -1;
+            if (s != null) {
+                next = (s.optInt("profile", 1) + 1) % 3;
+                ok = Laptop.send(this, "{\"profile\":" + next + "}");
+            }
+            final boolean done = ok;
+            final int shown = next;
+            main.post(() -> { if (done) show(shown, null); else show(-2, "Not reachable"); });
         }).start();
     }
 
