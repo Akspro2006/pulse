@@ -179,9 +179,89 @@ pub fn keyboard_from_table(product: &str) -> Option<Keyboard> {
     None
 }
 
+/// The model, e.g. "Nitro AN515-58". Read from the firmware's own SMBIOS table first: the
+/// registry copy (HKLM\HARDWARE\DESCRIPTION\System\BIOS) can be changed by other software,
+/// e.g. tools that make PredatorSense run on a Nitro, and then shows a code that isn't a model.
 fn product_name() -> String {
     let bios = "HARDWARE\\DESCRIPTION\\System\\BIOS";
-    reg_str(HKEY_LOCAL_MACHINE, bios, "SystemProductName").unwrap_or_else(|| "Acer laptop".into())
+    let firmware = smbios_product().filter(|p| !p.trim().is_empty());
+    let registry = reg_str(HKEY_LOCAL_MACHINE, bios, "SystemProductName").filter(|p| !p.trim().is_empty());
+    if let (Some(f), Some(r)) = (&firmware, &registry) {
+        if f.trim() != r.trim() {
+            crate::log(&format!("model: firmware says {f:?}, registry says {r:?}"));
+        }
+    }
+    [firmware.clone(), registry.clone()]
+        .into_iter()
+        .flatten()
+        .find(|p| looks_like_acer_model(p))
+        .or(firmware)
+        .or(registry)
+        .map(|p| p.trim().to_string())
+        .unwrap_or_else(|| "Acer laptop".into())
+}
+
+/// "Nitro AN515-58", "Predator PHN16-71", "ANV15-51", "AL15G-52": a line prefix, digits, a dash.
+pub fn looks_like_acer_model(p: &str) -> bool {
+    let u = p.to_uppercase();
+    let words: Vec<&str> = u.split(|c: char| c.is_whitespace()).collect();
+    words.iter().any(|w| {
+        let Some((head, tail)) = w.split_once('-') else { return false };
+        let letters: String = head.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+        let digits = &head[letters.len()..];
+        ["AN", "ANV", "PH", "PHN", "PT", "PTX", "NL", "AL", "AG"].contains(&letters.as_str())
+            && !digits.is_empty()
+            && digits.chars().all(|c| c.is_ascii_alphanumeric())
+            && tail.chars().next().is_some_and(|c| c.is_ascii_digit())
+    })
+}
+
+/// SMBIOS "System Information" (type 1) product name, straight from the firmware.
+fn smbios_product() -> Option<String> {
+    use windows::Win32::System::SystemInformation::{GetSystemFirmwareTable, RSMB};
+    let n = unsafe { GetSystemFirmwareTable(RSMB, 0, None) } as usize;
+    if n < 8 {
+        return None;
+    }
+    let mut buf = vec![0u8; n];
+    if unsafe { GetSystemFirmwareTable(RSMB, 0, Some(&mut buf)) } as usize != n {
+        return None;
+    }
+    // RawSMBIOSData: 4 bytes of version, a u32 length, then the structures
+    let len = u32::from_le_bytes(buf[4..8].try_into().ok()?) as usize;
+    let table = buf.get(8..8 + len.min(n - 8))?;
+    let mut i = 0;
+    while i + 4 <= table.len() {
+        let (kind, hlen) = (table[i], table[i + 1] as usize);
+        if hlen < 4 || i + hlen > table.len() {
+            return None;
+        }
+        // the strings follow the formatted part, each ending in 0; the set ends in 0 0
+        // (just 0 0 when there are none)
+        let start = i + hlen;
+        let mut end = start;
+        while end + 1 < table.len() && !(table[end] == 0 && table[end + 1] == 0) {
+            end += 1;
+        }
+        if end + 1 >= table.len() {
+            return None;
+        }
+        let strings: Vec<String> = table[start..end]
+            .split(|b| *b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .collect();
+        let j = end + 2;
+        if kind == 1 && hlen > 5 {
+            let idx = table[i + 5] as usize;
+            return idx.checked_sub(1).and_then(|k| strings.get(k).cloned());
+        }
+        if kind == 127 {
+            return None;
+        }
+        i = j;
+    }
+    None
 }
 
 fn friendly(product: &str, family: Family) -> String {
@@ -255,5 +335,26 @@ fn detect(acer: Option<&Acer>) -> Machine {
         profiles,
         turbo,
         acer_app,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn acer_model_names() {
+        for good in ["Nitro AN515-58", "Predator PHN16-71", "Nitro ANV15-51", "AL15G-52", "Predator PH315-54", "Predator PTX17-71"] {
+            assert!(looks_like_acer_model(good), "{good}");
+        }
+        for bad in ["N9JX1", "To be filled by O.E.M.", "Acer laptop", "", "Nitro 5"] {
+            assert!(!looks_like_acer_model(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn firmware_model() {
+        // prints what this machine's firmware reports (cargo test -- --nocapture)
+        println!("SMBIOS product: {:?}, chosen: {:?}", smbios_product(), product_name());
     }
 }
