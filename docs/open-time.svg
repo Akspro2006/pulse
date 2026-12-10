@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="808" height="254" viewBox="0 0 808 254" font-family="Segoe UI, system-ui, sans-serif" role="img">
+<style>
+.t1{font-size:15px;font-weight:600;fill:#191919} .t1s{font-size:13.5px;fill:#191919} .t2{font-size:12.5px;fill:#666666} .v{font-size:12.5px;fill:#191919}
+.s0{fill:#00b894} .s1{fill:#f47230} .s2{fill:#257de0} .axis{stroke:#c9c9c9;stroke-width:1} .bg{fill:#ffffff;stroke:#d8dee4}
+@media (prefers-color-scheme: dark) {
+.t1,.t1s,.v{fill:#efefef} .t2{fill:#9c9c9c} .s0{fill:#00a888} .s1{fill:#e76624} .s2{fill:#338ced} .axis{stroke:#444444} .bg{fill:#0d1117;stroke:#30363d}
+}
+</style>
+<rect class="bg" x="0.5" y="0.5" width="807" height="253" rx="10"/>
+<g transform="translate(24,14)">
+<g transform="translate(0,16)"><rect class="s0" x="0" y="0" width="12" height="12" rx="2"/><text class="t2" x="18" y="11">NitroSense</text><rect class="s2" x="114.0" y="0" width="12" height="12" rx="2"/><text class="t2" x="132.0" y="11">Pulse 1.6</text></g>
+<text class="t1" x="0" y="54">Opening the app</text>
+<text class="t2" x="0" y="72">seconds until the window is on screen</text>
+<text class="t1s" x="0" y="112">First open</text>
+<path class="s0" d="M210 90 h435.5 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-435.5 z"><title>First open, NitroSense: 11.7 s</title></path>
+<text class="v" x="657.5" y="103">11.7 s</text>
+<path class="s2" d="M210 108 h1.6 a1.5750000000000002 1.5750000000000002 0 0 1 1.5750000000000002 1.5750000000000002 v12.85 a1.5750000000000002 1.5750000000000002 0 0 1 -1.5750000000000002 1.5750000000000002 h-1.6 z"><title>First open, Pulse 1.6: 0.08 s</title></path>
+<text class="v" x="221.2" y="121">0.08 s</text>
+<text class="t1s" x="0" y="162">Opened again</text>
+<path class="s0" d="M210 140 h240.1 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-240.1 z"><title>Opened again, NitroSense: 6.5 s</title></path>
+<text class="v" x="462.1" y="153">6.5 s</text>
+<path class="s2" d="M210 158 h1.6 a1.6499999999999997 1.6499999999999997 0 0 1 1.6499999999999997 1.6499999999999997 v12.700000000000001 a1.6499999999999997 1.6499999999999997 0 0 1 -1.6499999999999997 1.6499999999999997 h-1.6 z"><title>Opened again, Pulse 1.6: 0.09 s</title></path>
+<text class="v" x="221.3" y="171">0.09 s</text>
+<line class="axis" x1="210" x2="210" y1="86" y2="178"/>
+<text class="t2" x="0" y="218">Time from asking for the app to its window on screen. NitroSense opened from the Start menu; Pulse by the same signal its key sends.</text>
+</g>
+</svg>

@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 
 mod acpi;
+mod appinfo;
 mod actions;
 mod audio;
 mod core;
@@ -23,6 +24,8 @@ mod settings;
 mod setup;
 mod stats;
 mod sys;
+#[cfg(windows)]
+mod uninstall;
 
 use crate::core::{Cmd, Shared, Telemetry};
 use crate::hw::{FanMode, Profile};
@@ -656,14 +659,27 @@ fn rules_model(st: &Settings) -> ModelRc<Rule> {
     ModelRc::new(VecModel::from(
         st.app_rules
             .iter()
-            .map(|r| Rule { exe: r.exe.clone().into(), profile: r.profile as i32, fan: r.fan as i32, effect: r.effect as i32, preset: r.preset.clone().into() })
+            .map(|r| {
+                appinfo::remember(&r.exe, &r.path);
+                Rule {
+                    exe: r.exe.clone().into(),
+                    name: appinfo::name(&r.exe).into(),
+                    icon: appinfo::slint_icon(&r.exe),
+                    profile: r.profile as i32,
+                    fan: r.fan as i32,
+                    effect: r.effect as i32,
+                    preset: r.preset.clone().into(),
+                }
+            })
             .collect::<Vec<_>>(),
     ))
 }
 
 fn push_recent(a: &App) {
     if let Some(ui) = &a.ui {
-        ui.global::<S>().set_recent_apps(ModelRc::new(VecModel::from(a.recent.iter().map(|r| SharedString::from(r.as_str())).collect::<Vec<_>>())));
+        let apps: Vec<AppItem> =
+            a.recent.iter().map(|r| AppItem { exe: r.as_str().into(), name: appinfo::name(r).into(), icon: appinfo::slint_icon(r) }).collect();
+        ui.global::<S>().set_recent_apps(ModelRc::new(VecModel::from(apps)));
     }
 }
 
@@ -945,6 +961,16 @@ fn hwnd_of(ui: &AppWindow) -> Option<windows::Win32::Foundation::HWND> {
 }
 
 #[cfg(windows)]
+fn guard_frame(ui: &AppWindow) {
+    if let Some(hwnd) = hwnd_of(ui) {
+        unsafe {
+            let _ = windows::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(frame_proc), 1, 0);
+        }
+        FULL_REPAINT.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[cfg(windows)]
 fn style_window(ui: &AppWindow) {
     use windows::Win32::Graphics::Dwm::*;
     // DWM won't round a frameless window here and a see-through window costs twice the GPU
@@ -969,9 +995,14 @@ fn style_window(ui: &AppWindow) {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
             // same id each time, so calling this again doesn't stack handlers
             let _ = windows::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(frame_proc), 1, 0);
+            FULL_REPAINT.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 }
+
+/// Set when Windows may have painted over the window. The renderer only redraws what
+/// changed, so the next animation tick redraws everything.
+static FULL_REPAINT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The window keeps a caption style (for snapping and the minimise animation) with no caption
 /// area. With a window region, Windows treats it as a classic window and would paint the old
@@ -992,8 +1023,26 @@ unsafe extern "system" fn frame_proc(
     unsafe {
         match msg {
             // -1: change the active state without repainting the frame
-            WM_NCACTIVATE => DefSubclassProc(hwnd, msg, wp, LPARAM(-1)),
+            WM_NCACTIVATE => {
+                FULL_REPAINT.store(true, std::sync::atomic::Ordering::Relaxed);
+                DefSubclassProc(hwnd, msg, wp, LPARAM(-1))
+            }
             WM_NCPAINT => LRESULT(0),
+            // the NitroSense key reaching Pulse's own window instead of the keyboard hook
+            WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP if wp.0 == 0xFF || ((lp.0 as usize >> 16) & 0xFF) as u32 == crate::keys::LAUNCH_SCAN.load(std::sync::atomic::Ordering::Relaxed) => {
+                let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+                if down && wp.0 as u32 == crate::keys::LAUNCH_VK.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = slint::invoke_from_event_loop(launch_pressed);
+                }
+                LRESULT(0)
+            }
+            // undocumented "draw caption / frame" messages that classic windows get on
+            // activation and restore (from the taskbar): never draw the old title bar
+            0x00AE | 0x00AF => LRESULT(0),
+            WM_ACTIVATE | WM_SHOWWINDOW | WM_SIZE | WM_SYSCOMMAND => {
+                FULL_REPAINT.store(true, std::sync::atomic::Ordering::Relaxed);
+                DefSubclassProc(hwnd, msg, wp, lp)
+            }
             WM_SETTEXT | WM_SETICON => {
                 // the default handler paints the caption while the window is visible
                 let style = GetWindowLongW(hwnd, GWL_STYLE);
@@ -1037,6 +1086,37 @@ fn keep_on_screen(hwnd: windows::Win32::Foundation::HWND) {
 fn style_window(_ui: &AppWindow) {}
 
 #[cfg(not(windows))]
+fn guard_frame(_ui: &AppWindow) {}
+
+/// Linux: winit's focus_window is all a program may do; the window manager decides.
+#[cfg(not(windows))]
+fn bring_to_front(_ui: &AppWindow) {}
+
+#[cfg(windows)]
+fn bring_to_front(ui: &AppWindow) {
+    if let Some(h) = hwnd_of(ui) {
+        force_foreground(h);
+    }
+}
+
+/// Another app's window lies over Pulse's. Linux can't tell: taken as covered unless Pulse
+/// has the focus.
+#[cfg(not(windows))]
+fn covered(ui: &AppWindow) -> bool {
+    !is_foreground(ui)
+}
+
+#[cfg(windows)]
+fn covered(ui: &AppWindow) -> bool {
+    hwnd_of(ui).map(covered_by_other_app).unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn nothing_in_front() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
 fn is_foreground(ui: &AppWindow) -> bool {
     ui.window().with_winit_window(|w| w.has_focus()).unwrap_or(false)
 }
@@ -1054,6 +1134,8 @@ fn open_window(a: &mut App) {
             w.set_minimized(false);
             w.focus_window();
         });
+        bring_to_front(ui);
+        FULL_REPAINT.store(true, std::sync::atomic::Ordering::Relaxed);
         return;
     }
     let ui = AppWindow::new().expect("create window");
@@ -1071,6 +1153,11 @@ fn open_window(a: &mut App) {
     let m = model::get();
     s.set_model_name(m.name.clone().into());
     s.set_kb_kind(m.keyboard.ui());
+    // one-colour keyboards: red on the 2018-19 Nitro 5, white on the rest
+    if m.keyboard == model::Keyboard::SingleColour {
+        let red = m.family == model::Family::Nitro;
+        s.set_kb_tint(if red { slint::Color::from_rgb_u8(255, 48, 48) } else { slint::Color::from_rgb_u8(238, 243, 255) });
+    }
     s.set_has_profiles(m.profiles);
     s.set_acer_app(m.acer_app.into());
     set_platform(&s);
@@ -1087,9 +1174,11 @@ fn open_window(a: &mut App) {
         slint::CloseRequestResponse::KeepWindowShown
     });
     let _ = ui.show();
-    // the native window only exists once the event loop has run, so style it a moment later
-    // (and again in case the first frame came late)
-    for ms in [30u64, 250, 900] {
+    // guard the frame at once if the native window exists already, so Windows never gets
+    // to paint its title bar; the window is styled fully a moment later (and again in case
+    // the first frame came late)
+    guard_frame(&ui);
+    for ms in [0u64, 30, 250, 900] {
         let w = ui.as_weak();
         Timer::single_shot(Duration::from_millis(ms), move || {
             if let Some(ui) = w.upgrade() {
@@ -1098,10 +1187,23 @@ fn open_window(a: &mut App) {
         });
     }
     ui.window().with_winit_window(|w| w.focus_window());
+    // take focus once the native window exists (a key press doesn't give it to us)
+    for ms in [0u64, 60] {
+        let w = ui.as_weak();
+        Timer::single_shot(Duration::from_millis(ms), move || {
+            if let Some(ui) = w.upgrade() {
+                bring_to_front(&ui);
+            }
+        });
+    }
     a.anim_last = Instant::now();
     a.anim.start(TimerMode::Repeated, Duration::from_millis(33), || {
         with_app(|a| {
             let Some(ui) = &a.ui else { return };
+            if FULL_REPAINT.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                let s = ui.global::<S>();
+                s.set_repaint(!s.get_repaint());
+            }
             // nothing to draw while minimised; 2 fps while another window is in front
             if ui.window().with_winit_window(|w| w.is_minimized().unwrap_or(false)).unwrap_or(false) {
                 return;
@@ -1175,11 +1277,141 @@ fn trim_memory() {
     }
 }
 
+/// The NitroSense key: closes Pulse when it's open with no other app in front of it
+/// (it may not have focus: Windows doesn't always give it to a window opened by the key),
+/// otherwise opens it or brings it to the front.
 fn toggle_window() {
     with_app(|a| {
-        let fg = a.ui.as_ref().map(is_foreground).unwrap_or(false);
-        if fg { close_window(a) } else { open_window(a) }
+        let state = a.ui.as_ref().map(|ui| {
+            let minimized = ui.window().with_winit_window(|w| w.is_minimized().unwrap_or(false)).unwrap_or(false);
+            let covered = covered(ui);
+            (minimized, is_foreground(ui), nothing_in_front(), covered)
+        });
+        // open and on screen: close it, whichever app has the keyboard focus
+        let showing = matches!(state, Some((false, fg, empty, covered)) if fg || empty || !covered);
+        if showing { close_window(a) } else { open_window(a) }
     });
+}
+
+/// The NitroSense key reports only that it was pressed, never released (as on Linux, where
+/// Acer laptops need the kernel's "force release" for it). Windows then takes it as held
+/// down and doesn't report the next press while Pulse is in front, so Pulse sends the
+/// release itself right after the press.
+#[cfg(windows)]
+fn release_key(vk: u32, scan: u32, extended: bool) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let mut flags = KEYEVENTF_KEYUP | KEYEVENTF_SCANCODE;
+    if extended {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    let up = INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk as u16), wScan: scan as u16, dwFlags: flags, ..Default::default() } },
+    };
+    let sent = unsafe { SendInput(&[up], std::mem::size_of::<INPUT>() as i32) };
+    let _ = sent;
+}
+
+/// True when a window of another app lies over part of Pulse's window.
+#[cfg(windows)]
+fn covered_by_other_app(hwnd: windows::Win32::Foundation::HWND) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        let mut mine = RECT::default();
+        if GetWindowRect(hwnd, &mut mine).is_err() {
+            return false;
+        }
+        let mut h = GetWindow(hwnd, GW_HWNDPREV).unwrap_or_default();
+        while !h.is_invalid() {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+            let mut r = RECT::default();
+            let solid = IsWindowVisible(h).as_bool()
+                && !IsIconic(h).as_bool()
+                && cloaked == 0
+                && ex & WS_EX_TRANSPARENT.0 == 0
+                && pid != std::process::id()
+                && GetWindowRect(h, &mut r).is_ok();
+            if solid && r.left < mine.right && mine.left < r.right && r.top < mine.bottom && mine.top < r.bottom {
+                // a screen-sized see-through layer (game overlays, the taskbar's) isn't covering
+                let layered = ex & WS_EX_LAYERED.0 != 0 && ex & WS_EX_NOACTIVATE.0 != 0;
+                let shell = nothing_in_front_class(h);
+                if !layered && !shell {
+                    return true;
+                }
+            }
+            h = GetWindow(h, GW_HWNDPREV).unwrap_or_default();
+        }
+        false
+    }
+}
+
+#[cfg(windows)]
+fn nothing_in_front_class(h: windows::Win32::Foundation::HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut buf) } as usize;
+    matches!(String::from_utf16_lossy(&buf[..n]).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Progman" | "WorkerW")
+}
+
+/// True when the active window is Pulse's own (window, overlay), the desktop or the taskbar.
+#[cfg(windows)]
+fn nothing_in_front() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let h = GetForegroundWindow();
+        if h.is_invalid() {
+            return true;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        pid == std::process::id() || nothing_in_front_class(h)
+    }
+}
+
+/// Makes the window the active one even when the request came from a key Windows didn't
+/// deliver to Pulse (a background process may not take focus on its own).
+#[cfg(windows)]
+fn force_foreground(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::WindowsAndMessaging::{BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow, ShowWindow, SW_SHOW};
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg == hwnd {
+            return;
+        }
+        let me = GetCurrentThreadId();
+        let other = if fg.is_invalid() { 0 } else { GetWindowThreadProcessId(fg, None) };
+        let attached = other != 0 && other != me && AttachThreadInput(other, me, true).as_bool();
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        if attached {
+            let _ = AttachThreadInput(other, me, false);
+        }
+        if GetForegroundWindow() != hwnd {
+            // Windows lets the process that got the last input take the front: send an
+            // unassigned key code (0x0E, no app acts on it) and try again
+            use windows::Win32::UI::Input::KeyboardAndMouse::*;
+            let key = |up: bool| INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(0x0E),
+                        dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                        ..Default::default()
+                    },
+                },
+            };
+            SendInput(&[key(false), key(true)], std::mem::size_of::<INPUT>() as i32);
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
 }
 
 fn apply_lighting_from_ui(a: &mut App) {
@@ -1483,7 +1715,7 @@ fn wire(ui: &AppWindow) {
             let exe = exe.to_string();
             a.edit(|st| {
                 if !st.app_rules.iter().any(|r| r.exe == exe) {
-                    st.app_rules.push(AppRule { exe: exe.clone(), ..Default::default() });
+                    st.app_rules.push(AppRule { exe: exe.clone(), path: appinfo::path_of(&exe).unwrap_or_default(), ..Default::default() });
                 }
             });
             rules_edited(a);
@@ -1776,38 +2008,11 @@ fn single_instance() -> bool {
 /// "pulse.exe --uninstall" (Settings > Apps): removes Pulse and brings Acer's app back as it was.
 #[cfg(windows)]
 fn uninstall() {
-    use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNO, MessageBoxW};
     if !sys::is_elevated() {
         sys::relaunch_elevated("--uninstall");
         return;
     }
-    model::init(None);
-    let app = model::get().acer_app;
-    let ask = format!(
-        "Remove Pulse from this laptop?\n\n{app} is switched back on, set up the way it was before Pulse. Your Pulse settings stay in case you install it again."
-    );
-    let yes = unsafe { MessageBoxW(None, &windows::core::HSTRING::from(ask), windows::core::w!("Uninstall Pulse"), MB_YESNO | MB_ICONQUESTION) };
-    if yes != IDYES {
-        return;
-    }
-    close_other_pulses(true);
-    sys::restore_nitrosense();
-    sys::remove_task();
-    sys::remove_firewall_rule();
-    sys::remove_start_menu_entry();
-    sys::unregister_uninstall();
-    sys::remove_program_data();
-    log("uninstalled");
-    let done = format!("Pulse is removed.\n\n{app} starts again at your next sign-in, or when you press its key.");
-    unsafe {
-        MessageBoxW(None, &windows::core::HSTRING::from(done), windows::core::w!("Uninstall Pulse"), MB_OK | MB_ICONINFORMATION);
-    }
-    // the folder (with this exe) goes once this process has ended
-    if let Some(dir) = sys::installed_exe().parent() {
-        use std::os::windows::process::CommandExt;
-        let cmd = format!("ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{}\"", dir.display());
-        let _ = std::process::Command::new("cmd").args(["/c", &cmd]).creation_flags(0x0800_0000 | 0x0000_0008).spawn();
-    }
+    uninstall::run(false);
 }
 
 /// Linux: Pulse is removed with packaging/linux/uninstall.sh (or the package manager).
@@ -1896,6 +2101,12 @@ notification events at: {}
     // dev: "--setup-preview" shows the setup window and walks through its steps without changing anything
     let setup_preview = std::env::args().any(|a| a == "--setup-preview");
     let dev_snapshot = std::env::args().any(|a| a == "--snapshot") || setup_preview;
+    // dev: "--uninstall-preview" shows the uninstall window and walks through it without changing anything
+    #[cfg(windows)]
+    if std::env::args().any(|a| a == "--uninstall-preview") {
+        uninstall::run(true);
+        return;
+    }
     if std::env::args().any(|a| a == "--uninstall") {
         uninstall();
         return;
@@ -1989,7 +2200,7 @@ notification events at: {}
     let _ = (setup, setup_preview);
     // the NitroSense / PredatorSense key arrives as a firmware event (see hw::enable_hotkeys),
     // so no keyboard key is bound to it by default
-    let (settings, existed) = Settings::load();
+    let (mut settings, existed) = Settings::load();
     // a snapshot without admin rights shows sample data only: no "access denied" line
     let (acer, hw_error) = match hw::Acer::open() {
         Ok(a) => {
@@ -2007,7 +2218,11 @@ notification events at: {}
         }
     };
     let hw_ok = hw_error.is_none();
-    model::init(acer.as_ref());
+    let machine = model::init(acer.as_ref());
+    // a one-colour keyboard has only Static and Breathing
+    if machine.keyboard == model::Keyboard::SingleColour && !matches!(settings.lighting.effect, Effect::Static | Effect::Breathing) {
+        settings.lighting.effect = Effect::Static;
+    }
     keys::LAUNCH_VK.store(settings.launch_vk, std::sync::atomic::Ordering::Relaxed);
     keys::LAUNCH_SCAN.store(settings.launch_scan, std::sync::atomic::Ordering::Relaxed);
     keys::LAUNCH_BLOCK.store(settings.launch_block, std::sync::atomic::Ordering::Relaxed);
@@ -2022,6 +2237,10 @@ notification events at: {}
         while let Ok(ev) = krx.recv() {
             let _ = slint::invoke_from_event_loop(move || match ev {
                 keys::KeyEvent::Launch => launch_pressed(),
+                #[cfg(windows)]
+                keys::KeyEvent::Release(vk, scan, extended) => release_key(vk, scan, extended),
+                #[cfg(not(windows))]
+                keys::KeyEvent::Release(..) => {}
                 keys::KeyEvent::Overlay => {
                     with_app(toggle_overlay);
                 }
@@ -2249,7 +2468,20 @@ fn snapshot_mode(dir: std::path::PathBuf) {
         t.effective_profile = Profile::Balanced;
         a.last = t;
         a.angles = (20.0, 60.0);
-        a.recent = vec!["obs64.exe".into(), "spotify.exe".into()];
+        // apps every Windows has, so the demo shows real names and icons
+        #[cfg(windows)]
+        {
+            let sys = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+            appinfo::remember("notepad.exe", &format!(r"{sys}\System32\notepad.exe"));
+            appinfo::remember("mspaint.exe", &format!(r"{sys}\System32\mspaint.exe"));
+            appinfo::remember("msedge.exe", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe");
+            a.recent = vec!["msedge.exe".into(), "notepad.exe".into()];
+        }
+        // Linux: names and icons come from the .desktop entries of whatever is installed
+        #[cfg(not(windows))]
+        {
+            a.recent = vec!["firefox".into(), "steam".into()];
+        }
         if let Some(v) = std::env::var_os("PULSE_OVERLAY_ONLY") {
             show_overlay(a);
             // "PULSE_OVERLAY_ONLY=path.bmp": also render the overlay to an image
@@ -2272,9 +2504,9 @@ fn snapshot_mode(dir: std::path::PathBuf) {
         if let Some(ui) = &a.ui {
             let sample = Settings {
                 app_rules: vec![
-                    AppRule { exe: "valorant.exe".into(), profile: 2, fan: 1, effect: 6, preset: String::new() },
-                    AppRule { exe: "cyberpunk2077.exe".into(), profile: 2, fan: 3, effect: -1, preset: "Night".into() },
-                    AppRule { exe: "vlc.exe".into(), profile: 0, fan: -1, effect: 8, preset: String::new() },
+                    AppRule { exe: "valorant.exe".into(), profile: 2, fan: 1, effect: 6, preset: String::new(), path: String::new() },
+                    AppRule { exe: "cyberpunk2077.exe".into(), profile: 2, fan: 3, effect: -1, preset: "Night".into(), path: String::new() },
+                    AppRule { exe: "vlc.exe".into(), profile: 0, fan: -1, effect: 8, preset: String::new(), path: String::new() },
                 ],
                 ..Default::default()
             };

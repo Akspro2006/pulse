@@ -4,9 +4,9 @@
 
 Pulse replaces NitroSense, PredatorSense and AcerSense with one small, fast Windows app. It opens
 with the laptop's NitroSense key, runs as administrator without a permission prompt every time,
-and waits in the tray using about 6 MB of memory. On top of what Acer's apps do, it adds fan
-curves, keyboard lighting that follows your screen, music or temperatures, game profiles with an
-fps overlay, and a phone remote.
+and opens in under a tenth of a second (NitroSense takes 6 to 12). On top of what Acer's apps do,
+it adds fan curves, keyboard lighting that follows your screen, music or temperatures, game
+profiles with an fps overlay, and a phone remote.
 
 ![Pulse on a Nitro 5](docs/pulse-cooling.png)
 
@@ -22,6 +22,7 @@ fps overlay, and a phone remote.
 ## Contents
 
 - [Highlights](#highlights)
+- [Pulse and NitroSense compared](#pulse-and-nitrosense-compared)
 - [Install](#install)
 - [Using Pulse](#using-pulse)
 - [Features](#features)
@@ -35,6 +36,7 @@ fps overlay, and a phone remote.
 - [Roadmap](#roadmap)
 - [Build from source](#build-from-source)
 - [Contributing](#contributing)
+- [License](#license)
 
 ---
 
@@ -50,7 +52,8 @@ fps overlay, and a phone remote.
 | **Lighting Acer doesn't have** | Screen glow, Audio, Thermal, Album art, notification flash, presets |
 | **Games** | Per-game profiles, fps and 1 % low (DirectX, Vulkan, OpenGL), in-game overlay, game boost, session reports |
 | **Phone remote** | Everything from your phone on the same Wi-Fi, plus an Android app with notifications |
-| **Light** | 6 MB in the tray, 42 MB with the window open, a sensor read in 0.6 ms |
+| **Fast** | Window on screen in 0.08 s (NitroSense: 6.5 s, 11.7 s the first time) |
+| **Light** | 76 MB with the window open (NitroSense: 184 MB), 0.4 % CPU (NitroSense: 4.4 %) |
 | **One file** | `Pulse-Setup.exe` is the installer and the app; no runtimes to install |
 
 <table>
@@ -63,6 +66,80 @@ fps overlay, and a phone remote.
 <td><img src="docs/pulse-automate.png" alt="Game profiles"></td>
 </tr>
 </table>
+
+---
+
+## Pulse and NitroSense compared
+
+Everything NitroSense does, and what Pulse does. PredatorSense and AcerSense cover the same
+ground on their laptops.
+
+| Feature | NitroSense | Pulse |
+|---|---|---|
+| **Cooling** | | |
+| Fan modes Auto, Max, Custom | ✅ | ✅ |
+| CPU and GPU fan speed sliders | ✅ | ✅ |
+| Fan curves (speed follows temperature) | ❌ | ✅ |
+| Safety guard (full fans at 90°) | ❌ | ✅ |
+| Live fan rpm | ✅ | ✅ |
+| **Power** | | |
+| Quiet, Balanced, Performance | ✅ | ✅ |
+| Shows the mode actually running (Performance held back on battery) | ✅ | ✅ |
+| Windows power mode follows | ❌ | ✅ |
+| CPU and GPU clocks | ✅ | ✅ |
+| **Monitoring** | | |
+| CPU and GPU temperature and load | ✅ | ✅ |
+| History graphs with lowest and highest | ✅ | ✅ |
+| Battery, memory, case temperature | ❌ | ✅ |
+| Live cut-away of the laptop (fans, heat pipes, chips, keyboard) | ❌ | ✅ |
+| **Keyboard lighting** | | |
+| Static 4 zones, on / off per zone | ✅ | ✅ |
+| Breathing, Neon, Wave, Shifting, Zoom | ✅ | ✅ |
+| Speed, direction, brightness | ✅ | ✅ |
+| Basic colours, recent colours, colour mixer | ✅ | ✅ |
+| One-colour keyboards (brightness, Static, Breathing) | ✅ | ✅ |
+| Per-key keyboards | ✅ (PredatorSense) | As 4 zones for now ([roadmap](#roadmap)) |
+| Screen glow, Audio, Thermal, Album art | ❌ | ✅ |
+| Lighting presets, notification flash | ❌ | ✅ |
+| Backlight off after 30 s idle | ✅ | ✅ |
+| **Settings** | | |
+| Windows and Menu keys off | ✅ | ✅ |
+| Sticky Keys shortcut off | ✅ | ✅ |
+| °C or °F | ✅ | ✅ |
+| Shortcut to the audio app | ✅ | ✅ |
+| **The app** | | |
+| Opens with the NitroSense key | ✅ | ✅ (or a key you teach it) |
+| Time to open | 6.5 to 11.7 s | 0.08 s |
+| Memory with the window open | 184 MB | 76 MB |
+| CPU with the window open | 4.4 % | 0.41 % |
+| Memory with the window closed | 13 MB (service only) | 41 MB with Screen glow running |
+| Runs as administrator with no prompt | ✅ (service) | ✅ (scheduled task) |
+
+Measured on a Nitro 5 AN515-58; see [Performance](#performance).
+
+### Only in Pulse
+
+| Feature | What it does |
+|---|---|
+| **Fan curves** | Five points of temperature against speed per fan, dragged with the mouse or a finger |
+| **Safety guard** | In Custom and Curve, full fans at 90° until back below 75° |
+| **Screen glow** | Keys follow the colours on screen, zone by zone |
+| **Audio lighting** | Spectrum or pulse with beat detection, or album colours |
+| **Thermal lighting** | Ice blue to magma with temperature, breathing faster under load |
+| **Album art lighting** | Colours from the cover of what's playing |
+| **Lighting presets** | Save and apply lighting by name; game profiles can use them |
+| **Notification flash** | Keys pulse on chat and Windows notifications |
+| **Game profiles** | Power, fans and lighting switch while a game is in front, shown with the game's own name and icon |
+| **fps and 1 % low** | DirectX 9 to 12, Vulkan and OpenGL |
+| **In-game overlay** | Click-through, never steals focus: mode, fps, temperatures, loads, fans |
+| **Game boost** | Closes background apps you pick, the polite way, and reports the memory freed |
+| **Session reports and weekly summary** | Length, peak and average temperatures, fps, time above 85° |
+| **Cooling health** | Notices when the fans need cleaning |
+| **Temperature alert** | Keyboard flashes red, the overlay shows why |
+| **Windows power mode sync** | Windows' own power mode follows the Acer mode |
+| **Phone remote and Android app** | Everything from the phone, plus media keys, lock, sleep, shut down, a second-screen view and alerts |
+| **Teach the key** | Use another key to open Pulse |
+| **Reversible install** | Acer's app switched off, and restored exactly on uninstall |
 
 ---
 
@@ -88,7 +165,11 @@ Windows 10 or 11 (64-bit), an administrator account for the one-time install.
 </table>
 
 > **"Windows protected your PC"?** Windows SmartScreen shows this for apps that aren't signed
-> with a paid code-signing certificate. Click **More info**, then **Run anyway**.
+> with a code-signing certificate. Click **More info**, then **Run anyway**.
+
+**Code signing:** Windows releases will be signed through the [SignPath Foundation](https://signpath.org/)
+(free code signing for open-source projects; application in progress). Signed setups are built
+by GitHub Actions from this repository only. See the [code signing policy](CODE_SIGNING_POLICY.md).
 
 ### What setup does
 
@@ -99,6 +180,7 @@ Windows 10 or 11 (64-bit), an administrator account for the one-time install.
 | Switches off Acer's app | Saves how it was set up to `C:\ProgramData\Pulse\acer-app-backup.json`, then sets the Predator Service (`PSSvc`) and any other `Acer\*Sense*` service to Disabled, stops them, turns off the NitroSense / PredatorSense / AcerSense sign-in tasks and closes the app. **Nothing is deleted** |
 | Start-up task | Creates the scheduled task **Pulse Control Center**: runs Pulse as administrator, at sign-in if you chose that, and whenever you open Pulse |
 | Settings > Apps | Adds Pulse to the installed apps list, with an Uninstall button |
+| Firewall | Allows the phone remote's port from your home network (Private networks only) and blocks Pulse on Public networks, so Windows never asks "Allow access?" |
 | Starts Pulse | In the tray |
 
 ### Why there's no UAC prompt after install
@@ -125,14 +207,26 @@ earlier choices, and replaces the running copy.
 
 ### Uninstall
 
-**Settings > Apps > Installed apps > Pulse > Uninstall** (Windows asks for permission once). This:
+**Settings > Apps > Installed apps > Pulse > Uninstall** (Windows asks for permission once).
+The uninstaller looks like the setup: choose whether to **keep your Pulse settings** and whether to
+**restart when done**, then watch each step.
 
-- closes Pulse and removes its task, firewall rule, Start menu entry, Settings > Apps entry and the `C:\Program Files\Pulse` folder
+<table>
+<tr>
+<td><img src="docs/uninstall-confirm.png" alt="Uninstall: confirm"></td>
+<td><img src="docs/uninstall-removing.png" alt="Uninstall: removing"></td>
+<td><img src="docs/uninstall-done.png" alt="Uninstall: done"></td>
+</tr>
+</table>
+
+It:
+
+- closes Pulse and removes its task, firewall rules, Start menu entry, Settings > Apps entry and the `C:\Program Files\Pulse` folder
 - switches NitroSense / PredatorSense / AcerSense back on **exactly as it was**, from the saved
   backup: each service's start type (including delayed start), whether it was running, and which sign-in tasks were on
-- keeps your Pulse settings in `%APPDATA%\Pulse` in case you install again; delete that folder to remove them too
-
-Acer's app runs again at your next sign-in, or when you press its key.
+- keeps your Pulse settings in `%APPDATA%\Pulse` in case you install again, unless you switch **Keep my Pulse settings** off
+- restarts the laptop 15 seconds after it's done, so Acer's app and its key work again. **Not now**
+  stops the countdown; Acer's app then starts at your next sign-in.
 
 **Switching Acer's app back on without uninstalling:** Settings > **Replace NitroSense** off.
 
@@ -230,9 +324,18 @@ power modes of the laptop it's on, and shows only what that laptop has.
 | Nitro V, Nitro Lite | ANV14, ANV15, ANV16, ANV17, NL16 | one colour (some 4-zone) | Expected |
 | Predator Helios 300 / 500 | PH315-51 to 55, PH317, PH517 | 4-zone RGB | Expected |
 | Predator Helios Neo | PHN14-51, PHN16-71 / 72, PHN18-71 | 4-zone RGB | Expected |
-| Predator Helios 16 / 18 | PH16-71 / 72 / 73, PH18-71 / 72 / 73 | per-key RGB (driven as 4 zones) | Expected |
+| Predator Helios 16 / 18 | PH16-71 / 72 / 73, PH18-71 / 72 / 73 | per-key RGB (set as 4 zones) | Expected |
 | Predator Triton | PT314, PT315, PT515, PT516, PT14, PTX17 | 4-zone or per-key | Expected |
 | Acer ALG | AL15G-53 | decided at start | Expected |
+
+**Keyboards.** Pulse adapts to each kind:
+
+| Keyboard | What Pulse does |
+|---|---|
+| **4-zone RGB** | Every effect, zone colours, Screen glow, Audio, Thermal, Album art |
+| **Per-key RGB** | The same, with the keys set in 4 zones (left to right). Individual keys: [roadmap](#roadmap) |
+| **One colour** (white, red or blue) | Static and Breathing with brightness; the drawn keyboard lights in that one colour; colour and zone controls are hidden |
+| **No light Pulse can control** | The Lighting tab says so; the Fn backlight keys still work |
 
 **Expected** means the same firmware interface, not yet run on that model. The full model list,
 how detection works, and **a feature-by-feature table of what's supported and what isn't yet on
@@ -272,20 +375,30 @@ version brings: **[docs/linux.md](docs/linux.md)**.
 
 ## Performance
 
-![Pulse performance](docs/performance.svg)
+NitroSense, the earlier Pulse 1.5, and Pulse 1.6, on the same laptop:
 
-| | Pulse 1.6 | Before |
-|---|---|---|
-| Memory in the tray | **6 MB** | 6 MB |
-| Memory with the window open | **42 MB** working set, 13 MB private | 176 MB, 99 MB private (GPU renderer) |
-| Extra memory for Screen glow | **+30 MB** | +49 MB |
-| CPU in the tray with Screen glow at 30 fps | **0.18 %** average | |
-| One keyboard colour update | **0.25 ms** | 30 ms (Python / WMI prototype) |
-| Reading all five sensors | **0.6 ms** | |
+![Memory and CPU: NitroSense, Pulse 1.5 and Pulse 1.6](docs/performance.svg)
 
-Measured on the Nitro 5 AN515-58 (i5-12500H, 16 GB). Why it's this light (no GPU driver in the
-process, direct firmware calls, GPU-side screen capture, filtered fps events) and how to check it
-yourself: **[docs/performance.md](docs/performance.md)**.
+How long it takes from asking for the app to its window being on screen:
+
+![Time to open: NitroSense and Pulse](docs/open-time.svg)
+
+| | NitroSense | Pulse 1.5 | Pulse 1.6 |
+|---|---|---|---|
+| Time to open the window | 11.7 s first, 6.5 s after | | **0.08 s** |
+| Memory with the window open (working set) | 184 MB | 176 MB | **76 MB** |
+| Memory with the window closed (private) | 13 MB (only its service runs) | | 41 MB with Screen glow running |
+| CPU with the window open | 4.4 % | | **0.41 %** |
+| CPU with the window closed | 0 % (app not running) | | 0.04 % |
+| One keyboard colour update | | 0.25 ms | **0.25 ms** (first prototype: 30 ms) |
+| Reading all five sensors | | 0.6 ms | **0.6 ms** |
+
+Measured on the Nitro 5 AN515-58 (i5-12500H, 16 GB). NitroSense 3.1 was opened from the Start
+menu; Pulse by the same signal its key sends. Pulse 1.5's window figure is from demo mode. With
+the window closed NitroSense quits and leaves only its service, so it uses less memory than
+Pulse there; Pulse stays running to answer the key, run fan curves and lighting effects, and most
+of its 41 MB is Screen glow's screen capture. How it was measured, why Pulse is light, and how to
+check it yourself: **[docs/performance.md](docs/performance.md)**.
 
 ---
 
@@ -348,7 +461,7 @@ administrators, and so do Windows' graphics events used for fps.
 
 - Pulse never connects to the internet. No accounts, no telemetry, no updates in the background.
 - The phone remote answers only devices on your local network that know the 128-bit pairing key.
-  Its firewall rule allows the local subnet on Private networks only, and is removed when you switch the remote off.
+  The setup adds its firewall rules, so Windows never asks: the local subnet is allowed on Private networks only, Public networks are blocked, and uninstalling removes both.
 - Screen glow reads a tiny shrunk copy of the screen on the graphics card to pick colours. Nothing is saved or sent.
 - The NitroSense key, the overlay shortcut and "Teach the key" compare key codes only. Typed keys are never recorded.
 - Everything Pulse keeps is in `%APPDATA%\Pulse` (settings, history, log) and `C:\ProgramData\Pulse` (the backup of Acer's app).
@@ -362,12 +475,12 @@ Planned or wanted, roughly in order. Details of each, with what's known about th
 - [ ] Reports from more models (see [Supported laptops](#supported-laptops))
 - [ ] Predator **Turbo** and **Eco** power modes, and the Turbo button on older Helios 300s
 - [ ] Predator **light bar and lid logo** lighting
-- [ ] **Per-key RGB** on Helios 16 / 18 and Triton 17 X
-- [ ] **Battery charge limit** (80 %)
+- [ ] **Per-key RGB** on Helios 16 / 18 and Triton 17 X (each key on its own, not just 4 zones)
+- [ ] **Linux** version (in progress)
 - [ ] CPU / GPU overclocking profiles on Predators
 - [ ] GPU mode (MUX switch)
 - [ ] USB charging when off, boot sound
-- [ ] Code-signed releases (no SmartScreen warning)
+- [ ] Code-signed releases through SignPath (no "Unknown publisher"; see [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md))
 
 ---
 
@@ -426,6 +539,13 @@ Issues and pull requests are welcome, especially:
 - Anything from the [Roadmap](#roadmap). [docs/firmware.md](docs/firmware.md) documents the firmware interface.
 
 Please don't post logs from someone else's machine, and check a log for anything personal before sharing it.
+
+## License
+
+Pulse is free software under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only):
+you may use, study, change and share it, and anything you share that is built from it must be
+under the same licence, with its source. Pulse's interface is made with
+[Slint](https://slint.dev), used under its GPL-3.0 licence.
 
 ---
 

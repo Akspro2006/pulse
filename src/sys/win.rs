@@ -350,7 +350,7 @@ fn acer_services() -> Vec<String> {
                 let sub = windows::core::HSTRING::from(svc.as_str());
                 if RegGetValueW(root, &sub, w!("ImagePath"), RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut blen)).is_ok() {
                     let path = String::from_utf16_lossy(&buf[..(blen as usize / 2).saturating_sub(1)]).to_lowercase();
-                    if path.contains(r"\acer\") && path.contains("sense") && !out.iter().any(|o| o.eq_ignore_ascii_case(&svc)) {
+                    if is_acer_app_path(&path) && !out.iter().any(|o| o.eq_ignore_ascii_case(&svc)) {
                         out.push(svc);
                     }
                 }
@@ -362,12 +362,37 @@ fn acer_services() -> Vec<String> {
     out
 }
 
+/// A service binary of NitroSense, PredatorSense or AcerSense (AcerSense lives in
+/// Program Files\Acer\XSense on some models). `path` is lowercase.
+fn is_acer_app_path(path: &str) -> bool {
+    let vendor = path.contains(r"\acer\") || path.contains("predator") || path.contains("nitro");
+    let app = path.contains("sense") || path.contains("pssvc") || path.contains("psagent");
+    vendor && app
+}
+
 /// Sign-in tasks Acer's apps use to start themselves.
 const ACER_TASKS: [&str; 4] = ["NitroSense", "PredatorSense", "AcerSense", "Acer Sense"];
-const ACER_PROCESSES: [&str; 7] = ["NitroSense.exe", "PredatorSense.exe", "AcerSense.exe", "PSLauncher.exe", "PSAgent.exe", "PSAdminAgent.exe", "AcerSenseAgent.exe"];
+const ACER_PROCESSES: [&str; 8] =
+    ["NitroSense.exe", "PredatorSense.exe", "AcerSense.exe", "XSense.exe", "PSLauncher.exe", "PSAgent.exe", "PSAdminAgent.exe", "AcerSenseAgent.exe"];
+
+/// The known task names, plus any other task whose name says NitroSense, PredatorSense
+/// or AcerSense (newer versions add their own).
+fn acer_task_names() -> Vec<String> {
+    let mut names: Vec<String> = ACER_TASKS.iter().map(|t| t.to_string()).collect();
+    for line in run("schtasks", &["/Query", "/FO", "CSV", "/NH"]).lines() {
+        let Some(name) = line.split(',').next().map(|n| n.trim_matches('"').to_string()) else { continue };
+        let l = name.to_lowercase();
+        let ours = ["nitrosense", "predatorsense", "acersense", "acer sense", "xsense"].iter().any(|k| l.contains(k));
+        let known = names.iter().any(|n| n.eq_ignore_ascii_case(&name) || format!(r"\{n}").eq_ignore_ascii_case(&name));
+        if ours && !known {
+            names.push(name);
+        }
+    }
+    names
+}
 
 pub fn nitrosense_installed() -> bool {
-    !acer_services().is_empty()
+    !acer_services().is_empty() || !acer_tasks().is_empty()
 }
 
 pub fn nitrosense_disabled() -> bool {
@@ -376,13 +401,18 @@ pub fn nitrosense_disabled() -> bool {
 }
 
 /// Where the original state of Acer's app is kept until Pulse is uninstalled.
+/// True when Pulse switched Acer's app off and saved how it was (uninstalling restores it).
+pub fn acer_backup_exists() -> bool {
+    backup_file().exists()
+}
+
 fn backup_file() -> std::path::PathBuf {
     let pd = std::env::var_os("ProgramData").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\ProgramData".into());
     pd.join("Pulse").join("acer-app-backup.json")
 }
 
 fn acer_tasks() -> Vec<(String, bool)> {
-    ACER_TASKS
+    acer_task_names()
         .iter()
         .filter_map(|t| {
             let out = run("schtasks", &["/Query", "/TN", t, "/FO", "CSV", "/NH"]);
@@ -427,8 +457,8 @@ pub fn disable_nitrosense() {
         run("sc", &["config", &svc, "start=", "disabled"]);
         run("sc", &["stop", &svc]);
     }
-    for t in ACER_TASKS {
-        run("schtasks", &["/Change", "/TN", t, "/DISABLE"]);
+    for (t, _) in acer_tasks() {
+        run("schtasks", &["/Change", "/TN", &t, "/DISABLE"]);
     }
     for im in ACER_PROCESSES {
         run("taskkill", &["/F", "/IM", im]);
@@ -479,8 +509,48 @@ pub fn remove_program_data() {
     }
 }
 
+const FW_ALLOW: &str = "name=Pulse phone remote";
+const FW_PUBLIC: &str = "name=Pulse phone remote, Public networks";
+
+/// Firewall rules for the phone remote, made by the setup so Windows never asks
+/// "Allow access?" when the remote is switched on:
+/// - allow: the remote's port, for `exe` only, from the local subnet, on Private and Domain
+///   networks (a home network);
+/// - block: `exe`, on Public networks (cafe, airport Wi-Fi), so the remote stays unreachable
+///   there and Windows has an answer instead of asking.
+/// Nothing is reachable while the remote is off: Pulse only listens when it is on.
+pub fn add_firewall_rules(exe: &std::path::Path) {
+    remove_firewall_rule();
+    remove_prompt_rules(exe);
+    let prog = format!("program={}", exe.display());
+    let port = format!("localport={}", crate::remote::PORT);
+    let allow = run("netsh", &[
+        "advfirewall", "firewall", "add", "rule", FW_ALLOW, "dir=in", "action=allow", "protocol=TCP", &port,
+        "remoteip=localsubnet", "profile=private,domain", &prog,
+    ]);
+    let block = run("netsh", &[
+        "advfirewall", "firewall", "add", "rule", FW_PUBLIC, "dir=in", "action=block", "protocol=any", "profile=public", &prog,
+    ]);
+    crate::log(&format!("firewall rules: allow {}, block public {}", allow.trim(), block.trim()));
+}
+
+/// True when both rules exist for `exe` (older installs made only the allow rule, and only
+/// with the remote on).
+pub fn firewall_rules_present(exe: &std::path::Path) -> bool {
+    let exe = exe.display().to_string().to_ascii_lowercase();
+    [FW_ALLOW, FW_PUBLIC].iter().all(|r| run("netsh", &["advfirewall", "firewall", "show", "rule", r, "verbose"]).to_ascii_lowercase().contains(&exe))
+}
+
 pub fn remove_firewall_rule() {
-    run("netsh", &["advfirewall", "firewall", "delete", "rule", "name=Pulse phone remote"]);
+    run("netsh", &["advfirewall", "firewall", "delete", "rule", FW_ALLOW]);
+    run("netsh", &["advfirewall", "firewall", "delete", "rule", FW_PUBLIC]);
+}
+
+/// Windows' own rules from an earlier "Allow access?" box for this program, answered or not.
+/// The setup's rules replace them.
+pub fn remove_prompt_rules(exe: &std::path::Path) {
+    let prog = format!("program={}", exe.display());
+    run("netsh", &["advfirewall", "firewall", "delete", "rule", "name=pulse", &prog]);
 }
 
 /// File name (lower case) of the app whose window is in front, e.g. "valorant.exe".
@@ -517,7 +587,10 @@ pub fn foreground_exe() -> Option<String> {
         if !ok {
             return None;
         }
-        let path = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
-        path.file_name().map(|n| n.to_string_lossy().to_lowercase())
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        let path = std::path::PathBuf::from(&full);
+        let exe = path.file_name().map(|n| n.to_string_lossy().to_lowercase())?;
+        crate::appinfo::remember(&exe, &full);
+        Some(exe)
     }
 }

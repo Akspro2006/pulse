@@ -8,10 +8,18 @@ export struct KeyCap { x: float, y: float, w: float, h: float, zone: int }
 
 export struct Rule {
     exe: string,
+    name: string,
+    icon: image,
     profile: int,
     fan: int,
     effect: int,
     preset: string,
+}
+
+export struct AppItem {
+    exe: string,
+    name: string,
+    icon: image,
 }
 
 export struct BoostApp {
@@ -37,7 +45,9 @@ export global S {
     in property <string> hw-error;
     // the laptop Pulse found: name, keyboard (0 colour zones, 1 one colour, 2 none), power modes, Acer app
     in property <string> model-name: "Acer gaming laptop";
-    in property <int> kb-kind;
+    in property <int> kb-kind;                 // 0 four zones, 1 one colour, 2 none, 3 per-key
+    out property <bool> zoned: kb-kind == 0 || kb-kind == 3;
+    in property <color> kb-tint: #eef3ff;      // a one-colour keyboard's colour
     in property <bool> has-profiles: true;
     in property <string> acer-app: "NitroSense";
     // what this system lets Pulse do: everything on Windows; Linux hides what it can't (docs/linux.md)
@@ -51,6 +61,8 @@ export global S {
     in property <bool> has-idle: true;         // backlight off when idle
     in property <bool> has-notify: true;       // notification flash
     in property <string> version: "1.6.0";
+    // flipped by Rust to redraw the whole window (after Windows paints over it)
+    in property <bool> repaint;
     in property <float> t;                     // seconds, ticked by Rust at 30 fps while the window is open
     in property <bool> reduce-motion;
 
@@ -90,7 +102,7 @@ export global S {
     callback curve-done();
     // automation
     in property <[Rule]> rules;
-    in property <[string]> recent-apps;
+    in property <[AppItem]> recent-apps;
     in property <string> active-rule;
     callback rule-cycle(int, int);         // rule, field (0 power, 1 fans, 2 lights)
     callback rule-remove(int);
@@ -405,14 +417,15 @@ component Setting inherits Rectangle {
 component TextButton inherits Rectangle {
     in property <string> label;
     in property <bool> primary;
+    in property <bool> danger;          // a primary button for removing something
     callback clicked();
     height: 34px;
     width: txt.preferred-width + 32px;
     border-radius: 17px;
-    background: primary ? (ta.has-hover ? #7fe0ff : S.glacier) : transparent;
-    border-width: primary ? 0px : 1px;
+    background: danger ? (ta.has-hover ? #ff5560 : #e5303a) : primary ? (ta.has-hover ? #7fe0ff : S.glacier) : transparent;
+    border-width: primary || danger ? 0px : 1px;
     border-color: ta.has-hover ? S.frost : S.wire;
-    txt := Text { text: root.label; color: root.primary ? S.night : S.frost; font-size: 13.5px; font-weight: root.primary ? 600 : 400; }
+    txt := Text { text: root.label; color: root.danger ? #ffffff : root.primary ? S.night : S.frost; font-size: 13.5px; font-weight: root.primary || root.danger ? 600 : 400; }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
@@ -582,7 +595,13 @@ component Keyboard inherits Rectangle {
     property <float> dir: S.direction == 2 ? 1 : -1;
     pure function on(z: int) -> float { return Math.clamp((root.lit - 0.55 - z * 0.08) / 0.14, 0, 1); }
     pure function zc(z: int) -> color {
-        if (S.kb-idle-off) { return #000; }
+        if (S.kb-idle-off || S.kb-kind == 2) { return #000; }
+        // one colour: the whole keyboard, static or breathing, at the set brightness
+        if (S.kb-kind == 1) {
+            return S.effect == 1
+                ? S.kb-tint.mix(#000, (0.55 - 0.45 * Math.cos(S.t * root.rate * 360deg)) * S.brightness / 100)
+                : S.kb-tint.mix(#000, S.brightness / 100);
+        }
         if (S.effect == 0) { return S.zone-on[z] ? S.zone-colors[z].mix(#000, S.brightness / 100) : #000; }
         if (S.effect >= 6) { return S.live-zones[z]; }
         if (S.effect == 1) { return S.fx-color.mix(#000, (0.55 - 0.45 * Math.cos(S.t * root.rate * 360deg)) * S.brightness / 100); }
@@ -881,6 +900,31 @@ component Pill inherits Rectangle {
     cta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// An app's icon; Rust bakes in the rounded corners and falls back to Windows' app icon.
+component AppIcon inherits Rectangle {
+    in property <image> icon;
+    in property <string> name;
+    in property <length> size: 22px;
+    width: root.size;
+    height: root.size;
+    Image { width: root.size; height: root.size; source: root.icon; image-rendering: smooth; }
+}
+
+// "+ app" button with the app's icon, for adding a game profile.
+component AppPill inherits Rectangle {
+    in property <AppItem> item;
+    callback clicked();
+    height: 26px;
+    width: at.preferred-width + 48px;
+    border-radius: 13px;
+    border-width: 1px;
+    border-color: pa.has-hover ? S.haze : S.wire;
+    AppIcon { x: 5px; y: 4px; size: 18px; icon: root.item.icon; name: root.item.name; }
+    Text { x: 28px; text: "+"; color: pa.has-hover ? S.frost : S.haze; font-size: 12.5px; }
+    at := Text { x: 38px; text: root.item.name; color: pa.has-hover ? S.frost : S.haze; font-size: 12.5px; }
+    pa := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 // Fan curves: temperature across, fan speed up. Drag a point up or down.
 component CurveEditor inherits Rectangle {
     in-out property <int> fan;
@@ -1070,14 +1114,17 @@ component LightingPanel inherits Rectangle {
         text: S.os-name != "Windows" ? "Pulse can't reach the keyboard light here: on Linux it needs the acer-gkbbl kernel module (see docs/linux.md). The Fn shortcut still sets the backlight."
             : "This " + S.model-name + " doesn't let Pulse control its keyboard light. Use its Fn shortcut for the backlight.";
     }
-    if S.kb-kind != 2 : Text { x: 0px; y: 0px; text: "Built into the keyboard"; color: S.haze; font-size: 13px; }
-    for e in (S.kb-kind == 0 ? 6 : (S.kb-kind == 1 ? 2 : 0)) : EffectRow { x: e < 3 ? 0px : 160px; y: 22px + Math.mod(e, 3) * 34px; width: 156px; fx: e; }
+    if S.kb-kind != 2 : Text {
+        x: 0px; y: 0px; color: S.haze; font-size: 13px;
+        text: S.kb-kind == 3 ? "Built into the keyboard (per-key, set as 4 zones)" : "Built into the keyboard";
+    }
+    for e in (S.zoned ? 6 : (S.kb-kind == 1 ? 2 : 0)) : EffectRow { x: e < 3 ? 0px : 160px; y: 22px + Math.mod(e, 3) * 34px; width: 156px; fx: e; }
     if S.kb-kind == 1 : Text { x: 0px; y: 100px; width: 320px; wrap: word-wrap; text: "This keyboard has one colour, so Pulse sets its brightness and effect."; color: S.haze; font-size: 12.5px; }
-    if S.kb-kind == 0 : Text { x: 0px; y: 136px; text: "Driven by Pulse"; color: S.haze; font-size: 13px; }
-    if S.kb-kind == 0 && S.has-capture : EffectRow { x: 0px; y: 158px; width: 156px; fx: 6; }
-    if S.kb-kind == 0 : EffectRow { x: S.has-capture ? 160px : 0px; y: 158px; width: 156px; fx: 7; }
-    if S.kb-kind == 0 && S.has-capture : EffectRow { x: 0px; y: 190px; width: 156px; fx: 8; }
-    if S.kb-kind == 0 && S.has-capture : EffectRow { x: 160px; y: 190px; width: 156px; fx: 9; }
+    if S.zoned : Text { x: 0px; y: 136px; text: "Driven by Pulse"; color: S.haze; font-size: 13px; }
+    if S.zoned && S.has-capture : EffectRow { x: 0px; y: 158px; width: 156px; fx: 6; }
+    if S.zoned : EffectRow { x: S.has-capture ? 160px : 0px; y: 158px; width: 156px; fx: 7; }
+    if S.zoned && S.has-capture : EffectRow { x: 0px; y: 190px; width: 156px; fx: 8; }
+    if S.zoned && S.has-capture : EffectRow { x: 160px; y: 190px; width: 156px; fx: 9; }
 
     Rectangle { x: 346px; y: 0px; width: 1px; height: 206px; background: S.wire; visible: S.kb-kind != 2; }
 
@@ -1100,7 +1147,7 @@ component LightingPanel inherits Rectangle {
                 selected(i) => { S.direction = i == 0 ? 1 : 2; S.lighting-changed(); }
             }
         }
-        if S.effect == 0 && S.kb-kind == 0 : Rectangle {
+        if S.effect == 0 && S.zoned : Rectangle {
             x: 340px; y: 0px; width: 392px; height: 60px;
             Text { x: 0px; y: 0px; text: "Zone \{S.sel-zone + 1}"; color: S.frost; font-size: 14px; }
             Text { x: 0px; y: 22px; width: 290px; text: "Click a zone on the keyboard above to choose it."; color: S.haze; font-size: 12.5px; wrap: word-wrap; }
@@ -1112,7 +1159,7 @@ component LightingPanel inherits Rectangle {
             Text { x: parent.width - 120px; y: 30px; width: 120px; horizontal-alignment: right; text: S.zone-on[S.sel-zone] ? "Lit" : "Off"; color: S.haze; font-size: 12.5px; }
         }
 
-        if S.kb-kind == 0 && (S.effect == 0 || S.effect == 1 || S.effect == 4 || S.effect == 5) : Rectangle {
+        if S.zoned && (S.effect == 0 || S.effect == 1 || S.effect == 4 || S.effect == 5) : Rectangle {
             x: 0px; y: 80px; width: 732px; height: 130px;
             for i in 9 : Swatch {
                 x: 4px + i * 38px; y: 4px; c: S.swatch(i);
@@ -1249,8 +1296,9 @@ component AutomatePanel inherits Rectangle {
         for r[i] in S.rules : Rectangle {
             y: i * 36px; height: 32px; width: 600px;
             Rectangle { y: parent.height - 1px; height: 1px; background: S.wire.transparentize(0.5); }
+            AppIcon { x: 0px; y: 5px; size: 22px; icon: r.icon; name: r.name; }
             Text {
-                x: 0px; width: 168px; text: r.exe; overflow: elide;
+                x: 30px; width: 138px; height: parent.height; vertical-alignment: center; text: r.name; overflow: elide;
                 color: S.active-rule == r.exe ? S.glacier : S.frost; font-size: 14px;
                 font-weight: S.active-rule == r.exe ? 600 : 400;
             }
@@ -1286,7 +1334,7 @@ component AutomatePanel inherits Rectangle {
     HorizontalLayout {
         visible: S.has-app-watch;
         x: 40px; y: 170px; height: 26px; spacing: 8px; alignment: start;
-        for a in S.recent-apps : Pill { text: "+ " + a; clicked => { S.rule-add(a); } }
+        for a in S.recent-apps : AppPill { item: a; clicked => { S.rule-add(a.exe); } }
     }
     if S.recent-apps.length == 0 && S.has-app-watch : Text { x: 40px; y: 176px; text: "apps you use show up here"; color: S.haze; font-size: 12.5px; }
 
@@ -1564,8 +1612,9 @@ export component AppWindow inherits Window {
     no-frame: true;
     title: "Pulse";
     icon: @image-url("icons/app.png");
-    // the window itself is see-through; the rounded panel below is the visible window
-    background: S.night;
+    // the window itself is see-through; the rounded panel below is the visible window.
+    // The 1-step colour change lets Rust force a full redraw (see S.repaint).
+    background: S.repaint ? #0c1323 : S.night;
     default-font-family: "Bahnschrift";
 
     property <bool> started;
@@ -1890,6 +1939,126 @@ export component SetupWindow inherits Window {
             x: 0px; y: parent.height - 56px; width: parent.width; height: 34px; spacing: 10px; alignment: end;
             if root.stage >= 2 : TextButton { label: "Close"; clicked => { root.cancel(); } }
             if root.stage == 2 : TextButton { label: "Open Pulse"; primary: true; clicked => { root.open-pulse(); } }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------- uninstall
+// "pulse.exe --uninstall", from Settings > Apps. Same look as the setup.
+export component UninstallWindow inherits Window {
+    width: 600px;
+    height: 484px;
+    title: "Uninstall Pulse";
+    icon: @image-url("icons/app.png");
+    background: S.night;
+    default-font-family: "Bahnschrift";
+
+    in property <string> model-name;
+    in property <string> acer-app;
+    in property <bool> acer-back;       // Acer's app was switched off by Pulse and comes back
+    in property <string> version;
+    in property <int> stage;            // 0 confirm, 1 removing, 2 done, 3 failed
+    in property <[string]> steps;
+    in property <int> step;             // steps before this one are done
+    in property <string> error;
+    in property <int> countdown;        // seconds until the restart, 0 = none planned
+    in-out property <bool> keep-settings: true;
+    in-out property <bool> restart: true;
+    callback uninstall();
+    callback restart-now();
+    callback not-now();
+    callback cancel();
+
+    // the setup's glow, in a warmer tone: this takes something away
+    Rectangle {
+        x: 0px; y: 0px; width: parent.width; height: 220px;
+        background: @linear-gradient(180deg, #ff6a3d12 0%, #ff6a3d00 100%);
+    }
+
+    Image { x: 40px; y: 38px; width: 52px; height: 52px; source: @image-url("icons/app.png"); }
+    Text { x: 108px; y: 36px; text: "Uninstall Pulse"; color: S.frost; font-size: 30px; font-weight: 500; }
+    Text {
+        x: 108px; y: 74px; width: 450px; overflow: elide;
+        text: "Version " + root.version + (root.model-name != "" ? ", on this Acer " + root.model-name : "");
+        color: S.haze; font-size: 13.5px;
+    }
+
+    // ---- confirm
+    if root.stage == 0 : Rectangle {
+        x: 40px; y: 136px; width: parent.width - 80px; height: parent.height - 136px;
+        Text {
+            x: 0px; y: 0px; width: parent.width; wrap: word-wrap;
+            text: root.acer-back
+                ? "Pulse is removed from this laptop, and " + root.acer-app + " comes back exactly as it was before Pulse."
+                : "Pulse is removed from this laptop.";
+            color: S.frost; font-size: 15px;
+        }
+        Setting {
+            x: 0px; y: 58px; width: parent.width; label: "Keep my Pulse settings";
+            note: "Fan curves, lighting and game profiles, in case you install Pulse again.";
+            Toggle { x: parent.width - self.width; y: 16px; checked <=> root.keep-settings; }
+        }
+        Setting {
+            x: 0px; y: 128px; width: parent.width; label: "Restart when done";
+            note: root.acer-back ? root.acer-app + " and its key work again after a restart." : "Finishes removing Pulse's files.";
+            Toggle { x: parent.width - self.width; y: 16px; checked <=> root.restart; }
+        }
+        Text {
+            x: 0px; y: 204px; width: parent.width; wrap: word-wrap;
+            text: root.restart ? "Save your work in other apps first: the laptop restarts a few seconds after Pulse is removed, and you can stop it."
+                : "You can restart later. " + (root.acer-back ? root.acer-app + " starts again at your next sign-in." : "");
+            color: S.haze; font-size: 12.5px;
+        }
+        Rectangle { x: 0px; y: parent.height - 76px; width: parent.width; height: 1px; background: S.wire; }
+        Text { x: 0px; y: parent.height - 48px; text: "Removes C:\\Program Files\\Pulse"; color: S.haze; font-size: 12.5px; }
+        HorizontalLayout {
+            x: 0px; y: parent.height - 56px; width: parent.width; height: 34px; spacing: 10px; alignment: end;
+            TextButton { label: "Cancel"; clicked => { root.cancel(); } }
+            TextButton { label: "Uninstall"; danger: true; clicked => { root.uninstall(); } }
+        }
+    }
+
+    // ---- removing, done, failed
+    if root.stage > 0 : Rectangle {
+        x: 40px; y: 136px; width: parent.width - 80px; height: parent.height - 136px;
+        Text {
+            x: 0px; y: 0px;
+            text: root.stage == 1 ? "Removing Pulse" : root.stage == 2 ? "Pulse is removed" : "Uninstall couldn't finish";
+            color: root.stage == 3 ? #ff6a3d : S.frost; font-size: 20px; font-weight: 500;
+        }
+        for t[i] in root.steps : Rectangle {
+            x: 0px; y: 44px + i * 30px; width: parent.width; height: 26px;
+            property <bool> done: i < root.step;
+            property <bool> now: i == root.step && root.stage == 1;
+            property <bool> failed: i == root.step && root.stage == 3;
+            Rectangle {
+                x: 2px; y: 8px; width: 10px; height: 10px; border-radius: 5px;
+                background: parent.failed ? #ff6a3d : parent.done ? S.glacier : transparent;
+                border-width: 1.5px;
+                border-color: parent.failed ? #ff6a3d : parent.done || parent.now ? S.glacier : S.wire;
+            }
+            Text {
+                x: 24px; y: 4px; text: t;
+                color: parent.done || parent.now ? S.frost : S.haze; font-size: 14px;
+            }
+        }
+        if root.stage == 3 : Text {
+            x: 0px; y: 52px + root.steps.length * 30px; width: parent.width; wrap: word-wrap;
+            text: root.error; color: #ffb4a0; font-size: 13px;
+        }
+        if root.stage == 2 : Text {
+            x: 0px; y: 52px + root.steps.length * 30px; width: parent.width; wrap: word-wrap;
+            text: root.countdown > 0
+                ? "Restarting in " + root.countdown + (root.countdown == 1 ? " second" : " seconds") + (root.acer-back ? ", so " + root.acer-app + " starts again." : ".")
+                : (root.acer-back ? root.acer-app + " starts again when you restart or sign in again." : "Thanks for trying Pulse.");
+            color: root.countdown > 0 ? S.frost : S.haze; font-size: 13.5px;
+        }
+        Rectangle { x: 0px; y: parent.height - 76px; width: parent.width; height: 1px; background: S.wire; }
+        HorizontalLayout {
+            x: 0px; y: parent.height - 56px; width: parent.width; height: 34px; spacing: 10px; alignment: end;
+            if root.stage == 2 && root.countdown > 0 : TextButton { label: "Not now"; clicked => { root.not-now(); } }
+            if root.stage == 3 || (root.stage == 2 && root.countdown == 0) : TextButton { label: "Close"; clicked => { root.cancel(); } }
+            if root.stage == 2 : TextButton { label: "Restart now"; primary: true; clicked => { root.restart-now(); } }
         }
     }
 }

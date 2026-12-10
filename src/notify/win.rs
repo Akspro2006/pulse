@@ -20,9 +20,30 @@ const TOAST_TIMER: usize = 1;
 struct State {
     last_sent: Instant,
     toast_was_up: bool,
+    /// windows whose taskbar button already got a flash: a button keeps flashing (and
+    /// reporting) until its window is opened, which must not flash the keyboard on repeat
+    flashed: Vec<isize>,
 }
 
 static mut STATE: Option<State> = None;
+
+/// True for windows of any pulse.exe (this one, an older copy, the setup).
+fn is_pulse(h: HWND) -> bool {
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    if pid == std::process::id() {
+        return true;
+    }
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let mut buf = [0u16; 520];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+        let _ = windows::Win32::Foundation::CloseHandle(p);
+        ok && String::from_utf16_lossy(&buf[..n as usize]).to_ascii_lowercase().ends_with("\\pulse.exe")
+    }
+}
 
 fn fire() {
     // one flash for a burst of events
@@ -60,7 +81,15 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         // Only a real flash (0x8006). Plain HSHELL_REDRAW (6) arrives whenever a window's
         // title changes, e.g. switching browser tabs or opening an app: never flash for that.
         // A flash from the window already in front is not news either.
-        if wp.0 == HSHELL_FLASH && unsafe { GetForegroundWindow() }.0 != lp.0 as *mut _ {
+        // Nor is Pulse's own button, or its setup's (both are pulse.exe).
+        let h = HWND(lp.0 as *mut _);
+        if wp.0 == HSHELL_FLASH && unsafe { GetForegroundWindow() } != h && !is_pulse(h) {
+            #[allow(static_mut_refs)]
+            let st = unsafe { STATE.as_mut() }.unwrap();
+            if st.flashed.contains(&lp.0) {
+                return LRESULT(0);
+            }
+            st.flashed.push(lp.0);
             fire();
         }
         return LRESULT(0);
@@ -71,6 +100,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         let st = unsafe { STATE.as_mut() }.unwrap();
         let rising = up && !st.toast_was_up;
         st.toast_was_up = up;
+        // a window that has been opened, or is gone, may flash again
+        let fg = unsafe { GetForegroundWindow() }.0 as isize;
+        st.flashed.retain(|&w| w != fg && unsafe { IsWindow(Some(HWND(w as *mut _))) }.as_bool());
         if rising {
             fire();
         }
@@ -86,7 +118,7 @@ pub fn start(tx: Sender<()>) {
     std::thread::Builder::new()
         .name("notify".into())
         .spawn(|| unsafe {
-            STATE = Some(State { last_sent: Instant::now() - Duration::from_secs(60), toast_was_up: false });
+            STATE = Some(State { last_sent: Instant::now() - Duration::from_secs(60), toast_was_up: false, flashed: Vec::new() });
             let inst = GetModuleHandleW(None).unwrap_or_default();
             let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst.into(), lpszClassName: w!("PulseNotifyWatcher"), ..Default::default() };
             RegisterClassW(&wc);

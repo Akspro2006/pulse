@@ -64,6 +64,14 @@ fn state_json(a: &App) -> String {
     let g = &l.glow;
     let h = a.insights.health();
     let rules: Vec<Value> = st.app_rules.iter().map(|r| json!({ "exe": r.exe, "profile": r.profile, "fan": r.fan, "effect": r.effect, "preset": r.preset })).collect();
+    // display names ("VALORANT", not "valorant.exe"); icons come from /api/icon/<exe>
+    let app_names: serde_json::Map<String, Value> = st
+        .app_rules
+        .iter()
+        .map(|r| &r.exe)
+        .chain(a.recent.iter())
+        .map(|e| (e.clone(), Value::from(crate::appinfo::name(e))))
+        .collect();
     let m = crate::media::now();
     json!({
         "name": crate::model::get().name,
@@ -108,6 +116,7 @@ fn state_json(a: &App) -> String {
         "rule": t.rule,
         "rules": rules,
         "recent_apps": a.recent,
+        "app_names": app_names,
         "hist": { "cpu": round1(&a.hist.cpu_t), "gpu": round1(&a.hist.gpu_t), "cpu_l": round1(&a.hist.cpu_l), "gpu_l": round1(&a.hist.gpu_l) },
         "sessions": a.insights.sessions,
         "health": { "state": h.state, "delta": h.delta, "days": h.days, "since": h.since_day as u64 * 86400 },
@@ -350,7 +359,7 @@ fn handle(a: &mut App, v: Value) {
         if exe.len() > 4 && exe.len() < 80 && exe.ends_with(".exe") && !exe.contains(['/', '\\']) {
             a.edit(|st| {
                 if !st.app_rules.iter().any(|r| r.exe == exe) {
-                    st.app_rules.push(AppRule { exe: exe.clone(), ..Default::default() });
+                    st.app_rules.push(AppRule { exe: exe.clone(), path: crate::appinfo::path_of(&exe).unwrap_or_default(), ..Default::default() });
                 }
             });
             rules_edited(a);
@@ -440,6 +449,10 @@ pub fn sync(a: &mut App, demo: bool) {
         let key = a.settings().remote_key;
         // the demo only listens on this computer, so no firewall prompt appears
         let bind = if demo { [127, 0, 0, 1] } else { [0, 0, 0, 0] };
+        // rules first: a program that starts listening with none makes Windows ask "Allow access?"
+        if !demo {
+            firewall();
+        }
         match remote::start(bind, key, |v| {
             let _ = slint::invoke_from_event_loop(move || {
                 with_app(|a| handle(a, v));
@@ -447,9 +460,6 @@ pub fn sync(a: &mut App, demo: bool) {
         }) {
             Ok(r) => {
                 a.remote = Some(r);
-                if !demo {
-                    firewall(true);
-                }
             }
             Err(e) => {
                 crate::log(&format!("phone remote: {e}"));
@@ -459,9 +469,6 @@ pub fn sync(a: &mut App, demo: bool) {
         }
     } else if !on && a.remote.is_some() {
         a.remote = None;
-        if !demo {
-            firewall(false);
-        }
     }
     fill(a);
     push(a);
@@ -509,27 +516,16 @@ fn qr_image(text: &str) -> slint::Image {
     slint::Image::from_rgba8(buf)
 }
 
-/// Lets phones on the home network reach the remote's port, and only them: private
-/// networks, local subnet, this program. Removed again when the remote is switched off.
-/// (Windows Firewall only; on Linux, open the port in the distribution's firewall, see docs/linux.md.)
+/// Makes sure the firewall rules the setup adds are there for this copy of Pulse (an older
+/// setup, or a copy run from elsewhere, didn't add them). See sys::add_firewall_rules.
+/// Windows Firewall only; on Linux, open the port in the distribution's firewall (docs/linux.md).
 #[cfg(not(windows))]
-fn firewall(_on: bool) {}
+fn firewall() {}
 
 #[cfg(windows)]
-fn firewall(on: bool) {
-    use std::os::windows::process::CommandExt;
-    const NAME: &str = "name=Pulse phone remote";
-    let run = |args: &[&str]| {
-        let _ = std::process::Command::new("netsh").args(args).creation_flags(0x0800_0000).output();
-    };
-    run(&["advfirewall", "firewall", "delete", "rule", NAME]);
-    if on {
-        let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
-        let prog = format!("program={exe}");
-        let port = format!("localport={}", remote::PORT);
-        run(&[
-            "advfirewall", "firewall", "add", "rule", NAME, "dir=in", "action=allow", "protocol=TCP", &port,
-            "remoteip=localsubnet", "profile=private,domain", &prog,
-        ]);
+fn firewall() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    if !crate::sys::firewall_rules_present(&exe) {
+        crate::sys::add_firewall_rules(&exe);
     }
 }

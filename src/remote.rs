@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub const PORT: u16 = 47821;
 
 const PAGE: &str = include_str!("../phone/index.html");
-const ICON: &[u8] = include_bytes!("../ui/icons/app.png");
+const ICON: &[u8] = include_bytes!("../phone/icon.png");
 const MANIFEST: &str = r##"{"name":"Pulse","short_name":"Pulse","start_url":"/","display":"standalone","background_color":"#0c1322","theme_color":"#0c1322","icons":[{"src":"/icon.png","sizes":"256x256","type":"image/png"}]}"##;
 
 pub struct Remote {
@@ -131,6 +131,14 @@ fn serve(mut c: TcpStream, key: &str, state: &Mutex<String>, last_seen: &AtomicU
                 ("GET", "/api/state") => {
                     let s = state.lock().unwrap().clone();
                     respond(&mut c, "200 OK", "application/json", s.as_bytes())
+                }
+                ("GET", p) if p.starts_with("/api/icon/") => {
+                    let exe = &p["/api/icon/".len()..].replace("%20", " ");
+                    let ok = exe.ends_with(".exe") && exe.len() < 100 && exe.bytes().all(|b| b.is_ascii_alphanumeric() || b"._- ".contains(&b));
+                    match crate::appinfo::png(&exe.to_ascii_lowercase()).filter(|_| ok) {
+                        Some(png) => respond(&mut c, "200 OK", "image/png", &png),
+                        None => respond(&mut c, "404 Not Found", "application/json", br#"{"error":"none"}"#),
+                    }
                 }
                 ("POST", "/api/do") => match serde_json::from_slice::<serde_json::Value>(body) {
                     Ok(v) if v.is_object() => {

@@ -55,9 +55,11 @@ notifications, vibration. Source: `android/`.
 
 ## Security
 
-- The laptop answers only devices on the **local network**. The firewall rule Pulse adds allows
-  port 47821 from the local subnet, on **Private** and Domain networks only, and is removed when
-  the remote is switched off. On a network Windows calls Public, the phone can't connect.
+- The laptop answers only devices on the **local network**. The setup adds two firewall rules for
+  Pulse, so Windows never shows its "Allow access?" box: one allows port 47821 from the local
+  subnet on **Private** and Domain networks, the other blocks Pulse on **Public** networks, where
+  the phone can't connect. Nothing is reachable while the remote is off, because Pulse only
+  listens when it's on. Uninstalling removes both rules.
 - Every request must carry the **pairing key**: 128 random bits made when the remote is first
   switched on. The QR code carries it in the link's `#k=` part, which browsers never send over the
   network; the page keeps it on the phone and sends it in a request header. Requests without the

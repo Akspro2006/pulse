@@ -1,0 +1,78 @@
+name: Windows release
+
+# Builds Pulse-Setup.exe from this repository on GitHub's Windows machines, has it signed by
+# SignPath (free code signing for open-source projects, see CODE_SIGNING_POLICY.md) and
+# attaches it to the GitHub release of the tag.
+#
+# Signing runs once the repository has:
+#   variable SIGNPATH_ORGANIZATION_ID   (Settings > Secrets and variables > Actions > Variables)
+#   secret   SIGNPATH_API_TOKEN         (... > Secrets)
+# Until then the setup is built and kept as an unsigned artifact, so the build can be checked.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: rustup update stable && rustup default stable
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Name the setup
+        id: name
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item target/release/pulse.exe "out/Pulse-Setup-$version.exe"
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Keep the unsigned setup
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pulse-Setup-unsigned
+          path: out/Pulse-Setup-${{ steps.name.outputs.version }}.exe
+          if-no-files-found: error
+
+      - name: Sign with SignPath
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: pulse
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      - name: Check the signature
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        shell: pwsh
+        run: |
+          $f = Get-ChildItem signed -Filter *.exe | Select-Object -First 1
+          $sig = Get-AuthenticodeSignature $f.FullName
+          "$($f.Name): $($sig.Status), $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw "the setup isn't signed" }
+
+      - name: Attach to the release
+        if: ${{ startsWith(github.ref, 'refs/tags/') && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $f = Get-ChildItem signed -Filter *.exe | Select-Object -First 1
+          gh release upload "${{ github.ref_name }}" $f.FullName --clobber --repo "${{ github.repository }}"

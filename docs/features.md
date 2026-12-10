@@ -90,7 +90,7 @@ Closing the window leaves Pulse in the tray and frees everything the window used
 - **Presets**: save the current lighting under a name; apply in one click from the Lighting tab or the phone. Game profiles can use a preset.
 - **Notification flash**: the keys pulse when a chat app flashes in the taskbar or a Windows notification appears (title changes don't count). Colour selectable.
 - **Backlight timeout**: the keyboard light goes off after 30 seconds without input and comes back with any key or mouse move.
-- One-colour keyboards show only brightness and the effects they have.
+- **One-colour keyboards** (white, red or blue) get Static and Breathing with brightness, and the drawn keyboard lights in that colour. **Per-key keyboards** are set in 4 zones, left to right, until per-key control is added.
 
 ## History and insights
 
@@ -105,7 +105,7 @@ Closing the window leaves Pulse in the tray and frees everything the window used
 
 ![Automate](pulse-automate.png)
 
-- **Game profiles**: pick an app; while it's in front, Pulse switches the power mode, fan mode and lighting (or a lighting preset) and switches back after.
+- **Game profiles**: pick an app; while it's in front, Pulse switches the power mode, fan mode and lighting (or a lighting preset) and switches back after. Apps show with their own name and icon ("VALORANT", not "valorant.exe"), read from the app itself, in the window and on the phone.
 - **Frame rate**: frames per second and 1 % low of the app in front. DirectX 9 to 12, **Vulkan and OpenGL** games are all counted, from Windows' own graphics events (as PresentMon does). Each game is counted from one source, so frames are never counted twice.
 - **In-game overlay** (`Ctrl+Alt+O`): power mode, fps and 1 % low, CPU and GPU temperature and load, fan speeds. Click-through, never takes focus from the game, sits in the top right corner of the screen the game is on. Turns red with a message when a temperature alert fires.
 - **Game boost**: lists apps with open windows using 200 MB or more (leaving out the game, your profiled apps and a keep list), closes the ones you pick the polite way (like their close button), and reports how much memory was freed. Offered automatically when a game profile starts and 800 MB or more could be freed.
