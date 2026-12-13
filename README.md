@@ -10,14 +10,18 @@ profiles with an fps overlay, and a phone remote.
 
 ![Pulse on a Nitro 5](docs/pulse-cooling.png)
 
-**▶ Watch the story:** [I Used Claude to Beat a Billion-Dollar Company in 31 Hours](https://www.youtube.com/watch?v=gifYVy4jaHE)
-
 **[Download the latest release](https://github.com/Akspro2006/pulse/releases/latest)** ·
 [Features](docs/features.md) ·
 [Supported laptops](docs/models.md) ·
 [Performance](docs/performance.md) ·
 [Phone remote](docs/phone.md) ·
 [Firmware reference](docs/firmware.md)
+
+> [!TIP]
+> **▶ Watch: [I Used Claude to Beat a Billion-Dollar Company in 31 Hours](https://www.youtube.com/watch?v=gifYVy4jaHE)**
+>
+> The 11-minute story of how Pulse was built: from a seven-minute keyboard script to a full
+> NitroSense replacement, six favourite bugs, and a code-signing rejection.
 
 ---
 
