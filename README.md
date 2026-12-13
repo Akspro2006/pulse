@@ -10,6 +10,8 @@ profiles with an fps overlay, and a phone remote.
 
 ![Pulse on a Nitro 5](docs/pulse-cooling.png)
 
+**▶ Watch the story:** [I Used Claude to Beat a Billion-Dollar Company in 31 Hours](https://www.youtube.com/watch?v=gifYVy4jaHE)
+
 **[Download the latest release](https://github.com/Akspro2006/pulse/releases/latest)** ·
 [Features](docs/features.md) ·
 [Supported laptops](docs/models.md) ·
@@ -166,9 +168,14 @@ Windows 10 or 11 (64-bit), an administrator account for the one-time install.
 > **"Windows protected your PC"?** Windows SmartScreen shows this for apps that aren't signed
 > with a code-signing certificate. Click **More info**, then **Run anyway**.
 
-**Code signing:** Windows releases will be signed through the [SignPath Foundation](https://signpath.org/)
-(free code signing for open-source projects; application in progress). Signed setups are built
-by GitHub Actions from this repository only. See the [code signing policy](CODE_SIGNING_POLICY.md).
+**Code signing:** Pulse isn't code-signed yet. It applied to the [SignPath Foundation](https://signpath.org/),
+which signs open-source projects for free, but the application was turned down for now because the
+project isn't well known enough yet. Every release is still built by GitHub Actions from this
+repository, and `SHA256SUMS.txt` in each release lets you check the download. See the
+[code signing policy](CODE_SIGNING_POLICY.md).
+
+If Pulse is useful to you, a ⭐ on the repository genuinely helps: signing programs look at how well
+known a project is.
 
 ### What setup does
 
@@ -466,7 +473,7 @@ Planned or wanted, roughly in order. Details of each, with what's known about th
 - [ ] CPU / GPU overclocking profiles on Predators
 - [ ] GPU mode (MUX switch)
 - [ ] USB charging when off, boot sound
-- [ ] Code-signed releases through SignPath (no "Unknown publisher"; see [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md))
+- [ ] Code-signed releases, so there's no "Unknown publisher" (SignPath turned down the first application; Pulse will apply again once it's better known. See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md))
 
 ---
 

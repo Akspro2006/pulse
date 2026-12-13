@@ -1,16 +1,24 @@
 # Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
-[SignPath Foundation](https://signpath.org/).
+> **Status: Pulse releases are not code-signed yet.** Pulse applied for free code signing for
+> open-source projects from the [SignPath Foundation](https://signpath.org/), and the application
+> was turned down for now because the project isn't well known enough yet. Pulse will apply again
+> later. Until then, check each download against `SHA256SUMS.txt` in its release.
+>
+> This policy stays in place for that application: it describes how signing will work once a
+> certificate is granted.
 
-## What is signed
+Free code signing for open-source projects is offered by [SignPath.io](https://about.signpath.io/),
+with certificates by the [SignPath Foundation](https://signpath.org/).
+
+## What will be signed
 
 `Pulse-Setup-<version>.exe`, the Windows setup and program, attached to each
 [GitHub release](https://github.com/Akspro2006/pulse/releases). Only files built from this
 repository by the [Windows release workflow](.github/workflows/release.yml) on GitHub Actions
-are signed. Nothing built on a personal computer is signed.
+will be signed. Nothing built on a personal computer will be signed.
 
-The Android app (`Pulse.apk`) and the Linux build are not signed by SignPath.
+The Android app (`Pulse.apk`) and the Linux build won't be signed by SignPath.
 
 ## Team roles
 

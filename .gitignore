@@ -5,3 +5,21 @@ android/*.idsig
 *.bak
 # old screenshots from early versions
 /pulse-v1.*.png
+
+# Video production files: the YouTube video is made outside this repository and never belongs in it
+/video/
+/footage/
+/voiceover/
+/thumbnails/
+/pfp/
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.m4a
+*.wav
+*.mp3
+*.srt
+*.prproj
+*.aep
+*.psd
