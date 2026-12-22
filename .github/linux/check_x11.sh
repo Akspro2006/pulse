@@ -13,7 +13,6 @@ convert -size 64x64 xc:'#dc1414' /tmp/cover.png
 python3 "$HERE/fake_desktop.py" /tmp/cover.png &
 xterm &
 sleep 2
-timeout 15 dbus-monitor "interface='org.freedesktop.Notifications'" >/tmp/bus.txt 2>&1 &
 for _ in 1 2 3 4; do
 	sleep 2
 	gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
@@ -26,8 +25,6 @@ want() {
 		exit 1
 	}
 }
-cat "${XDG_CONFIG_HOME:-$HOME/.config}/pulse-acer/pulse.log" 2>/dev/null | tail -5
-head -20 /tmp/bus.txt
 want '^desktop: X11, X server true'
 want '^app in front: Some\("xterm"\)'
 want '^open apps: .*"xterm"'

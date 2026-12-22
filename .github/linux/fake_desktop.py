@@ -1,5 +1,5 @@
-"""Stands in for a music player (MPRIS) and a notification service on the session bus, and
-sends a notification every two seconds, so `pulse --check` has something to see. For GitHub Actions only."""
+"""Stands in for a music player (MPRIS) and a notification service on the session bus, so
+`pulse --check` has something to see. For GitHub Actions only."""
 import sys
 from gi.repository import Gio, GLib
 
