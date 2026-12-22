@@ -3477,7 +3477,7 @@ dependencies = [
 
 [[package]]
 name = "pulse"
-version = "1.12.3"
+version = "1.12.4"
 dependencies = [
  "embed-resource",
  "image",

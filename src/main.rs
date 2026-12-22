@@ -819,6 +819,37 @@ fn rules_model(st: &Settings) -> ModelRc<Rule> {
     ))
 }
 
+/// Does Pulse start at sign-in? As last heard; asking the system takes a tenth of a second.
+static AUTOSTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Counts the changes made in Pulse, so an answer from before one is dropped.
+static AUTOSTART_SET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn autostart_is(on: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    AUTOSTART.store(on, Relaxed);
+    AUTOSTART_SET.fetch_add(1, Relaxed);
+}
+
+/// Asks the system in the background and shows the answer in the window.
+fn ask_autostart() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let before = AUTOSTART_SET.load(Relaxed);
+    std::thread::spawn(move || {
+        let on = sys::autostart_enabled();
+        let _ = slint::invoke_from_event_loop(move || {
+            if AUTOSTART_SET.load(Relaxed) != before {
+                return;
+            }
+            AUTOSTART.store(on, Relaxed);
+            with_app(|a| {
+                if let Some(ui) = &a.ui {
+                    ui.global::<S>().set_autostart(on);
+                }
+            });
+        });
+    });
+}
+
 fn push_recent(a: &App) {
     if let Some(ui) = &a.ui {
         let apps: Vec<AppItem> =
@@ -1445,7 +1476,8 @@ fn open_window(a: &mut App) {
     s.set_live_keys(ModelRc::from(a.live_keys.clone()));
     s.set_live_bar(ModelRc::from(a.live_bar.clone()));
     s.set_sticky_keys(sys::sticky_keys_enabled());
-    s.set_autostart(sys::autostart_enabled());
+    s.set_autostart(AUTOSTART.load(std::sync::atomic::Ordering::Relaxed));
+    ask_autostart();
     s.set_accent(fcolor(a.accent_cur));
     s.set_reduce_motion(!sys::animations_enabled());
     if let Some(e) = &a.sh.hw_error {
@@ -1557,7 +1589,10 @@ fn open_window(a: &mut App) {
     });
     a.ui = Some(ui);
     show_machine(a);
-    push_recent(a);
+    // the apps' names and icons are read from their files: once the window is there
+    Timer::single_shot(Duration::from_millis(150), || {
+        with_app(|a| push_recent(a));
+    });
     phone::fill(a);
     phone::push(a);
     tell_core_visible(a);
@@ -2333,12 +2368,15 @@ fn wire(ui: &AppWindow) {
             let Some(ui) = &a.ui else { return };
             let want = ui.global::<S>().get_autostart();
             match sys::set_autostart(want) {
-                Ok(()) => a.toast(match (want, cfg!(windows)) {
-                    (true, true) => "Pulse will start with Windows",
-                    (false, true) => "Pulse won't start with Windows",
-                    (true, false) => "Pulse will start when you sign in",
-                    (false, false) => "Pulse won't start by itself",
-                }),
+                Ok(()) => {
+                    autostart_is(want);
+                    a.toast(match (want, cfg!(windows)) {
+                        (true, true) => "Pulse will start with Windows",
+                        (false, true) => "Pulse won't start with Windows",
+                        (true, false) => "Pulse will start when you sign in",
+                        (false, false) => "Pulse won't start by itself",
+                    })
+                }
                 Err(e) => {
                     log(&format!("autostart: {e}"));
                     ui.global::<S>().set_autostart(!want);

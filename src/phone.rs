@@ -37,20 +37,16 @@ fn parse_hex(s: &str) -> Option<[u8; 3]> {
 }
 
 thread_local! {
-    // asking Windows whether Pulse starts at sign-in runs a program, so ask now and then
-    static AUTOSTART: Cell<(bool, Option<Instant>)> = const { Cell::new((false, None)) };
+    // asking the system whether Pulse starts at sign-in runs a program, so ask now and then
+    static ASKED: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 fn autostart() -> bool {
-    AUTOSTART.with(|c| {
-        let (v, at) = c.get();
-        if at.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
-            return v;
-        }
-        let v = sys::autostart_enabled();
-        c.set((v, Some(Instant::now())));
-        v
-    })
+    if ASKED.get().is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
+        ASKED.set(Some(Instant::now()));
+        crate::ask_autostart();
+    }
+    crate::AUTOSTART.load(Ordering::Relaxed)
 }
 
 fn round1(q: &std::collections::VecDeque<f32>) -> Vec<f32> {
@@ -554,7 +550,7 @@ fn handle(a: &mut App, v: Value) {
     if let Some(on) = flag(&v, "autostart") {
         match sys::set_autostart(on) {
             Ok(()) => {
-                AUTOSTART.with(|c| c.set((on, Some(Instant::now()))));
+                crate::autostart_is(on);
                 if let Some(ui) = &a.ui {
                     ui.global::<S>().set_autostart(on);
                 }
