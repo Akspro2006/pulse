@@ -266,13 +266,6 @@ pub fn set_lights(a: &mut App, bar: lights::LightCfg, logo: lights::LightCfg) {
     let _ = a.tx.send(Cmd::ApplyExtras);
 }
 
-/// A second Pulse window with made-up readings, on a pretended Predator with every light.
-pub fn open_demo() {
-    if let Ok(me) = std::env::current_exe() {
-        let _ = std::process::Command::new(me).arg("--demo").spawn();
-    }
-}
-
 
 // ---------------------------------------------------------------------- painting keys
 thread_local! {

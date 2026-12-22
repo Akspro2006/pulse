@@ -183,7 +183,7 @@ If you change the lighting by hand at night, yours stays until the next evening.
   - Effects for both: Breathing, Heartbeat, Rainbow, Fire, Aurora, Temperature, Load, Battery, Power mode, Music and Beat. The bar also has Scanner, Comet and Ripple, which travel along it. Speed, brightness and, where it makes sense, colour.
   - **Music** and **Beat** follow the sound playing, whatever the keyboard shows: Music has the bass in the middle and the treble at the ends, Beat flashes in your colour. Pulse listens only while one of them is on, and keeps nothing.
   - A bar or logo that sits behind the laptop's firmware (PH16-71) changes twice a second at most, so calm effects look best there.
-- **Predator demo** (Settings): opens a second Pulse window that shows every light and mode a Predator can have, with made-up readings. It touches no hardware and saves nothing. The same from a terminal: `pulse --demo`.
+- **Predator demo**: `pulse --demo` in a terminal opens a second Pulse window that shows every light and mode a Predator can have, with made-up readings. It touches no hardware, saves nothing, leaves the keys to the real Pulse, and closing it ends it.
 
 ## History and insights
 
@@ -232,7 +232,7 @@ If you change the lighting by hand at night, yours stays until the next evening.
 ### Charging sounds
 Pulse plays a sound of its own when the charger goes in, and another when it comes out (on by default). There are six sets, Glass, Power up, Marimba, Arcade, Reactor and Soft, plus "No sound". The two moments are chosen separately, with a volume, and a click plays them.
 
-- **In place of the system's**: on Windows, Pulse mutes "System sounds" in the volume mixer for 2.5 seconds as the charger goes in or out, then switches them back on. On Linux it switches off the desktop's plug and unplug sounds for your account while the option is on, the way sound themes provide for it.
+- **In place of the system's**: on Windows, Pulse mutes "System sounds" in the volume mixer for 2.5 seconds as the charger goes in or out, then switches them back on. A docking station's own sound is muted along with it. On Linux it switches off the desktop's plug and unplug sounds for your account while the option is on, the way sound themes provide for it.
 - A beep made by the laptop's own hardware can't be changed by any program.
 - Pulse makes the sounds itself, note by note; there are no recordings in it.
 

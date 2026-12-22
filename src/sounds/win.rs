@@ -12,8 +12,9 @@ use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::SystemServices::GUID_ACDC_POWER_SOURCE;
-use windows::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_CALLBACK;
-use windows::core::{Interface, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{Interface, PCWSTR, w};
 
 #[derive(Default)]
 pub struct Player {
@@ -49,6 +50,7 @@ unsafe extern "system" fn changed(_: *const c_void, _: u32, setting: *const c_vo
         if s.PowerSetting == GUID_ACDC_POWER_SOURCE {
             if let Some(tx) = POWER.lock().unwrap().as_ref() {
                 // 0 charger, 1 battery, 2 a UPS
+                noted("power source", Some(s.Data[0] == 0));
                 let _ = tx.send(Msg::Power(s.Data[0] == 0));
             }
         }
@@ -56,9 +58,73 @@ unsafe extern "system" fn changed(_: *const c_void, _: u32, setting: *const c_vo
     0
 }
 
-/// Windows says at once when the charger comes or goes; no window or polling needed.
+/// One line in the log for each notice about the charger, with the milliseconds since the first
+/// of them: which came first is what decides whether Windows' own sound is caught in time.
+fn noted(what: &str, on: Option<bool>) {
+    static FIRST: Mutex<Option<(Instant, Option<bool>)>> = Mutex::new(None);
+    let mut first = FIRST.lock().unwrap();
+    let t = match *first {
+        Some((t, _)) if t.elapsed() < Duration::from_secs(4) => t,
+        _ => Instant::now(),
+    };
+    let known = first.and_then(|(_, s)| s);
+    *first = Some((t, on.or(known)));
+    drop(first);
+    // the battery's level moves every few minutes: only a change of the charger is worth a line
+    if on.is_none() || on != known {
+        let says = match on {
+            Some(true) => "plugged in",
+            Some(false) => "on battery",
+            None => "something changed",
+        };
+        crate::log(&format!("charger: {what}, {says}, +{} ms", t.elapsed().as_millis()));
+    }
+}
+
+const DBT_CONFIGCHANGED: usize = 0x18;
+
+/// What Windows tells every window. Its taskbar plays the device sound on the first of these,
+/// up to a second before the power source's own notification arrives.
+unsafe extern "system" fn broadcast(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let tell = |m| {
+        if let Some(tx) = POWER.lock().unwrap().as_ref() {
+            let _ = tx.send(m);
+        }
+    };
+    let config = msg == WM_DEVICECHANGE && wp.0 == DBT_CONFIGCHANGED;
+    if config {
+        tell(Msg::Hush);
+        noted("hardware set-up", None);
+    }
+    if config || (msg == WM_POWERBROADCAST && wp.0 == PBT_APMPOWERSTATUSCHANGE as usize) {
+        let on = crate::stats::power().on_ac;
+        noted("power status", Some(on));
+        tell(Msg::Power(on));
+    }
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
+
+/// A hidden top-level window: messages to every window don't reach message-only ones.
+fn hear_broadcasts() {
+    let _ = std::thread::Builder::new().name("charger".into()).spawn(|| unsafe {
+        let inst = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap_or_default();
+        let wc = WNDCLASSW { lpfnWndProc: Some(broadcast), hInstance: inst.into(), lpszClassName: w!("PulseCharger"), ..Default::default() };
+        RegisterClassW(&wc);
+        if CreateWindowExW(WS_EX_TOOLWINDOW, w!("PulseCharger"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None).is_err() {
+            crate::log("charging sounds: no window for the early notice");
+            return;
+        }
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            DispatchMessageW(&msg);
+        }
+    });
+}
+
+/// Windows says when the charger comes or goes in more than one way; the first one counts.
 pub fn follow(tx: Sender<Msg>) {
     *POWER.lock().unwrap() = Some(tx);
+    hear_broadcasts();
     let mut how = DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS { Callback: Some(changed), Context: std::ptr::null_mut() };
     let mut handle = std::ptr::null_mut();
     // Windows keeps a copy of `how`; the registration lasts as long as Pulse
@@ -174,6 +240,82 @@ mod tests {
         assert_eq!(state(), before);
         assert!(!mark().exists());
         assert!(took < Duration::from_millis(60), "{took:?}");
+    }
+
+    /// Tells the real taskbar and Pulse at once what Windows tells them, without and with Pulse
+    /// listening: the taskbar's sound must be heard the first time and not the second.
+    #[test]
+    #[ignore]
+    fn taskbar_is_kept_quiet() {
+        use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+        let q = Quiet::new(false);
+        let meter: IAudioMeterInformation = unsafe { q.devices.as_ref().unwrap().GetDefaultAudioEndpoint(eRender, eConsole).unwrap().Activate(CLSCTX_ALL, None).unwrap() };
+        let listen = |ms: u64| {
+            let (t, mut top, mut first) = (Instant::now(), 0f32, None);
+            while t.elapsed() < Duration::from_millis(ms) {
+                let p = unsafe { meter.GetPeakValue().unwrap() };
+                if p > 0.003 && first.is_none() {
+                    first = Some(t.elapsed().as_millis());
+                }
+                top = top.max(p);
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            (top, first)
+        };
+        let tray = unsafe { FindWindowW(w!("SystemTray_Main"), None) }.expect("the taskbar's window");
+        let tell = |h: HWND| unsafe { PostMessageW(Some(h), WM_DEVICECHANGE, WPARAM(DBT_CONFIGCHANGED), LPARAM(0)).unwrap() };
+        println!("quiet before: {:?}", listen(300));
+        tell(tray);
+        println!("the taskbar alone: {:?}", listen(1800));
+        let c = super::super::Choice { on: true, plug: 6, unplug: 6, volume: 70 };
+        super::super::start(c, true);
+        std::thread::sleep(Duration::from_millis(500));
+        let own = unsafe { FindWindowW(w!("PulseCharger"), None) }.expect("Pulse's window");
+        tell(tray);
+        tell(own);
+        let with = listen(1800);
+        println!("with Pulse: {with:?}");
+        super::super::stop();
+        assert!(with.0 < 0.003);
+        assert!(q.sessions().iter().all(|v| unsafe { !v.GetMute().unwrap().as_bool() }));
+    }
+
+    /// Plays Windows' own device sound the way its taskbar does, heard and muted.
+    #[test]
+    #[ignore]
+    fn mute_reaches_the_device_sound() {
+        use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+        let mut q = Quiet::new(false);
+        let meter: IAudioMeterInformation = unsafe { q.devices.as_ref().unwrap().GetDefaultAudioEndpoint(eRender, eConsole).unwrap().Activate(CLSCTX_ALL, None).unwrap() };
+        let listen = |ms: u64| {
+            let (t, mut top, mut first) = (Instant::now(), 0f32, None);
+            while t.elapsed() < Duration::from_millis(ms) {
+                let p = unsafe { meter.GetPeakValue().unwrap() };
+                if p > 0.003 && first.is_none() {
+                    first = Some(t.elapsed().as_millis());
+                }
+                top = top.max(p);
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            (top, first)
+        };
+        let play = || unsafe { PlaySoundW(windows::core::w!("DeviceConnect"), None, SND_FLAGS(0x280003)).as_bool() };
+        println!("before anything: {:?}", listen(400));
+        println!("played {}: {:?}", play(), listen(1500));
+        println!("again {}: {:?}", play(), listen(1500));
+        let t = Instant::now();
+        q.moment();
+        println!("muting took {:?}", t.elapsed());
+        println!("muted {}: {:?}", play(), listen(1500));
+        q.over();
+        play();
+        let a = listen(200);
+        q.moment();
+        println!("muted 200 ms in: {a:?}, then {:?}, and {:?}", listen(60), listen(1200));
+        q.over();
+        let t = Instant::now();
+        super::super::make(0, true, 70);
+        println!("making a sound took {:?}", t.elapsed());
     }
 
     /// Windows reports the power source right after asking.

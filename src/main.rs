@@ -451,6 +451,9 @@ fn nitro_state_text(replace: bool, installed: bool, disabled: bool) -> String {
 /// NitroSense key, from any source. Debounced: the key can arrive both as a firmware event
 /// and as a key press, which must not open and immediately close the window.
 fn launch_pressed() {
+    if is_demo() {
+        return; // the key belongs to the real Pulse
+    }
     let go = with_app(|a| {
         if a.last_launch.elapsed() < Duration::from_millis(700) {
             return false;
@@ -864,7 +867,7 @@ fn extras_changed(a: &mut App) {
         st.overlay_chips = s.get_overlay_chips();
         st.overlay_fans = s.get_overlay_fans();
     });
-    keys::SHORTCUTS.store(a.settings().shortcuts, std::sync::atomic::Ordering::Relaxed);
+    keys::SHORTCUTS.store(a.settings().shortcuts && !is_demo(), std::sync::atomic::Ordering::Relaxed);
     overlay_layout(a);
     // layers show at once
     let _ = a.tx.send(Cmd::ApplyLighting);
@@ -1430,10 +1433,7 @@ fn open_window(a: &mut App) {
     wire(&ui);
     ui.window().on_close_requested(|| {
         Timer::single_shot(Duration::ZERO, || {
-            with_app(close_window);
-            if std::env::args().any(|a| a == "--demo") {
-                let _ = slint::quit_event_loop(); // no tray icon to come back from
-            }
+            shut_window();
         });
         slint::CloseRequestResponse::KeepWindowShown
     });
@@ -1513,6 +1513,21 @@ fn open_window(a: &mut App) {
 }
 
 /// Closing destroys the whole window (renderer, GPU context, textures): the tray keeps ~nothing in memory.
+/// "--demo": the second Pulse window with made-up readings.
+fn is_demo() -> bool {
+    static DEMO: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::args().any(|a| a == "--demo"));
+    *DEMO
+}
+
+/// The window's close button. Pulse stays in the tray; the demo has no tray icon to come back
+/// from, so it ends.
+fn shut_window() {
+    with_app(close_window);
+    if is_demo() {
+        let _ = slint::quit_event_loop();
+    }
+}
+
 fn close_window(a: &mut App) {
     if let Some(ui) = a.ui.take() {
         let _ = ui.hide();
@@ -2044,9 +2059,7 @@ fn wire(ui: &AppWindow) {
         });
     });
     s.on_close(|| {
-        Timer::single_shot(Duration::ZERO, || {
-            with_app(close_window);
-        });
+        Timer::single_shot(Duration::ZERO, shut_window);
     });
     s.on_set_fan_mode(|i| {
         with_app(|a| set_fan(a, i));
@@ -2174,7 +2187,6 @@ fn wire(ui: &AppWindow) {
     s.on_paint(|x, y, begin| {
         with_app(|a| extras::paint(a, x, y, begin));
     });
-    s.on_open_demo(extras::open_demo);
     s.on_fx_use(|i| {
         with_app(|a| maker::use_effect(a, i.max(0) as usize));
     });
@@ -2799,7 +2811,7 @@ notification events at: {}
     let setup_preview = std::env::args().any(|a| a == "--setup-preview");
     // "--demo": Pulse as it looks on a Predator with every light and mode, with made-up
     // readings. It touches no hardware and saves nothing.
-    let show_demo = std::env::args().any(|a| a == "--demo");
+    let show_demo = is_demo();
     if show_demo {
         // Safety: nothing else runs yet
         unsafe {
@@ -2964,8 +2976,8 @@ notification events at: {}
     keys::LAUNCH_VK.store(settings.launch_vk, std::sync::atomic::Ordering::Relaxed);
     keys::LAUNCH_SCAN.store(settings.launch_scan, std::sync::atomic::Ordering::Relaxed);
     keys::LAUNCH_BLOCK.store(settings.launch_block, std::sync::atomic::Ordering::Relaxed);
-    keys::BLOCK_WIN.store(settings.block_win_keys, std::sync::atomic::Ordering::Relaxed);
-    keys::SHORTCUTS.store(settings.shortcuts, std::sync::atomic::Ordering::Relaxed);
+    keys::BLOCK_WIN.store(settings.block_win_keys && !show_demo, std::sync::atomic::Ordering::Relaxed);
+    keys::SHORTCUTS.store(settings.shortcuts && !show_demo, std::sync::atomic::Ordering::Relaxed);
     keys::LOCK_POPUP.store(settings.lock_popup && !dev_snapshot, std::sync::atomic::Ordering::Relaxed);
     keys::set_light_keys(settings.light_keys);
     keys::expect_light_keys(settings.light_keys_seen || machine.family != model::Family::Other);

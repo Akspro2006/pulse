@@ -277,7 +277,6 @@ export global S {
     // what they show now, lamp by lamp
     in property <[color]> live-bar;
     in property <color> live-logo;
-    callback open-demo();
     public pure function light-fx(e: int) -> string {
         return ["Breathing", "Heartbeat", "Rainbow", "Scanner", "Comet", "Ripple", "Fire", "Aurora", "Temperature", "Load", "Battery", "Power mode", "Music", "Beat"][e];
     }
@@ -2669,7 +2668,6 @@ export component AppWindow inherits Window {
         if S.page == 5 : HorizontalLayout {
             x: parent.width - self.preferred-width; y: 6px; spacing: 10px;
             if S.usb-charging >= 0 || S.boot-sound >= 0 || S.has-light-keys : TextButton { label: "Laptop options"; clicked => { S.laptop-open = true; } }
-            TextButton { label: "Predator demo"; clicked => { S.open-demo(); } }
             TextButton { label: "Pop-ups and sounds"; clicked => { S.sounds-open = true; } }
             TextButton { label: "Shortcuts"; clicked => { S.shortcuts-open = true; } }
         }
