@@ -257,6 +257,8 @@ pub struct Settings {
     pub backlight_timeout: bool,
     pub launch_vk: u32,
     pub launch_scan: u32,
+    /// how long it takes to repeat while held, in ms (0: not known yet)
+    pub launch_repeat: u32,
     pub launch_block: bool,
     pub sync_windows_power: bool,
     pub fan_guard: bool,
@@ -510,6 +512,7 @@ impl Default for Settings {
             backlight_timeout: false,
             launch_vk: 0,
             launch_scan: 0,
+            launch_repeat: 0,
             launch_block: false,
             sync_windows_power: true,
             fan_guard: true,

@@ -32,6 +32,7 @@ mod maker;
 mod linux_app;
 #[cfg(target_os = "linux")]
 mod linux_check;
+mod machine;
 mod media;
 mod mixer;
 mod model;
@@ -276,6 +277,7 @@ struct App {
     accent_to: [f32; 3],
     accent_t0: Instant,
     angles: (f32, f32),
+    art: Option<machine::Art>,
     anim_last: Instant,
     clock: f32,
     drag: Option<((i32, i32), (i32, i32))>,
@@ -456,11 +458,11 @@ fn nitro_state_text(replace: bool, installed: bool, disabled: bool) -> String {
 
 /// NitroSense key, from any source. Debounced: the key can arrive both as a firmware event
 /// and as a key press, which must not open and immediately close the window.
-fn launch_pressed() {
+fn launch_pressed(at: Instant) {
     if is_demo() {
         return; // the key belongs to the real Pulse
     }
-    with_app(|a| match a.nitro.press(Instant::now()) {
+    with_app(|a| match a.nitro.press(at) {
         hold::Is::First => {
             a.launch_opened = false;
             if a.wheel.is_some() {
@@ -473,9 +475,14 @@ fn launch_pressed() {
             } else if showing(a) {
                 close_window(a);
             } else if wheel::on_hold(a) && (a.settings().launch_vk != 0 || a.nitro.repeats()) {
-                let wait = a.nitro.wait();
+                let wait = a.nitro.wait().saturating_sub(at.elapsed());
                 a.launch_wait.start(TimerMode::SingleShot, wait, || {
-                    with_app(launch_tap);
+                    with_app(|a| {
+                        // it did repeat; that news is next in line
+                        if !a.nitro.still_down(hold::last_heard()) {
+                            launch_tap(a);
+                        }
+                    });
                 });
             } else {
                 launch_tap(a);
@@ -483,13 +490,21 @@ fn launch_pressed() {
         }
         hold::Is::Held if wheel::on_hold(a) => {
             a.launch_wait.stop();
+            log(&format!("the app key is held, heard {} ms after it went down", a.nitro.since_first(at).as_millis()));
             // the keyboard was slower to repeat than expected: Pulse makes way again
             if std::mem::take(&mut a.launch_opened) {
                 close_window(a);
             }
             wheel::open(a);
         }
-        _ => {}
+        _ => {
+            // measured: remembered, so a tap needn't wait longer than it has to
+            let ms = a.nitro.seen().map_or(0, |d| d.as_millis() as u32);
+            if ms != 0 && ms.abs_diff(a.settings().launch_repeat) > 40 {
+                log(&format!("the app key repeats after {ms} ms when held"));
+                a.edit(|st| st.launch_repeat = ms);
+            }
+        }
     });
 }
 
@@ -582,6 +597,13 @@ fn push_telemetry(ui: &AppWindow, t: &Telemetry, h: &History) {
 fn targets(t: &Telemetry) -> [f32; 4] {
     let (cl, gl) = t.stats.map(|s| (s.cpu_load, s.gpu_load)).unwrap_or((0.0, 0.0));
     [t.sensors.cpu_temp, t.sensors.gpu_temp, cl, gl]
+}
+
+/// The laptop's fans and heat pipes.
+fn show_machine(a: &mut App) {
+    let Some(ui) = &a.ui else { return };
+    let t = &a.last.sensors;
+    machine::Art::show(&mut a.art, ui, [a.shown[0], a.shown[1]], [t.cpu_rpm, t.gpu_rpm], [a.angles.0, a.angles.1]);
 }
 
 fn set_shown(ui: &AppWindow, v: [f32; 4]) {
@@ -1296,7 +1318,10 @@ unsafe extern "system" fn frame_proc(
                 let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
                 let scan = ((lp.0 as usize >> 16) & 0xFF) as u32;
                 if down && crate::keys::window_key(wp.0 as u32, scan, lp.0 as usize & (1 << 24) != 0) {
-                    let _ = slint::invoke_from_event_loop(launch_pressed);
+                    let _ = slint::invoke_from_event_loop({
+                        let at = hold::heard();
+                        move || launch_pressed(at)
+                    });
                 }
                 LRESULT(0)
             }
@@ -1502,12 +1527,14 @@ fn open_window(a: &mut App) {
             let s = ui.global::<S>();
             a.clock += dt;
             s.set_t(a.clock);
+            s.set_beat(!s.get_beat());
             // visual spin: ~2 turns per second at 3000 RPM
             let vis = |rpm: u32| (rpm as f32 * 0.045).min(150.0);
-            a.angles.0 = (a.angles.0 + vis(a.last.sensors.cpu_rpm) * dt) % 360.0;
-            a.angles.1 = (a.angles.1 + vis(a.last.sensors.gpu_rpm) * dt) % 360.0;
-            s.set_cpu_fan_angle(a.angles.0);
-            s.set_gpu_fan_angle(a.angles.1);
+            // at 2 fps they would jump
+            if since < 0.5 && !s.get_reduce_motion() {
+                a.angles.0 = (a.angles.0 + vis(a.last.sensors.cpu_rpm) * dt) % 360.0;
+                a.angles.1 = (a.angles.1 + vis(a.last.sensors.gpu_rpm) * dt) % 360.0;
+            }
             // ease the readings here, at our own frame rate: a Slint `animate` on values that
             // change every second would redraw at the display's full refresh rate
             let goal = targets(&a.last);
@@ -1515,18 +1542,21 @@ fn open_window(a: &mut App) {
             let mut moved = false;
             for i in 0..4 {
                 let d = goal[i] - a.shown[i];
-                if d.abs() > 0.02 {
-                    a.shown[i] += d * k;
+                if d != 0.0 {
+                    // the last bit at once: nobody sees a third of a degree creep in
+                    a.shown[i] = if d.abs() < 0.3 { goal[i] } else { a.shown[i] + d * k };
                     moved = true;
                 }
             }
             if moved {
                 set_shown(ui, a.shown);
             }
+            show_machine(a);
             extras::show_live(a);
         });
     });
     a.ui = Some(ui);
+    show_machine(a);
     push_recent(a);
     phone::fill(a);
     phone::push(a);
@@ -1551,6 +1581,7 @@ fn shut_window() {
 
 fn close_window(a: &mut App) {
     if let Some(ui) = a.ui.take() {
+        a.art = None;
         let _ = ui.hide();
         a.anim.stop();
         a.accent_timer.stop();
@@ -2801,6 +2832,25 @@ notification events at: {}
         let none: Arc<Mutex<Option<hw::Acer>>> = Arc::new(Mutex::new(None));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let used = || {
+            use windows::Win32::Foundation::FILETIME;
+            let mut t = [FILETIME::default(); 4];
+            let [a, b, c, d] = &mut t;
+            unsafe {
+                let _ = windows::Win32::System::Threading::GetProcessTimes(windows::Win32::System::Threading::GetCurrentProcess(), a, b, c, d);
+            }
+            (t[2].dwLowDateTime as f32 + t[3].dwLowDateTime as f32) / 1e4
+        };
+        let mut m = stats::Monitor::new();
+        rep.push(format!("+ loads: {:?}", private()));
+        let t = used();
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(100));
+            m.sample();
+        }
+        rep.push(format!("after 20 looks: {:?}, {:.1} ms of processor time each", private(), (used() - t) / 20.0));
+        gpu::present();
+        rep.push(format!("+ graphics clocks: {:?}", private()));
         media::start();
         std::thread::sleep(Duration::from_secs(4));
         rep.push(format!("+ media: {:?}", private()));
@@ -2993,6 +3043,7 @@ notification events at: {}
     }
     keys::LAUNCH_VK.store(settings.launch_vk, std::sync::atomic::Ordering::Relaxed);
     keys::LAUNCH_SCAN.store(settings.launch_scan, std::sync::atomic::Ordering::Relaxed);
+    let repeats = (settings.launch_repeat != 0).then(|| Duration::from_millis(settings.launch_repeat as u64));
     keys::LAUNCH_BLOCK.store(settings.launch_block, std::sync::atomic::Ordering::Relaxed);
     keys::BLOCK_WIN.store(settings.block_win_keys && !show_demo, std::sync::atomic::Ordering::Relaxed);
     keys::SHORTCUTS.store(settings.shortcuts && !show_demo, std::sync::atomic::Ordering::Relaxed);
@@ -3013,7 +3064,7 @@ notification events at: {}
     std::thread::spawn(move || {
         while let Ok(ev) = krx.recv() {
             let _ = slint::invoke_from_event_loop(move || match ev {
-                keys::KeyEvent::Launch => launch_pressed(),
+                keys::KeyEvent::Launch(at) => launch_pressed(at),
                 #[cfg(windows)]
                 keys::KeyEvent::Release(vk, scan, extended) => release_key(vk, scan, extended),
                 #[cfg(not(windows))]
@@ -3100,7 +3151,7 @@ notification events at: {}
                             a.nitro.skip(Instant::now());
                         });
                     } else if with_app(|a| a.settings().launch_hw == sig).unwrap_or(false) {
-                        launch_pressed();
+                        launch_pressed(hold::heard());
                     } else {
                         #[cfg(windows)]
                         if sig == [0x07, 0x04] {
@@ -3189,10 +3240,11 @@ notification events at: {}
         accent_to: [1.0, 0.2, 0.345],
         accent_t0: Instant::now(),
         angles: (0.0, 0.0),
+        art: None,
         anim_last: Instant::now(),
         clock: 0.0,
         drag: None,
-        nitro: hold::Key::new(sys::repeat_delay()),
+        nitro: hold::Key::new(sys::repeat_delay(), repeats),
         launch_wait: Timer::default(),
         launch_opened: false,
         learn_until: None,
@@ -3241,6 +3293,7 @@ notification events at: {}
     }
     media::start();
     with_app(|a| sounds::start(sounds::choice(&a.settings()), snapshot.is_none()));
+    wheel::prepare();
     if snapshot.is_none() {
         battery::start();
         with_app(|a| phone::sync(a, false));
@@ -3352,7 +3405,7 @@ fn snapshot_mode(dir: std::path::PathBuf) {
         if let Ok(v) = std::env::var("PULSE_PRESSES") {
             a.edit(|st| st.launch_vk = 0xFF);
             for ms in v.split(',').filter_map(|n| n.parse().ok()) {
-                Timer::single_shot(Duration::from_millis(ms), launch_pressed);
+                Timer::single_shot(Duration::from_millis(ms), || launch_pressed(hold::heard()));
             }
             let (t, looks) = (Instant::now(), Box::leak(Box::new(Timer::default())));
             let mut was = (true, true);
@@ -3367,7 +3420,8 @@ fn snapshot_mode(dir: std::path::PathBuf) {
                     }
                 }
             });
-            Timer::single_shot(Duration::from_millis(4500), || {
+            let last = v.split(',').filter_map(|n| n.parse::<u64>().ok()).max().unwrap_or(0);
+            Timer::single_shot(Duration::from_millis(4500.max(last + 3000)), || {
                 let _ = slint::quit_event_loop();
             });
             return;

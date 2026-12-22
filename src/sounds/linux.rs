@@ -88,6 +88,7 @@ impl Quiet {
     pub fn until(&self) -> Option<Instant> {
         None
     }
+    pub fn tick(&mut self) {}
     pub fn over(&mut self) {}
 }
 

@@ -193,7 +193,7 @@ fn client(mut s: UnixStream, tx: &Sender<KeyEvent>) {
                     }
                     None
                 }
-                "l" => Some(KeyEvent::Launch),
+                "l" => Some(KeyEvent::Launch(crate::hold::heard())),
                 "b" => Some(KeyEvent::Backlight(arg == "1")),
                 "s" => match arg {
                     "o" => Some(KeyEvent::Overlay),

@@ -1,5 +1,5 @@
-//! Windows: PlaySound, the power source's own notification, and Windows' "System sounds" muted
-//! for the moment its device sound would play over Pulse's.
+//! Windows: PlaySound, the power source's own notification, and the sounds of Windows
+//! and of the sound driver's helper muted for the moment they would play over Pulse's.
 
 use super::{Msg, wav};
 use std::ffi::c_void;
@@ -134,16 +134,46 @@ pub fn follow(tx: Sender<Msg>) {
     }
 }
 
-/// Mutes "System sounds" in the volume mixer for a moment. A file marks that moment, so a
-/// Pulse that was cut off in the middle puts it right at its next start.
+/// Sound drivers' own helpers that play something when the charger moves. Realtek's comes with
+/// the driver of most laptops; its sound is its own, not one of Windows' "System sounds".
+const HELPERS: [&str; 4] = ["rtkauduservice64.exe", "rtkauduservice.exe", "ravbg64.exe", "rtkngui64.exe"];
+/// How long each stays quiet. Realtek's sound came up to three seconds after the first notice.
+const SYSTEM_FOR: Duration = Duration::from_millis(2500);
+const HELPER_FOR: Duration = Duration::from_millis(6000);
+/// A helper may only show up in the volume mixer as it starts to play.
+const LOOK_EVERY: Duration = Duration::from_millis(40);
+
+struct Voice {
+    volume: ISimpleAudioVolume,
+    helper: bool,
+}
+
+/// Mutes "System sounds" and the sound driver's helper in the volume mixer for a moment. A file
+/// marks that moment, so a Pulse that was cut off in the middle puts it right at its next start.
 pub struct Quiet {
     devices: Option<IMMDeviceEnumerator>,
-    muted: Vec<ISimpleAudioVolume>,
-    until: Option<Instant>,
+    muted: Vec<Voice>,
+    since: Option<Instant>,
+    looked: Instant,
+    /// an earlier Pulse left the helper muted, and it isn't in the mixer yet
+    owed: bool,
 }
 
 fn mark() -> PathBuf {
     crate::settings::dir().join("system-sounds-muted")
+}
+
+fn is_helper(pid: u32) -> bool {
+    use windows::Win32::System::Threading::*;
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let mut buf = [0u16; 520];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+        let _ = windows::Win32::Foundation::CloseHandle(p);
+        let path = String::from_utf16_lossy(&buf[..n as usize]).to_ascii_lowercase();
+        ok && path.rsplit('\\').next().is_some_and(|f| HELPERS.contains(&f))
+    }
 }
 
 impl Quiet {
@@ -152,28 +182,35 @@ impl Quiet {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()
         };
-        let q = Quiet { devices, muted: Vec::new(), until: None };
+        let mut q = Quiet { devices, muted: Vec::new(), since: None, looked: Instant::now(), owed: false };
         if real && mark().exists() {
-            for v in q.sessions() {
+            let all = q.voices();
+            for v in &all {
                 unsafe {
-                    let _ = v.SetMute(false, std::ptr::null());
+                    let _ = v.volume.SetMute(false, std::ptr::null());
                 }
             }
-            let _ = std::fs::remove_file(mark());
+            q.owed = !all.iter().any(|v| v.helper);
+            if !q.owed {
+                let _ = std::fs::remove_file(mark());
+            }
         }
         q
     }
 
-    /// The volume of "System sounds" on the default output.
-    fn sessions(&self) -> Vec<ISimpleAudioVolume> {
+    /// "System sounds" and the helpers, as the volume mixer has them now, on the default output.
+    fn voices(&self) -> Vec<Voice> {
         let find = || unsafe {
             let dev = self.devices.as_ref()?.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
             let all = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None).ok()?.GetSessionEnumerator().ok()?;
             let mut out = Vec::new();
             for i in 0..all.GetCount().ok()? {
                 let Ok(s) = all.GetSession(i).and_then(|s| s.cast::<IAudioSessionControl2>()) else { continue };
-                if s.IsSystemSoundsSession() == S_OK {
-                    out.extend(s.cast::<ISimpleAudioVolume>());
+                let system = s.IsSystemSoundsSession() == S_OK;
+                if system || s.GetProcessId().is_ok_and(is_helper) {
+                    if let Ok(volume) = s.cast() {
+                        out.push(Voice { volume, helper: !system });
+                    }
                 }
             }
             Some(out)
@@ -185,36 +222,69 @@ impl Quiet {
     pub fn set(&mut self, _on: bool) {}
 
     pub fn moment(&mut self) {
-        if self.until.is_none() {
-            for v in self.sessions() {
-                unsafe {
-                    // muted by the person already: it stays so
-                    if v.GetMute().is_ok_and(|m| !m.as_bool()) {
+        self.hush(true);
+        self.since = Some(Instant::now());
+    }
+
+    fn hush(&mut self, system: bool) {
+        for v in self.voices().into_iter().filter(|v| v.helper || system) {
+            unsafe {
+                match v.volume.GetMute().map(|m| m.as_bool()) {
+                    Ok(false) => {
                         let _ = std::fs::write(mark(), "");
-                        if v.SetMute(true, std::ptr::null()).is_ok() {
+                        if v.volume.SetMute(true, std::ptr::null()).is_ok() {
                             self.muted.push(v);
                         }
                     }
+                    // left over from an earlier Pulse: this one gives it back
+                    Ok(true) if self.owed && v.helper => {
+                        self.owed = false;
+                        self.muted.push(v);
+                    }
+                    // muted by the person, or by us already: it stays so
+                    _ => {}
                 }
             }
         }
-        self.until = Some(Instant::now() + Duration::from_millis(2500));
+        self.looked = Instant::now();
     }
 
+    /// When `tick` wants to be called next.
     pub fn until(&self) -> Option<Instant> {
-        self.until
+        self.since.map(|_| self.looked + LOOK_EVERY)
+    }
+
+    pub fn tick(&mut self) {
+        let Some(gone) = self.since.map(|t| t.elapsed()) else { return };
+        if gone >= HELPER_FOR {
+            return self.over();
+        }
+        if gone >= SYSTEM_FOR {
+            self.give_back(|v| !v.helper);
+        }
+        self.hush(gone < SYSTEM_FOR);
+    }
+
+    fn give_back(&mut self, which: impl Fn(&Voice) -> bool) {
+        self.muted.retain(|v| {
+            let back = which(v);
+            if back {
+                unsafe {
+                    let _ = v.volume.SetMute(false, std::ptr::null());
+                }
+            }
+            !back
+        });
     }
 
     pub fn over(&mut self) {
-        if self.until.take().is_none() {
+        if self.since.take().is_none() {
             return;
         }
-        for v in self.muted.drain(..) {
-            unsafe {
-                let _ = v.SetMute(false, std::ptr::null());
-            }
+        self.give_back(|_| true);
+        if !self.owed {
+            let _ = std::fs::remove_file(mark());
         }
-        let _ = std::fs::remove_file(mark());
     }
 }
 
@@ -227,17 +297,28 @@ mod tests {
     #[ignore]
     fn mutes_and_gives_back() {
         let mut q = Quiet::new(false);
-        let s = q.sessions();
-        assert!(!s.is_empty(), "no System sounds session");
-        let state = || s.iter().map(|v| unsafe { v.GetMute().unwrap().as_bool() }).collect::<Vec<_>>();
-        let before = state();
+        let s = q.voices();
+        assert!(s.iter().any(|v| !v.helper), "no System sounds session");
+        println!("the sound driver's helper is there: {}", s.iter().any(|v| v.helper));
+        let state = |helper: Option<bool>| s.iter().filter(|v| helper.is_none_or(|h| h == v.helper)).map(|v| unsafe { v.volume.GetMute().unwrap().as_bool() }).collect::<Vec<_>>();
+        let before = state(None);
         let t = Instant::now();
         q.moment();
         let took = t.elapsed();
-        let during = state();
-        q.over();
-        assert!(during.iter().all(|m| *m));
-        assert_eq!(state(), before);
+        assert!(state(None).iter().all(|m| *m));
+        // Windows' own come back first, the helper later
+        let turn = |q: &mut Quiet, to: Duration| {
+            while t.elapsed() < to {
+                let Some(next) = q.until() else { break };
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                q.tick();
+            }
+        };
+        turn(&mut q, SYSTEM_FOR + Duration::from_millis(300));
+        assert!(state(Some(false)).iter().all(|m| !*m) && state(Some(true)).iter().all(|m| *m));
+        turn(&mut q, HELPER_FOR + Duration::from_millis(100));
+        assert!(q.until().is_none());
+        assert_eq!(state(None), before);
         assert!(!mark().exists());
         assert!(took < Duration::from_millis(60), "{took:?}");
     }
@@ -363,7 +444,7 @@ mod tests {
         println!("with Pulse: {with:?}");
         super::super::stop();
         assert!(with.0 < 0.003);
-        assert!(q.sessions().iter().all(|v| unsafe { !v.GetMute().unwrap().as_bool() }));
+        assert!(q.voices().iter().all(|v| unsafe { !v.volume.GetMute().unwrap().as_bool() }));
     }
 
     /// Plays Windows' own device sound the way its taskbar does, heard and muted.

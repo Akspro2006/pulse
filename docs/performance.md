@@ -45,6 +45,8 @@ and CPU the same way. CPU is a share of the whole processor (16 threads).
 | In the tray, without Screen glow | **6 MB** working set once Windows trims it, about 22 MB private | Window closed, Task Manager / `GetProcessMemoryInfo` |
 | In the tray with Screen glow running | **0.18 % CPU** average (0.58 % peak) | Screen glow capturing at 30 fps, tray only |
 | Window open, demo mode | **42 MB** working set, 13 MB private (Pulse 1.5: 176 MB / 99 MB) | Demo mode, window open, after it settles |
+| Window open and in front, everything moving | **1.6 to 2.2 % CPU** (Pulse 1.12.2: about 5 %) | Demo mode, four pages, 8 seconds each |
+| Reading the CPU and GPU load | **+4 MB** private (Pulse 1.12.2: +24 MB) | `pulse.exe --mem`: added memory after 20 readings |
 | Screen glow's capture | **+30 MB** private (Pulse 1.5: +49 MB) | Added memory when capture starts |
 | Phone remote and media controls | +13 MB working set, under 1 MB private | Added memory when started |
 | One keyboard colour update | **0.25 ms** (the Python / WMI prototype took 30 ms) | Timing the firmware call |
@@ -76,6 +78,16 @@ Duplication, shrunk on the GPU (mipmaps) to a 120 × 67 grid, and only that grid
 to the CPU. The capture device is created single-threaded, without the driver's worker threads,
 and released after 5 seconds of pause (for example while a full-screen game has exclusive
 access). Zone colours go to the keyboard only when they actually change.
+
+When nothing on the screen changes, Pulse waits for the next change instead of looking 30 times a second.
+
+**Draws only what changed.** The laptop in the window has three small areas that move in every
+frame, and only those are drawn again. The fans' blades, the heat pipes and the fans' housings are
+painted once and kept. The quick wheel repaints only the slices and the hub that change, and
+nothing at all while it stands still.
+
+**The loads come from Windows itself.** The graphics card's load and clock are read from Windows'
+graphics kernel. NVIDIA's monitoring library, which takes about 20 MB, isn't loaded for them.
 
 **Frame-rate counting reads only what it needs.** The fps counter listens to Windows' own
 graphics events (DirectX, plus the graphics kernel for Vulkan and OpenGL). A kernel-side event

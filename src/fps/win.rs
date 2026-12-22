@@ -88,6 +88,8 @@ fn props(name: &[u16]) -> Vec<u8> {
         (*p).LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
         (*p).LoggerNameOffset = std::mem::size_of::<EVENT_TRACE_PROPERTIES>() as u32;
         (*p).FlushTimer = 1;
+        // a present is a few dozen bytes: the usual 64 KB for each processor thread would lie idle
+        (*p).BufferSize = 16;
     }
     buf
 }

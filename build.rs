@@ -11,5 +11,7 @@ fn main() {
     // through its scheduled task (as administrator, no UAC prompt), and the setup and the
     // uninstaller ask Windows themselves.
     println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
+    println!("cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}/pulse.manifest", std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    println!("cargo:rerun-if-changed=pulse.manifest");
     println!("cargo:rustc-link-arg-bins=/MANIFESTUAC:level='asInvoker'");
 }

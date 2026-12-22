@@ -1,6 +1,5 @@
 //! The quick wheel: power mode, fans, lighting, microphone, sound, music and the overlay in a
-//! ring over the game. The NitroSense key opens it (it reports only presses, never that it was
-//! let go, so it can't be "hold and release"), or Ctrl+Alt+W.
+//! ring over the game. Holding the NitroSense key opens it (hold.rs), or Ctrl+Alt+W.
 //!
 //! Windows: the game keeps the focus. While the wheel is open the keyboard hook takes the
 //! arrows, Enter, Esc and 1 to 8 for it; the mouse works where the game shows a pointer.
@@ -15,6 +14,7 @@ use crate::{App, QuickWheel, S, WheelItem, with_app};
 use slint::{Color, ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 use draw::{HUB, IN, MID, OUT};
 use std::f32::consts::{PI, TAU};
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -42,8 +42,10 @@ pub struct Wheel {
     /// the picture as last painted, how it should become, and the timer between the two
     scene: draw::Scene,
     goal: draw::Scene,
-    scale: f32,
+    canvas: Option<draw::Canvas>,
     moving: Timer,
+    /// the last frame, so a busy computer skips frames instead of moving slower
+    stepped: Instant,
     /// the part chosen before, for which way to turn
     was: i32,
 }
@@ -91,29 +93,41 @@ fn part_at(x: f32, y: f32, n: usize) -> i32 {
     (((dx.atan2(-dy) + step / 2.0).rem_euclid(TAU) / step) as i32).min(n as i32 - 1)
 }
 
-/// The microphone: whether it is muted (None: there is none), after muting it or not if asked.
-/// On a thread of its own, since Windows' sound interfaces and Pulse's windows need the thread
+/// Asks about the microphone once, so the wheel knows when it first opens.
+pub fn prepare() {
+    let _ = mic(None);
+}
+
+/// The microphone: whether it was muted when last looked at (None: there is none), after muting
+/// it or not if asked. Never waits: the sound system can take half a second to answer. A thread
+/// of its own looks, also since Windows' sound interfaces and Pulse's windows need the thread
 /// they run on set up in ways that exclude each other.
 fn mic(mute: Option<bool>) -> Option<bool> {
-    type Order = (Option<bool>, Sender<Option<bool>>);
-    static ORDERS: OnceLock<Mutex<Sender<Order>>> = OnceLock::new();
+    // 0 not known yet, 1 heard, 2 muted, 3 no microphone
+    static NOW: AtomicU8 = AtomicU8::new(0);
+    static ORDERS: OnceLock<Mutex<Sender<Option<bool>>>> = OnceLock::new();
     let orders = ORDERS.get_or_init(|| {
-        let (tx, rx) = channel::<Order>();
+        let (tx, rx) = channel::<Option<bool>>();
         let _ = std::thread::Builder::new().name("mic".into()).spawn(move || {
-            for (mute, answer) in rx {
-                let mut now = crate::audio::mic_muted();
-                if let (Some(m), Some(_)) = (mute, now) {
+            while let Ok(first) = rx.recv() {
+                // questions that piled up while the sound system was busy need one answer
+                let mute = rx.try_iter().fold(first, |a, b| b.or(a));
+                if let Some(m) = mute {
                     crate::audio::mute_mic(m);
-                    now = crate::audio::mic_muted();
                 }
-                let _ = answer.send(now);
+                NOW.store(crate::audio::mic_muted().map_or(3, |m| 1 + m as u8), Relaxed);
             }
         });
         Mutex::new(tx)
     });
-    let (tx, rx) = channel();
-    orders.lock().unwrap().send((mute, tx)).ok()?;
-    rx.recv_timeout(Duration::from_millis(400)).ok()?
+    if let Some(m) = mute {
+        NOW.store(1 + m as u8, Relaxed);
+    }
+    let _ = orders.lock().unwrap().send(mute);
+    match NOW.load(Relaxed) {
+        3 => None,
+        n => Some(n == 2),
+    }
 }
 
 fn items() -> Vec<What> {
@@ -208,7 +222,8 @@ pub fn open(a: &mut App) {
         used: now,
         scene: Default::default(),
         goal: Default::default(),
-        scale: 0.0,
+        canvas: None,
+        stepped: now,
         moving: Timer::default(),
         was: 0,
     });
@@ -390,10 +405,24 @@ fn repaint(a: &mut App) {
         w.scene.chosen = w.goal.chosen.clone();
         (w.scene.hub, w.scene.open, w.scene.turn, w.scene.heat) = (w.goal.hub, w.goal.open, w.goal.turn, w.goal.heat);
     }
-    if w.scene != w.goal || w.scale != scale {
-        w.scale = scale;
-        frame(w);
+    // a degree more or less isn't worth an animation, nor painting for
+    for k in 0..2 {
+        let by = (w.goal.heat[k] - w.scene.heat[k]).abs();
+        if by < 0.012 {
+            w.goal.heat[k] = w.scene.heat[k];
+        } else if by < 0.12 && w.scene.open >= 1.0 {
+            w.scene.heat[k] = w.goal.heat[k];
+        }
     }
+    let new = w.canvas.as_ref().is_none_or(|c| c.per() != scale);
+    if new {
+        w.canvas = Some(draw::Canvas::new(scale));
+    }
+    if w.moving.running() && !new {
+        return; // the next frame has it
+    }
+    w.stepped = Instant::now() - Duration::from_millis(16);
+    frame(w);
     if w.scene != w.goal && !w.moving.running() {
         w.moving.start(TimerMode::Repeated, Duration::from_millis(16), || {
             with_app(|a| {
@@ -408,14 +437,19 @@ fn repaint(a: &mut App) {
 }
 
 fn frame(w: &mut Wheel) {
+    // in frames of 16 ms
+    let steps = (w.stepped.elapsed().as_secs_f32() / 0.016).clamp(0.5, 8.0);
+    w.stepped = Instant::now();
     let near = |now: &mut f32, goal: f32, by: f32| {
-        *now += (goal - *now) * by;
-        if (goal - *now).abs() < 0.006 {
+        *now += (goal - *now) * (1.0 - (1.0 - by).powf(steps));
+        if (goal - *now).abs() < 0.01 {
             *now = goal;
         }
     };
     let (s, g) = (&mut w.scene, &w.goal);
-    s.parts = g.parts.clone();
+    if s.parts != g.parts {
+        s.parts = g.parts.clone();
+    }
     s.mode = g.mode;
     s.chosen.resize(g.chosen.len(), 0.0);
     for (c, goal) in s.chosen.iter_mut().zip(&g.chosen) {
@@ -427,8 +461,10 @@ fn frame(w: &mut Wheel) {
         near(&mut s.heat[k], g.heat[k], 0.12);
     }
     // opens at an even pace; the slices ease by themselves
-    s.open = if g.open > s.open { (s.open + 0.07).min(g.open) } else { g.open };
-    w.ui.set_ring(slint::Image::from_rgba8_premultiplied(draw::paint(s, w.scale)));
+    s.open = if g.open > s.open { (s.open + 0.07 * steps).min(g.open) } else { g.open };
+    if let Some(c) = &mut w.canvas {
+        w.ui.set_ring(slint::Image::from_rgba8_premultiplied(c.paint(s)));
+    }
 }
 
 /// Name, how it is, what the up and down keys do, icon, colour and whether it is lit.

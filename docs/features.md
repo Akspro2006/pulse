@@ -232,7 +232,7 @@ If you change the lighting by hand at night, yours stays until the next evening.
 ### Charging sounds
 Pulse plays a sound of its own when the charger goes in, and another when it comes out (on by default). There are six sets, Glass, Power up, Marimba, Arcade, Reactor and Soft, plus "No sound". The two moments are chosen separately, with a volume, and a click plays them.
 
-- **In place of the system's**: on Windows, Pulse mutes "System sounds" in the volume mixer for 2.5 seconds as the charger goes in or out, then switches them back on. A docking station's own sound is muted along with it. On Linux it switches off the desktop's plug and unplug sounds for your account while the option is on, the way sound themes provide for it, and in Linux Mint's own sound settings.
+- **In place of the system's**: on Windows, Pulse mutes "System sounds" in the volume mixer for 2.5 seconds as the charger goes in or out, and the helper of Realtek's sound driver, which has a charger sound of its own, for 6 seconds. Then it switches them back on. A docking station's own sound is muted along with it. On Linux it switches off the desktop's plug and unplug sounds for your account while the option is on, the way sound themes provide for it, and in Linux Mint's own sound settings.
 - A beep made by the laptop's own hardware can't be changed by any program.
 - Pulse makes the sounds itself, note by note; there are no recordings in it.
 

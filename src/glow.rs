@@ -169,6 +169,7 @@ pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<A
     let frame = Duration::from_millis(33);
     let mut last_err_log = Instant::now() - Duration::from_secs(60);
     let mut paused_for = 0u32;
+    let mut still = false;
     #[cfg(target_os = "linux")]
     linux::begin();
     while !stop.load(Ordering::Relaxed) {
@@ -201,7 +202,15 @@ pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<A
             }
         }
         let k = cap.as_mut().unwrap();
-        match k.grab(20) {
+        // a still picture, and the colours are there: wait for the next change instead of
+        // looking 30 times a second (it comes at once when there is one)
+        let wait = if still { 100 } else { 20 };
+        let got = k.grab(wait);
+        if paused.load(Ordering::Relaxed) || stop.load(Ordering::Relaxed) {
+            continue; // meanwhile: the keyboard is someone else's now
+        }
+        still = matches!(got, Ok(None));
+        match got {
             Ok(Some(px)) => {
                 target = targets(&px, k.small_w as usize, k.small_h as usize, &c);
                 if crate::lights::has_keyboard() {
@@ -218,10 +227,12 @@ pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<A
         let mut changed = false;
         for z in 0..4 {
             follow(&mut smooth[z], &target[z], base);
+            still &= (0..3).all(|i| (smooth[z][i] - target[z][i]).abs() < 0.5);
         }
         if crate::lights::has_keyboard() {
             for (now, goal) in key_now.iter_mut().zip(&key_goal) {
                 follow(now, goal, base);
+                still &= (0..3).all(|i| (now[i] - goal[i]).abs() < 0.5);
             }
             crate::fx::send_keys(key_now, 1.0); // the brightness is in the colours already
         }

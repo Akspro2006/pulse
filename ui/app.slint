@@ -111,8 +111,14 @@ export global S {
     in property <float> gpu-min; in property <float> gpu-max;
     in property <string> cpu-temp-path; in property <string> cpu-temp-fill; in property <string> cpu-load-path;
     in property <string> gpu-temp-path; in property <string> gpu-temp-fill; in property <string> gpu-load-path;
-    in property <float> cpu-fan-angle;
-    in property <float> gpu-fan-angle;
+    in property <bool> beat;                  // flips with every frame of the moving laptop
+    // painted in machine.rs: fan blades as they turn, housings and heat pipes; left CPU, right GPU
+    in property <image> blades-l;
+    in property <image> blades-r;
+    in property <image> housing-l;
+    in property <image> housing-r;
+    in property <image> pipes-l;
+    in property <image> pipes-r;
 
     // ---- cooling & power
     in-out property <int> fan-mode;            // 0 auto, 1 max, 2 custom
@@ -663,40 +669,10 @@ component Reading inherits Rectangle {
 
 // ======================================================================= the x-ray
 component Fan inherits Rectangle {
-    in property <float> angle;
+    in property <image> blades;    // and the warm air around them: machine.rs
     in property <color> heat;
-    in property <int> rpm;
     in property <float> rise;      // boot progress 0..1
-    in property <bool> mirror;     // the GPU fan turns the other way
-    property <float> spin: Math.clamp(root.rpm / 5500, 0, 1);
-    property <float> turn: (root.mirror ? -1 : 1) * (root.angle + (1 - root.rise) * 240);
-    property <image> blades: root.mirror ? @image-url("icons/impeller_r.svg") : @image-url("icons/impeller.svg");
-    // warm air inside the scroll
-    Rectangle {
-        width: parent.width * 0.96; height: self.width; border-radius: self.width / 2;
-        background: @radial-gradient(circle, root.heat.transparentize(0.78) 0%, #0c132200 72%);
-    }
-    // swept disc: the faster the fan, the more the blades smear into a disc
-    Rectangle {
-        width: parent.width * 0.86; height: self.width; border-radius: self.width / 2;
-        background: @radial-gradient(circle, #e4ebf800 38%, S.frost.transparentize(1 - 0.10 * root.spin) 62%, #e4ebf800 100%);
-        opacity: root.rise;
-    }
-    // motion trails behind the blades
-    for k in 3 : Image {
-        width: parent.width * 0.86; height: self.width;
-        source: root.blades;
-        colorize: S.frost;
-        opacity: root.rise * root.spin * (0.26 - k * 0.07);
-        transform-rotation: (root.turn - (root.mirror ? -1 : 1) * (k + 1) * 3.2) * 1deg;
-    }
-    Image {
-        width: parent.width * 0.86; height: self.width;
-        source: root.blades;
-        colorize: root.rpm > 0 ? S.frost : S.haze;
-        opacity: root.rise * (1 - 0.3 * root.spin);
-        transform-rotation: root.turn * 1deg;
-    }
+    Image { width: parent.width * 0.96; height: self.width; source: root.blades; opacity: root.rise; }
     // hub cap: does not turn, carries the temperature colour
     Rectangle {
         width: parent.width * 0.2; height: self.width; border-radius: self.width / 2;
@@ -718,7 +694,6 @@ component HeatPipe inherits Rectangle {
     in property <color> heat;
     in property <float> flow;      // 0..1 load
     in property <float> lit;       // boot 0..1
-    property <string> cmd: "M \{root.x0} \{root.y0} L \{root.xt} \{root.y0} L \{root.xt} \{root.yf} L \{root.xe} \{root.yf}";
     property <float> l1: Math.abs(root.xt - root.x0);
     property <float> l2: Math.abs(root.yf - root.y0);
     property <float> l3: Math.abs(root.xe - root.xt);
@@ -733,11 +708,6 @@ component HeatPipe inherits Rectangle {
         if (f * root.len <= root.l1 + root.l2) { return root.y0 + (root.yf - root.y0) * (f * root.len - root.l1) / root.l2; }
         return root.yf;
     }
-    property <color> copper: #c4865a.mix(root.heat, 0.45);
-    Path { width: root.width; height: root.height; viewbox-width: root.width / 1px; viewbox-height: root.height / 1px; commands: root.cmd; stroke: root.heat.transparentize(0.84); stroke-width: 15px; opacity: root.lit; }
-    Path { width: root.width; height: root.height; viewbox-width: root.width / 1px; viewbox-height: root.height / 1px; commands: root.cmd; stroke: root.copper.mix(#000000, 0.55); stroke-width: 7px; opacity: root.lit; }
-    Path { width: root.width; height: root.height; viewbox-width: root.width / 1px; viewbox-height: root.height / 1px; commands: root.cmd; stroke: root.copper; stroke-width: 4.5px; opacity: root.lit; }
-    Path { width: root.width; height: root.height; viewbox-width: root.width / 1px; viewbox-height: root.height / 1px; commands: root.cmd; stroke: #ffffff59; stroke-width: 1.2px; opacity: root.lit; }
     if !S.reduce-motion : Rectangle {
         for i in 3 : Rectangle {
             property <float> f: Math.mod(S.t * (0.16 + root.flow * 0.55) + i / 3, 1);
@@ -887,6 +857,17 @@ component XRay inherits Rectangle {
     changed mode => { root.flash-at = S.t; }
     property <color> batt-c: S.battery >= 0 && S.battery < 20 && !S.on-ac ? #ff6a3d : (S.charging ? S.glacier : #5ff0b8);
 
+    // What moves in every frame lies in these three areas. Named first, they are what gets drawn
+    // again; left to itself the renderer would join the many small parts into one large area.
+    if !S.reduce-motion : Rectangle {
+        Rectangle { x: 184px; y: -16px; width: 300px; height: 192px; background: S.beat ? #00000000 : #01000000; }
+        Rectangle { x: 630px; y: -16px; width: 300px; height: 192px; background: S.beat ? #00000000 : #01000000; }
+        Rectangle {
+            x: S.charging ? 312px : 474px; width: S.charging ? 488px : 164px; y: S.charging ? 354px : 377px; height: S.charging ? 51px : 28px;
+            background: S.beat ? #00000000 : #01000000;
+        }
+    }
+
     // hot air leaving the rear exhaust, as fast as the fans spin
     if !S.reduce-motion : Rectangle {
         opacity: root.fans * root.f-cool;
@@ -906,18 +887,29 @@ component XRay inherits Rectangle {
     Rectangle {
         x: 150px; y: 6px; width: 812px; height: 386px;
         border-radius: 24px;
-        background: @linear-gradient(180deg, #142036 0%, #0f1829 70%, #0d1525 100%);
-        border-width: 1.5px; border-color: S.wire.mix(root.mc, 0.58);
+        background: #142036;
         // the chassis glows in the mode's colour, more as the mode gets stronger
         drop-shadow-blur: 22px + root.drive * 10px;
         drop-shadow-color: root.mc.transparentize(0.86 - root.drive * 0.05);
         opacity: Math.clamp(root.boot * 4, 0, 1);
-        clip: true;
+        // darker towards the front, #142036 to #0f1829 to #0d1525. In plain strips, as the whole
+        // way is only 17 shades: a gradient this large costs several times as much in every frame.
+        for i in 13 : Rectangle {
+            property <float> f: (i + 1.5) / 14;
+            y: (i + 1) * 27px; height: i == 12 ? parent.height - 351px : 27px;
+            border-bottom-left-radius: i == 12 ? 24px : 0px;
+            border-bottom-right-radius: i == 12 ? 24px : 0px;
+            background: self.f < 0.7 ? #0f1829.mix(#142036, self.f / 0.7) : #0d1525.mix(#0f1829, (self.f - 0.7) / 0.3);
+        }
         // a sweep of light across the machine when the mode changes
         if root.flash < 1 && !S.reduce-motion : Rectangle {
-            x: root.flash * (parent.width + 160px) - 160px; width: 160px;
-            background: @linear-gradient(90deg, #00000000 0%, root.mc.transparentize(0.75) 70%, root.mc.transparentize(0.5) 100%);
+            border-radius: 24px; clip: true;
+            Rectangle {
+                x: root.flash * (parent.width + 160px) - 160px; width: 160px;
+                background: @linear-gradient(90deg, #00000000 0%, root.mc.transparentize(0.75) 70%, root.mc.transparentize(0.5) 100%);
+            }
         }
+        Rectangle { border-radius: 24px; border-width: 1.5px; border-color: S.wire.mix(root.mc, 0.58); }
         // bevel highlight along the rear edge
         Rectangle { x: 24px; y: 1px; width: parent.width - 48px; height: 1px; background: #ffffff1c; }
         // rear vents between the fin stacks
@@ -953,6 +945,8 @@ component XRay inherits Rectangle {
     // heat pipes: two from each chip, across the fans and into that side's fins
     Rectangle {
         opacity: root.f-cool;
+        Image { x: 184px; y: 16px; width: 300px; height: 114px; source: S.pipes-l; opacity: root.pipes; }
+        Image { x: 630px; y: 16px; width: 300px; height: 114px; source: S.pipes-r; opacity: root.pipes; }
         HeatPipe { width: root.width; height: root.height; x0: 474; y0: 94; xt: 352; yf: 27; xe: 194; heat: root.ch; flow: S.cpu-load / 100; lit: root.pipes; }
         HeatPipe { width: root.width; height: root.height; x0: 474; y0: 118; xt: 338; yf: 35; xe: 194; heat: root.ch; flow: S.cpu-load / 100; lit: root.pipes; }
         HeatPipe { width: root.width; height: root.height; x0: 640; y0: 94; xt: 760; yf: 27; xe: 918; heat: root.gh; flow: S.gpu-load / 100; lit: root.pipes; }
@@ -969,10 +963,10 @@ component XRay inherits Rectangle {
             opacity: root.fans;
             for i in 19 : Rectangle { x: 4px + i * 5.9px; y: 2px; width: 1px; height: parent.height - 4px; background: (side == 0 ? root.ch : root.gh).transparentize(0.4); }
         }
-        Image { x: 186px; y: 40px; width: 136px; height: 136px; source: @image-url("icons/housing.svg"); colorize: S.wire.mix(root.ch, 0.72); opacity: root.fans; }
-        Image { x: 790px; y: 40px; width: 136px; height: 136px; source: @image-url("icons/housing_r.svg"); colorize: S.wire.mix(root.gh, 0.72); opacity: root.fans; }
-        Fan { x: 196px; y: 50px; width: 116px; height: 116px; angle: S.cpu-fan-angle; heat: root.ch; rpm: S.cpu-rpm; rise: root.fans; }
-        Fan { x: 800px; y: 50px; width: 116px; height: 116px; angle: S.gpu-fan-angle; heat: root.gh; rpm: S.gpu-rpm; rise: root.fans; mirror: true; }
+        Image { x: 186px; y: 40px; width: 136px; height: 136px; source: S.housing-l; colorize: S.wire.mix(root.ch, 0.72); opacity: root.fans; }
+        Image { x: 790px; y: 40px; width: 136px; height: 136px; source: S.housing-r; colorize: S.wire.mix(root.gh, 0.72); opacity: root.fans; }
+        Fan { x: 196px; y: 50px; width: 116px; height: 116px; blades: S.blades-l; heat: root.ch; rise: root.fans; }
+        Fan { x: 800px; y: 50px; width: 116px; height: 116px; blades: S.blades-r; heat: root.gh; rise: root.fans; }
     }
 
     // solid footprints so dimmed chips never show the pipes beneath them
@@ -1839,7 +1833,7 @@ component SettingsPanel inherits Rectangle {
 }
 
 component Picker inherits Rectangle {
-    background: #060a14c8;
+    background: #060a14c8; border-radius: 14px;
     TouchArea { clicked => { S.picker-open = false; } }
     property <bool> shown;
     init => { shown = true; }
@@ -1893,7 +1887,7 @@ component Sheet inherits Rectangle {
     in property <length> w: 560px;
     in property <length> h: 380px;
     callback dismiss();
-    background: #060a14c8;
+    background: #060a14c8; border-radius: 14px;
     TouchArea { clicked => { root.dismiss(); } }
     property <bool> shown;
     init => { shown = true; }
@@ -2518,7 +2512,7 @@ component HelpSheet inherits Sheet {
 }
 
 component PhoneSheet inherits Rectangle {
-    background: #060a14c8;
+    background: #060a14c8; border-radius: 14px;
     TouchArea { clicked => { S.phone-open = false; } }
     property <bool> shown;
     init => { shown = true; }
@@ -2598,9 +2592,10 @@ export component AppWindow inherits Window {
     animate boot { duration: S.reduce-motion ? 0ms : 1900ms; easing: ease-out; }
     init => { started = true; }
 
+    // no clip here: a rounded one makes every line of everything inside dearer to draw. What
+    // reaches the corners is rounded itself.
     frame := Rectangle {
     border-radius: 14px;
-    clip: true;
     background: S.night;
 
     // faint blueprint grid behind the machine

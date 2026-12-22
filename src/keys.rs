@@ -20,7 +20,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[cfg_attr(not(windows), allow(dead_code))] // Release is for Windows
 pub enum KeyEvent {
-    Launch,
+    /// when it was pressed
+    Launch(std::time::Instant),
     Learned(u32, u32),
     /// An Acer firmware key event (see acpi.rs), raw event bytes.
     Hardware(Vec<u8>),
@@ -368,7 +369,7 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 if scan == 0 || scan == k.scanCode {
                     if down {
                         if let Some(tx) = TX.get() {
-                            let _ = tx.send(KeyEvent::Launch);
+                            let _ = tx.send(KeyEvent::Launch(crate::hold::heard()));
                             let _ = tx.send(KeyEvent::Release(k.vkCode, k.scanCode, k.flags.0 & 1 != 0));
                         }
                     }

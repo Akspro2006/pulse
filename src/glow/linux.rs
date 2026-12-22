@@ -161,7 +161,8 @@ impl XGrab {
         }
         // full-screen games may draw past the change report: look twice a second regardless
         if !self.changed && self.last.elapsed() < Duration::from_millis(500) {
-            std::thread::sleep(Duration::from_millis(timeout_ms as u64));
+            // nothing wakes this when the picture changes, so never long
+            std::thread::sleep(Duration::from_millis(timeout_ms.min(33) as u64));
             return Ok(None);
         }
         self.changed = false;

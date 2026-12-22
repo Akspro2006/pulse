@@ -321,7 +321,7 @@ fn listen(rx: Receiver<Msg>, c: &mut Choice, quiet: &mut os::Quiet, follow: bool
             Some(t) => match rx.recv_timeout(t.saturating_duration_since(Instant::now())) {
                 Ok(m) => m,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    quiet.over();
+                    quiet.tick();
                     continue;
                 }
                 Err(_) => break,
