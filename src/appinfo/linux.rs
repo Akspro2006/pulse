@@ -1,7 +1,7 @@
 //! Linux side of appinfo.rs: an app's name and icon come from its .desktop entry
 //! (~/.local/share/applications, then each of $XDG_DATA_DIRS, Flatpak's exports included),
 //! and the icon file from the icon theme (the desktop's own theme, then hicolor, then
-//! /usr/share/pixmaps). Only PNG icons are read; an app with only an SVG icon gets none.
+//! /usr/share/pixmaps), PNG or SVG.
 
 use super::SIZE;
 use std::path::{Path, PathBuf};
@@ -175,13 +175,13 @@ fn themes() -> &'static [String] {
     })
 }
 
-/// The PNG file for an icon name, nearest to SIZE px (a bigger one first: it scales down cleanly).
+/// The PNG or SVG file for an icon name, nearest to SIZE px (a bigger one first: it scales down cleanly).
 fn icon_file(name: &str) -> Option<PathBuf> {
     if name.starts_with('/') {
         return Path::new(name).is_file().then(|| PathBuf::from(name));
     }
-    const SIZES: [&str; 9] = ["64x64", "96x96", "128x128", "72x72", "256x256", "48x48", "512x512", "32x32", "scalable"];
-    let file = format!("{name}.png");
+    const SIZES: [&str; 11] = ["64x64", "64", "96x96", "128x128", "72x72", "256x256", "scalable", "48x48", "48", "512x512", "32x32"];
+    let files = [format!("{name}.png"), format!("{name}.svg")];
     for theme in themes() {
         for base in icon_bases() {
             let t = base.join(theme);
@@ -191,8 +191,8 @@ fn icon_file(name: &str) -> Option<PathBuf> {
             for size in SIZES {
                 for cat in ["apps", "legacy", "mimetypes"] {
                     // themes lay folders out as size/category or category/size
-                    for p in [t.join(size).join(cat).join(&file), t.join(cat).join(size).join(&file), t.join(format!("{size}@2")).join(cat).join(&file)] {
-                        if p.is_file() {
+                    for dir in [t.join(size).join(cat), t.join(cat).join(size), t.join(format!("{size}@2")).join(cat)] {
+                        if let Some(p) = files.iter().map(|f| dir.join(f)).find(|p| p.is_file()) {
                             return Some(p);
                         }
                     }
@@ -200,7 +200,7 @@ fn icon_file(name: &str) -> Option<PathBuf> {
             }
         }
     }
-    data_dirs().into_iter().map(|d| d.join("pixmaps").join(&file)).find(|p| p.is_file())
+    data_dirs().iter().flat_map(|d| files.iter().map(move |f| d.join("pixmaps").join(f))).find(|p| p.is_file())
 }
 
 fn load_icon(name: &str) -> Option<Vec<u8>> {
@@ -253,4 +253,20 @@ fn scale(src: &[u8], w: usize, h: usize) -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn svg_icons_are_drawn() {
+        let file = std::env::temp_dir().join(format!("pulse-icon-{}.svg", std::process::id()));
+        std::fs::write(&file, r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#00ff00"/></svg>"##).unwrap();
+        let px = load_icon(file.to_str().unwrap());
+        let _ = std::fs::remove_file(&file);
+        let px = px.expect("an icon");
+        let mid = (SIZE / 2 * SIZE + SIZE / 2) * 4;
+        assert_eq!(px[mid..mid + 4], [0, 255, 0, 255]);
+    }
 }
