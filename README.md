@@ -17,6 +17,12 @@ profiles with an fps overlay, and a phone remote.
 [Phone remote](docs/phone.md) ·
 [Firmware reference](docs/firmware.md)
 
+> [!TIP]
+> **▶ Watch: [I Used Claude to Beat a Billion-Dollar Company in 31 Hours](https://www.youtube.com/watch?v=gifYVy4jaHE)**
+>
+> The 11-minute story of how Pulse was built: from a seven-minute keyboard script to a full
+> NitroSense replacement, six favourite bugs, and a code-signing rejection.
+
 ---
 
 ## Contents
@@ -167,9 +173,14 @@ Windows 10 or 11 (64-bit), an administrator account for the one-time install.
 > **"Windows protected your PC"?** Windows SmartScreen shows this for apps that aren't signed
 > with a code-signing certificate. Click **More info**, then **Run anyway**.
 
-**Code signing:** Windows releases will be signed through the [SignPath Foundation](https://signpath.org/)
-(free code signing for open-source projects; application in progress). Signed setups are built
-by GitHub Actions from this repository only. See the [code signing policy](CODE_SIGNING_POLICY.md).
+**Code signing:** Pulse isn't code-signed yet. It applied to the [SignPath Foundation](https://signpath.org/),
+which signs open-source projects for free, but the application was turned down for now because the
+project isn't well known enough yet. Every release is still built by GitHub Actions from this
+repository, and `SHA256SUMS.txt` in each release lets you check the download. See the
+[code signing policy](CODE_SIGNING_POLICY.md).
+
+If Pulse is useful to you, a ⭐ on the repository genuinely helps: signing programs look at how well
+known a project is.
 
 ### What setup does
 
@@ -275,12 +286,20 @@ Full details, with every option: **[docs/features.md](docs/features.md)**.
 
 ### Keyboard lighting
 
-| Built into the keyboard | Driven by Pulse |
+| Built into the keyboard | Drawn by Pulse |
 |---|---|
 | Static (4 zones), Breathing, Neon, Wave, Shifting, Zoom | **Screen glow**: keys follow the colours on screen, zone by zone |
 | Brightness, speed, direction, colour | **Audio**: spectrum or pulse with beat detection, or album colours |
 | | **Thermal**: ice blue to magma with temperature, breathing with load |
 | | **Album art**: colours from the cover of what's playing |
+| | **App colours**: the colours of the icon of the app in front |
+| | **Load meter**, **Battery**: the keys fill with the load or the charge |
+| | **Aurora** (4 palettes), **Fire**, **Daylight** (follows the clock) |
+| | **Airflow**: light runs at the fans' speed; **Power mode**: the mode's colour |
+| | **Typing**: key presses ripple across the keyboard in new colours, like a chain reaction |
+
+**Layers** go over the lighting: red on the right while the microphone is muted, white on the
+left with Caps Lock, amber pulses when the battery runs low.
 
 Plus nine recent colours, a colour mixer, named **presets**, **notification flash** (keys pulse on
 chat and Windows notifications) and a **backlight timeout**. One-colour keyboards get the
@@ -291,9 +310,12 @@ effects they support, with brightness.
 ### Games
 - **Game profiles**: when a game is in front, switch power mode, fans and lighting; switch back after.
 - **Frame rate and 1 % low** for DirectX 9 to 12, **Vulkan and OpenGL**, from Windows' own graphics events.
-- **In-game overlay** (`Ctrl+Alt+O`): click-through, never steals focus. Shows mode, fps, temperatures, loads and fans.
+- **In-game overlay** (`Ctrl+Alt+O`): click-through, never steals focus. Shows mode, fps, temperatures, loads and fans; corner, size, opacity and rows are yours to pick.
 - **Game boost**: closes background apps you pick, the polite way, and reports the memory freed.
 - **Session reports** and a **weekly summary**; **cooling health** warns when the fans need cleaning.
+- **Throttle detector**: session reports say when the CPU or GPU slowed itself down from heat, for how long and by how much.
+- **Shortcuts**: `Ctrl+Alt+P` next power mode, `Ctrl+Alt+E` next effect, `Ctrl+Alt+K` lights off / on.
+- **Quick panel** from the tray icon: temperatures, power mode, fans, effect and brightness in one click.
 
 ![Overlay](docs/pulse-overlay.png)
 
@@ -416,7 +438,9 @@ profiles, settings, plus media controls, lock / sleep / shut down, a full-screen
 with live temperatures and fps, and alerts.
 
 The **Android app** (`Pulse.apk` in the [release](https://github.com/Akspro2006/pulse/releases/latest))
-adds a built-in QR scanner, real phone notifications, and keeps the screen on in Display view.
+adds a built-in QR scanner, real phone notifications, keeps the screen on in Display view, and
+brings a **home-screen widget** (temperatures, fans, power mode) and a **quick-settings tile** that
+switches the laptop's power mode from the notification shade.
 Any phone browser works too.
 
 Setup, security and the API: **[docs/phone.md](docs/phone.md)**.
@@ -469,7 +493,8 @@ administrators, and so do Windows' graphics events used for fps.
 - The phone remote answers only devices on your local network that know the 128-bit pairing key.
   The setup adds its firewall rules, so Windows never asks: the local subnet is allowed on Private networks only, Public networks are blocked, and uninstalling removes both.
 - Screen glow reads a tiny shrunk copy of the screen on the graphics card to pick colours. Nothing is saved or sent.
-- The NitroSense key, the overlay shortcut and "Teach the key" compare key codes only. Typed keys are never recorded.
+- The NitroSense key, the shortcuts and "Teach the key" compare key codes only. Typed keys are never recorded.
+  The Typing effect only counts which quarter of the keyboard a press was in, in memory, to light it; which key is never kept, logged or sent.
 - Everything Pulse keeps is in `%APPDATA%\Pulse` (settings, history, log) and `C:\ProgramData\Pulse` (the backup of Acer's app).
 
 ---
@@ -486,7 +511,7 @@ Planned or wanted, roughly in order. Details of each, with what's known about th
 - [ ] CPU / GPU overclocking profiles on Predators
 - [ ] GPU mode (MUX switch)
 - [ ] USB charging when off, boot sound
-- [ ] Code-signed releases through SignPath (no "Unknown publisher"; see [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md))
+- [ ] Code-signed releases, so there's no "Unknown publisher" (SignPath turned down the first application; Pulse will apply again once it's better known. See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md))
 
 ---
 

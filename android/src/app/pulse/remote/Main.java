@@ -238,6 +238,13 @@ public class Main extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        // leaving the app: bring the home-screen widget up to date
+        Widget.refreshAll(this);
+    }
+
+    @Override
     protected void onDestroy() {
         web.destroy();
         super.onDestroy();
@@ -271,10 +278,20 @@ public class Main extends Activity {
             });
         }
 
+        /** The page knows the pairing key: keep a copy for the widget and the quick tile. */
+        @JavascriptInterface
+        public void paired(String key) {
+            if (key == null || !key.matches("[0-9a-f]{32}") || key.equals(prefs.getString("key", null))) return;
+            prefs.edit().putString("key", key).apply();
+            Widget.refreshAll(Main.this);
+            Tile.refresh(Main.this);
+        }
+
         @JavascriptInterface
         public void forget() {
             runOnUiThread(() -> {
-                prefs.edit().remove("url").apply();
+                prefs.edit().remove("url").remove("key").remove("state").apply();
+                Widget.refreshAll(Main.this);
                 web.clearHistory();
                 showSetup(null);
             });

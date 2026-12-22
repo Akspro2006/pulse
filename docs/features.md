@@ -75,15 +75,32 @@ Closing the window leaves Pulse in the tray and frees everything the window used
 | **Shifting** | Colour, speed, direction, brightness |
 | **Zoom** | Colour, speed, brightness |
 
-### Driven by Pulse
+### Drawn by Pulse
+The Lighting tab lists them under **Drawn by Pulse**; the keyboard's own effects are under **Built into the keyboard**.
+
 | Effect | What it does | Options |
 |---|---|---|
 | **Screen glow** | The keys follow the colours on screen, zone by zone, left to right. Vivid colours count more, dark scenes dim, letterbox bars and the taskbar are ignored | Reaction (Fast for games, Even, Slow for films), colour (True, Rich, Bold), keep keys lit in dark scenes, swap left and right, one colour for the whole keyboard |
 | **Thermal** | Ice blue to magma with temperature, smooth at 30 fps. Breathes slowly at rest, faster under load, pulses quickly past the hottest point | Each chip (CPU left, GPU right, blended) or Hotter chip everywhere; coolest and hottest colour points; Breathe with the load |
 | **Audio** | Follows what's playing. Adapts to the volume, detects beats on the bass, eases in and out, glows softly between songs | Style: Spectrum (bass left, treble right, beats flash), Pulse (whole keyboard breathes, beats ripple; warm for bassy songs, cool for bright ones), Album colours. Sensitivity (Low, Normal, High); Glow softly when it's quiet |
 | **Album art** | Colours from the cover of what's playing (Spotify, browsers, any player using Windows media controls), crossfading on track change and drifting across the zones | |
+| **App colours** | The colours of the icon of the app in front, so each game gets its own look; they crossfade when you switch apps and drift slowly across the keys | Swap left and right |
+| **Load meter** | The keys fill from left to right with the load, in the temperature's colour (the Thermal scale). A white mark holds the peak for a moment | CPU, GPU or the busier chip |
+| **Battery** | The keys fill with the charge: green when full, amber at half, red when low, breathing below 20 % on battery. While charging, light flows up to the level; plugging in flashes green | |
+| **Aurora** | Slow drifting gradients, never the same twice | Palette: Northern lights, Sunset, Ocean, Synthwave; speed |
+| **Fire** | Embers flicker from deep red to gold | Burn with the CPU load (brighter and faster as it works harder); speed |
+| **Airflow** | A light runs along the keys as fast as the fans spin; a faint breath when they stop | Colour, speed |
+| **Power mode** | Quiet blue, Balanced cyan, Performance ember; a new mode sweeps across the keys | |
+| **Daylight** | Follows the clock: bright cool white at midday, warm amber in the evening, a dim ember glow at night | |
+| **Typing** | Each key press lights its part of the keyboard and spreads to the next zones in new colours, like a chain reaction. Pulse only notes which quarter of the keyboard was pressed, never which key, and keeps nothing | Rainbow or one colour; speed |
 
 ![Screen glow](pulse-glow.png)
+
+### Layers
+Small signals on top of the lighting (the **Layers** button on the Lighting tab). They show over Static and every effect Pulse draws; the keyboard's own effects run without them.
+- **Microphone muted**: the right of the keyboard glows red while the default microphone is muted (on by default).
+- **Caps Lock**: the left of the keyboard turns white while Caps Lock is on.
+- **Battery low**: two amber pulses at 20 % and three at 10 % on battery, with any effect (on by default).
 
 ### Also
 - **Colours**: nine basic colours, nine recent colours (remembered), and a full colour mixer (hue, saturation, brightness, hex).
@@ -98,6 +115,7 @@ Closing the window leaves Pulse in the tray and frees everything the window used
 
 - **Graphs**: CPU and GPU temperature and load, scrolling, with the lowest and highest temperature above each.
 - **Game session reports**: when a game closes (or has been in the background over a minute), Pulse records its length, peak and average temperatures, minutes above 85°, average fan speed and fps. Shown on the History page and the phone; a short note on the laptop.
+- **Throttle detector**: during a session Pulse learns each chip's normal top clock under load. If the CPU (at 90° or more) or the GPU (at 84° or more) runs over 15 % slower than that while busy, it counts as slowing down from heat. The report says for how long and by how much, e.g. "The CPU slowed down from heat for 4 min (up to 18% slower)".
 - **Weekly summary**: hours of games against the week before, number of sessions, the hottest session, average fps, minutes above 85°, most played, cooling health.
 - **Cooling health** (dust check): every day Pulse notes the average temperature when the fans run at 80 % or more of their top speed under heavy load. After eight days it compares the first five with the last five: 4° warmer is "watch", 7° warmer is "clean the fans".
 
@@ -107,7 +125,7 @@ Closing the window leaves Pulse in the tray and frees everything the window used
 
 - **Game profiles**: pick an app; while it's in front, Pulse switches the power mode, fan mode and lighting (or a lighting preset) and switches back after. Apps show with their own name and icon ("VALORANT", not "valorant.exe"), read from the app itself, in the window and on the phone.
 - **Frame rate**: frames per second and 1 % low of the app in front. DirectX 9 to 12, **Vulkan and OpenGL** games are all counted, from Windows' own graphics events (as PresentMon does). Each game is counted from one source, so frames are never counted twice.
-- **In-game overlay** (`Ctrl+Alt+O`): power mode, fps and 1 % low, CPU and GPU temperature and load, fan speeds. Click-through, never takes focus from the game, sits in the top right corner of the screen the game is on. Turns red with a message when a temperature alert fires.
+- **In-game overlay** (`Ctrl+Alt+O`): power mode, fps and 1 % low, CPU and GPU temperature and load, fan speeds. Click-through, never takes focus from the game, on the screen the game is on. Turns red with a message when a temperature alert fires. The **Overlay** button on the Automate tab picks the corner, size (small, normal, large), opacity (40 to 100 %) and which rows show.
 - **Game boost**: lists apps with open windows using 200 MB or more (leaving out the game, your profiled apps and a keep list), closes the ones you pick the polite way (like their close button), and reports how much memory was freed. Offered automatically when a game profile starts and 800 MB or more could be freed.
 
 ![Overlay](pulse-overlay.png)
@@ -131,6 +149,17 @@ Closing the window leaves Pulse in the tray and frees everything the window used
 | Keyboard light timeout | Off after 30 s without input |
 | Start with Windows | In the tray at sign-in |
 | Overlay, notification flash, alert temperature | As above |
+| Shortcuts and tray | Keyboard shortcuts on or off; the tray icon opens the quick panel or the window |
+
+### Keyboard shortcuts
+Work everywhere, in games too. They need the left Alt key, so AltGr characters (€ and so on) still type.
+
+| Keys | |
+|---|---|
+| `Ctrl+Alt+P` | Next power mode; the keys flash its colour |
+| `Ctrl+Alt+E` | Next lighting effect |
+| `Ctrl+Alt+K` | Keyboard lights off, and back on at the brightness they had |
+| `Ctrl+Alt+O` | Show or hide the overlay |
 
 The **speaker button** in the title bar opens the laptop's audio app (DTS:X Ultra, Realtek Audio Console or Acer Purified Voice, whichever is installed).
 
@@ -144,8 +173,13 @@ only; it never records what you type.
 
 ## Tray
 
-The tray icon shows the keyboard's live colours. Its menu switches power mode, fan mode and
-lighting effect, shows or hides the overlay, opens the window, and quits.
+The tray icon shows the keyboard's live colours. Clicking it opens the **quick panel**, a small
+panel like Windows' own quick settings: CPU and GPU temperature, load and fans, power mode,
+fan mode, lighting effect (previous / next) and brightness. It closes when you click elsewhere.
+Double-click the icon (or **Open Pulse**) for the full window. The quick panel can be switched
+off in Settings > Shortcuts and tray; then a click opens the window.
+
+The right-click menu switches power mode, fan mode and lighting effect, opens the window, and quits.
 
 ## Phone remote
 

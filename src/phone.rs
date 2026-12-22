@@ -103,7 +103,8 @@ fn state_json(a: &App) -> String {
             "recent": l.recent.iter().map(|c| hex(*c)).collect::<Vec<_>>(),
             "glow": { "single": g.single, "reaction": g.reaction, "punch": g.punch, "keep_lit": g.keep_lit, "mirror": g.mirror,
                 "audio_style": g.audio_style, "audio_sens": g.audio_sens, "audio_idle": g.audio_idle,
-                "thermal_mode": g.thermal_mode, "thermal_lo": g.thermal_lo, "thermal_hi": g.thermal_hi, "thermal_breathe": g.thermal_breathe },
+                "thermal_mode": g.thermal_mode, "thermal_lo": g.thermal_lo, "thermal_hi": g.thermal_hi, "thermal_breathe": g.thermal_breathe,
+                "meter_src": g.meter_src, "aurora_palette": g.aurora_palette, "fire_load": g.fire_load, "typing_style": g.typing_style },
             "presets": st.presets.iter().map(|p| json!({ "name": p.name, "effect": p.lighting.effect.index(),
                 "colors": if p.lighting.effect == Effect::Static { p.lighting.zone_colors.iter().map(|c| hex(*c)).collect::<Vec<_>>() } else { vec![hex(p.lighting.color)] } })).collect::<Vec<_>>(),
         },
@@ -269,6 +270,10 @@ fn handle(a: &mut App, v: Value) {
             if let Some(x) = int(g, "thermal_lo") { gl.thermal_lo = x.clamp(30, 80) as u8; }
             if let Some(x) = int(g, "thermal_hi") { gl.thermal_hi = x.clamp(gl.thermal_lo as i32 + 10, 100) as u8; }
             if let Some(x) = flag(g, "thermal_breathe") { gl.thermal_breathe = x; }
+            if let Some(x) = int(g, "meter_src") { gl.meter_src = x.clamp(0, 2) as u8; }
+            if let Some(x) = int(g, "aurora_palette") { gl.aurora_palette = x.clamp(0, 3) as u8; }
+            if let Some(x) = flag(g, "fire_load") { gl.fire_load = x; }
+            if let Some(x) = int(g, "typing_style") { gl.typing_style = x.clamp(0, 1) as u8; }
             if let Some(x) = flag(g, "single") { gl.single = x; }
             if let Some(x) = int(g, "reaction") { gl.reaction = x.clamp(0, 2) as u8; }
             if let Some(x) = int(g, "punch") { gl.punch = x.clamp(0, 2) as u8; }

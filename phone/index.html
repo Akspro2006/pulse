@@ -405,7 +405,7 @@
       <p class="note" id="kbNone"></p>
       <h2>Built into the keyboard</h2>
       <div class="effects" id="fxHw"></div>
-      <h2 id="swHead">Driven by Pulse</h2>
+      <h2 id="swHead">Drawn by Pulse</h2>
       <div class="effects" id="fxSw"></div>
       <div class="fader"><label for="br">Brightness <b id="brv">--</b></label><input id="br" type="range" min="0" max="100" step="5"></div>
 
@@ -447,6 +447,24 @@
             <div class="stepper" style="flex:none"><button id="thDown" aria-label="Lower">−</button><b id="thv">--</b><button id="thUp" aria-label="Higher">+</button></div></div>
           <div class="row"><div><p>Breathe with the load</p><p>Slow at rest, quicker as the chips work harder</p></div><button class="toggle" role="switch" data-glow="thermal_breathe" aria-label="Breathe with the load"></button></div>
         </div>
+      </div>
+
+      <div id="meterBox">
+        <h2>Show</h2>
+        <div class="seg small" id="meterSrc" role="group" aria-label="Which chip"></div>
+      </div>
+      <div id="auroraBox">
+        <h2>Palette</h2>
+        <div class="seg small" id="auroraPal" role="group" aria-label="Palette"></div>
+      </div>
+      <div id="fireBox">
+        <div class="group">
+          <div class="row"><div><p>Burn with the CPU load</p><p>Brighter and faster as the CPU works harder</p></div><button class="toggle" role="switch" data-glow="fire_load" aria-label="Burn with the CPU load"></button></div>
+        </div>
+      </div>
+      <div id="typingBox">
+        <h2>Colours</h2>
+        <div class="seg small" id="typingStyle" role="group" aria-label="Colours"></div>
       </div>
 
       <div id="albumBox">
@@ -595,16 +613,29 @@ const FAN_NOTE = [
   "You set each fan's speed.",
   "Each fan follows the curve you draw below.",
 ];
-const FX_NAME = ["Static", "Breathing", "Neon", "Wave", "Shifting", "Zoom", "Screen glow", "Thermal", "Audio", "Album art"];
+const FX_NAME = ["Static", "Breathing", "Neon", "Wave", "Shifting", "Zoom", "Screen glow", "Thermal", "Audio", "Album art",
+  "App colours", "Load meter", "Battery", "Aurora", "Fire", "Airflow", "Power mode", "Daylight", "Typing"];
 const FX_NOTE = {
   2: "This effect runs through every colour by itself, so there's no colour to pick.",
   3: "This effect runs through every colour by itself, so there's no colour to pick.",
   6: "The four zones follow the left, centre-left, centre-right and right of your screen.",
   9: "Colours from the cover of what's playing in Spotify, your browser or any player. They drift slowly across the keys.",
+  10: "The keys take the colours of the icon of the app in front, so each game gets its own look.",
+  11: "The keys fill from left to right with the load, in the temperature's colour. A white mark holds the peak for a moment.",
+  12: "The keys fill with the charge: green when full, amber at half, red when low. While charging, light flows up to the level.",
+  13: "Slow, drifting light, never the same twice.",
+  14: "Embers flicker across the keys, red to gold.",
+  15: "Light runs along the keys as fast as your fans spin.",
+  16: "The keys show the power mode: Quiet blue, Balanced cyan, Performance ember. A new mode sweeps across.",
+  17: "Bright cool white at midday, warm amber in the evening, a dim ember glow at night.",
+  18: "Each key you press lights its part of the keyboard, and the light spreads to the next zones in new colours, like a chain reaction. Pulse only notes which quarter of the keyboard was pressed, never which key.",
 };
 const RAINBOW = ["#ff2858", "#ffd23c", "#3cff8c", "#3c8cff"];
 const FX_COLS = { 2: ["#ff3cd2", "#8f45ff", "#3c8cff", "#ff3cd2"], 3: ["#ff2858", "#ffd23c", "#3cff8c", "#3c8cff"], 6: ["#ff3d6e", "#ffb02e", "#2ec5ff", "#8f45ff"],
-  7: ["#008cff", "#00ff78", "#ffaf00", "#ff3700"], 8: ["#ff2858", "#ff9620", "#28c8ff", "#9646ff"], 9: ["#ff2870", "#00aaff", "#8c3cff", "#00dcc8"] };
+  7: ["#008cff", "#00ff78", "#ffaf00", "#ff3700"], 8: ["#ff2858", "#ff9620", "#28c8ff", "#9646ff"], 9: ["#ff2870", "#00aaff", "#8c3cff", "#00dcc8"],
+  10: ["#3fd0ff", "#8f45ff", "#ff3bc4", "#ffb02e"], 11: ["#3fd0ff", "#5ff0b8", "#ffc24b", "#1a2236"], 12: ["#2bd94b", "#2bd94b", "#2bd94b", "#14301c"],
+  13: ["#00ff8c", "#00a0ff", "#7a30ff", "#00ff8c"], 14: ["#c81e00", "#ff7a00", "#ffaa1e", "#ff4600"], 15: ["#3fd0ff", "#1d5a78", "#0d1a2c", "#0d1a2c"],
+  16: ["#3fd0ff", "#3fd0ff", "#3fd0ff", "#3fd0ff"], 17: ["#ffd9a0", "#ffd9a0", "#ffd9a0", "#ffd9a0"], 18: ["#ff2858", "#ffd23c", "#3cff8c", "#3c8cff"] };
 const KIND_COL = { hot: "#ff2d6f", battery: "#ffc24b", session: "#3fd0ff", dust: "#ff6a3d", week: "#5ff0b8", boost: "#8b9dff" };
 const AUDIO_NOTE = [
   "Bass on the left, treble on the right. Beats flash the keys brighter.",
@@ -626,6 +657,15 @@ function heat(t) {
   return rgb(s[s.length - 1][1]);
 }
 const rgb = a => `rgb(${a.map(Math.round).join(",")})`;
+// sessions where a chip slowed itself down from heat (thermal throttling)
+const throttleNote = s => {
+  const dur = t => t < 90 ? `${t} s` : `${Math.round(t / 60)} min`;
+  const p = [["CPU", s.cpu_throttle_secs, s.cpu_clock_drop], ["GPU", s.gpu_throttle_secs, s.gpu_clock_drop]]
+    .filter(x => (x[1] || 0) >= 20).map(([n, t, d]) => `the ${n} slowed down from heat for ${dur(t)} (up to ${Math.round(d)}% slower)`);
+  if (!p.length) return "";
+  const t = p.join(" and ");
+  return ` <span style="color:#ffc24b">${t[0].toUpperCase() + t.slice(1)}.</span>`;
+};
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pretty = exe => { const n = typeof S !== "undefined" && S && S.app_names && S.app_names[exe]; if (n) return n; const b = exe.replace(/\.exe$/i, ""); return b.charAt(0).toUpperCase() + b.slice(1); };
 // app icons: fetched once each with the pairing key, then reused
@@ -667,7 +707,10 @@ const prefs = Object.assign({ hot: true, battery: true, session: true, dust: tru
 function readKey() {
   const m = location.hash.match(/k=([0-9a-f]{32})/);
   if (m) { localStorage.setItem("pulse-key", m[1]); history.replaceState(null, "", location.pathname); }
-  return localStorage.getItem("pulse-key");
+  const k = localStorage.getItem("pulse-key");
+  // the Android app's widget and quick tile need the key too
+  if (k && window.PulseApp && window.PulseApp.paired) try { window.PulseApp.paired(k); } catch (e) {}
+  return k;
 }
 async function api(path, body) {
   const r = await fetch(path, {
@@ -718,7 +761,10 @@ function build() {
 
   const fxBtn = n => `<button class="fx" data-n="${n}" aria-pressed="false"><span class="keys"><i></i><i></i><i></i><i></i></span><span>${FX_NAME[n]}</span></button>`;
   $("fxHw").innerHTML = [0, 1, 2, 3, 4, 5].map(fxBtn).join("");
-  $("fxSw").innerHTML = [6, 7, 8, 9].map(fxBtn).join("");
+  $("fxSw").innerHTML = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18].map(fxBtn).join("");
+  seg("meterSrc", ["CPU", "GPU", "Busier chip"], i => send({ glow: { meter_src: i } }, { g_meter_src: i }));
+  seg("auroraPal", ["Northern", "Sunset", "Ocean", "Synthwave"], i => send({ glow: { aurora_palette: i } }, { g_aurora_palette: i }));
+  seg("typingStyle", ["Rainbow", "One colour"], i => send({ glow: { typing_style: i } }, { g_typing_style: i }));
   seg("audioStyle", ["Spectrum", "Pulse", "Album colours"], i => send({ glow: { audio_style: i } }, { g_audio_style: i }));
   seg("audioSens", ["Low", "Normal", "High"], i => send({ glow: { audio_sens: i } }, { g_audio_sens: i }));
   seg("thermalMode", ["Each chip", "Hotter chip"], i => send({ glow: { thermal_mode: i } }, { g_thermal_mode: i }));
@@ -1029,11 +1075,16 @@ function renderLighting() {
     [...b.querySelectorAll(".keys i")].forEach((k, z) => k.style.background = cols[z]);
   });
   setFader("br", "brv", "%", val("brightness", L.brightness));
-  $("speedBox").hidden = !(fx >= 1 && fx <= 5);
+  $("speedBox").hidden = !((fx >= 1 && fx <= 5) || [13, 14, 15, 18].includes(fx));
   setFader("sp", "spv", "", val("speed", L.speed), 1, 9);
-  $("dirSeg").hidden = fx < 3; pressSeg("dirSeg", val("direction", L.direction) - 1);
+  $("dirSeg").hidden = !(fx >= 3 && fx <= 5); pressSeg("dirSeg", val("direction", L.direction) - 1);
   $("zoneBox").hidden = fx !== 0; $("allZonesBox").hidden = fx !== 0;
-  $("colorBox").hidden = ![0, 1, 4, 5].includes(fx);
+  const typingStyle = val("g_typing_style", L.glow.typing_style);
+  $("colorBox").hidden = !([0, 1, 4, 5, 15].includes(fx) || (fx === 18 && typingStyle === 1));
+  $("meterBox").hidden = fx !== 11; pressSeg("meterSrc", val("g_meter_src", L.glow.meter_src));
+  $("auroraBox").hidden = fx !== 13; pressSeg("auroraPal", val("g_aurora_palette", L.glow.aurora_palette));
+  $("fireBox").hidden = fx !== 14;
+  $("typingBox").hidden = fx !== 18; pressSeg("typingStyle", typingStyle);
   $("fxNote").textContent = FX_NOTE[fx] || ""; $("fxNote").hidden = !FX_NOTE[fx];
   $("glowBox").hidden = fx !== 6;
   $("audioBox").hidden = fx !== 8; $("thermalBox").hidden = fx !== 7; $("albumBox").hidden = fx !== 9;
@@ -1142,7 +1193,7 @@ function renderHistory() {
     $("sessions").innerHTML = S.sessions.length ? S.sessions.map(s => `<li>
       <div class="top"><b>${esc(pretty(s.exe))}</b><span>${when(s.start)}</span></div>
       <div class="stats"><span><b>${Math.round(s.secs / 60)}</b>min</span><span><b style="color:${heat(s.cpu_peak)}">${deg(s.cpu_peak)}</b>CPU peak</span><span><b style="color:${heat(s.gpu_peak)}">${deg(s.gpu_peak)}</b>GPU peak</span><span><b>${Math.round(s.gpu_load)}%</b>GPU load</span>${s.fps_avg > 0 ? `<span><b>${Math.round(s.fps_avg)}</b>fps${s.fps_low > 0 ? `, 1% low ${Math.round(s.fps_low)}` : ""}</span>` : ""}</div>
-      <p>${s.hot_secs > 0 ? `${Math.round(s.hot_secs / 60)} min above 85°. ` : "Never above 85°. "}Averages ${deg(s.cpu_avg)} CPU, ${deg(s.gpu_avg)} GPU, fans ${Math.round(s.rpm_avg)} rpm.</p></li>`).join("")
+      <p>${s.hot_secs > 0 ? `${Math.round(s.hot_secs / 60)} min above 85°. ` : "Never above 85°. "}Averages ${deg(s.cpu_avg)} CPU, ${deg(s.gpu_avg)} GPU, fans ${Math.round(s.rpm_avg)} rpm.${throttleNote(s)}</p></li>`).join("")
       : `<li class="empty">Play a game for a few minutes and its report shows up here when you close it.</li>`;
   }
   if (changed("events", S.events)) {
