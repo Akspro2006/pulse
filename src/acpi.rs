@@ -2,9 +2,12 @@
 //! the firmware reports it through the Acer WMI event classes, which is also what wakes the
 //! Predator Service to start NitroSense. Pulse listens to the same events.
 //! Each listener thread blocks inside WMI until an event arrives (no polling, no CPU).
-//! Windows only: on Linux the acer-wmi kernel driver handles these events itself.
+//! Linux: acer-wmi takes the event and switches the power mode; acpi/linux.rs notices that
+//! and turns it back into the key press it was.
 
+#[cfg(windows)]
 use crate::keys::KeyEvent;
+#[cfg(windows)]
 use std::sync::mpsc::Sender;
 #[cfg(windows)]
 use windows::Win32::System::Com::*;
@@ -95,5 +98,7 @@ pub fn is_key_like(bytes: &[u8]) -> bool {
     !bytes.is_empty() && bytes[0] != 0x08
 }
 
-#[cfg(not(windows))]
-pub fn start(_tx: Sender<KeyEvent>) {}
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{KEY_OPENS_PULSE, just_pressed, start};

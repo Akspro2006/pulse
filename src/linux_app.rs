@@ -80,3 +80,24 @@ pub(crate) fn close_other_pulses(same_path_too: bool) {
         }
     }
 }
+
+/// The program file was replaced since this Pulse started (by the updater or the installer).
+pub(crate) fn updated() -> bool {
+    std::fs::read_link("/proc/self/exe").is_ok_and(|p| p.to_string_lossy().ends_with(" (deleted)")) && new_file().is_some()
+}
+
+/// Where the replaced program was, if there is a new one now.
+fn new_file() -> Option<PathBuf> {
+    let p = std::fs::read_link("/proc/self/exe").ok()?;
+    let p = PathBuf::from(p.to_string_lossy().trim_end_matches(" (deleted)"));
+    p.is_file().then_some(p)
+}
+
+/// Turns this process into the new version, in the tray.
+pub(crate) fn restart() {
+    use std::os::unix::process::CommandExt;
+    if let Some(p) = new_file() {
+        let e = std::process::Command::new(p).arg("--tray").exec();
+        crate::log(&format!("starting the new version: {e}"));
+    }
+}

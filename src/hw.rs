@@ -4,8 +4,8 @@
 //! Pulse (fan curves, the safety guard, lighting effects, the phone remote) never needs to
 //! know which one it talks to:
 //!   - Windows (`hw/win.rs`): the Acer gaming WMI interface, called directly (docs/firmware.md).
-//!   - Linux (`hw/linux.rs`): the kernel's acer-wmi driver (hwmon and platform_profile) and,
-//!     for keyboard colours, the out-of-tree gkbbl device (docs/linux.md).
+//!   - Linux (`hw/linux.rs`): the same firmware calls through Pulse's own small driver
+//!     (packaging/linux/driver), or what the kernel's acer-wmi driver offers (docs/linux.md).
 
 #[cfg(windows)]
 mod win;
@@ -15,7 +15,7 @@ pub use win::Acer;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::Acer;
+pub use linux::{Acer, mode_key_pressed};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum FanMode {

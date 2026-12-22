@@ -2,19 +2,22 @@
 //! The hook only compares key codes; it never records or stores what is typed. For the
 //! Typing lighting effect it counts presses per light zone (a quarter of the keyboard),
 //! nothing more.
+//! Windows: a low-level keyboard hook (below). Linux: evdev, through a small helper
+//! service that keeps the typed keys to itself (keys/linux.rs).
 
 #[cfg(windows)]
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32};
 #[cfg(windows)]
 use std::sync::atomic::Ordering;
+#[cfg(windows)]
 use std::sync::mpsc::Sender;
 #[cfg(windows)]
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code))] // Release is for Windows
 pub enum KeyEvent {
     Launch,
     Learned(u32, u32),
@@ -36,10 +39,18 @@ pub enum Shortcut {
 }
 
 pub static SHORTCUTS: AtomicBool = AtomicBool::new(true);
+#[cfg(windows)]
 static CAPS: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
 static CAPS_HELD: AtomicBool = AtomicBool::new(false);
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{available, caps_on, helper, idle_ms, ordinary_key, start};
+
 /// Caps Lock is on (followed from its presses; read once when the hook starts).
+#[cfg(windows)]
 pub fn caps_on() -> bool {
     CAPS.load(Ordering::Relaxed)
 }
@@ -82,6 +93,7 @@ fn zone_of(scan: u32, extended: bool) -> usize {
 }
 
 pub static LAUNCH_VK: AtomicU32 = AtomicU32::new(0);
+#[cfg_attr(not(windows), allow(dead_code))]
 pub static LAUNCH_SCAN: AtomicU32 = AtomicU32::new(0);
 pub static LAUNCH_BLOCK: AtomicBool = AtomicBool::new(false);
 pub static BLOCK_WIN: AtomicBool = AtomicBool::new(false);
@@ -95,6 +107,7 @@ const LLKHF_INJECTED_FLAG: u32 = 0x10;
 /// Keys every keyboard has (letters, digits, Win, Shift, arrows, F1-F12, punctuation...).
 /// While learning the NitroSense key these pass straight through, so a stray press can't
 /// turn an everyday key into the Pulse key.
+#[cfg(windows)]
 pub fn ordinary_key(vk: u32) -> bool {
     matches!(vk,
         0x08..=0x2F      // backspace, tab, enter, shift/ctrl/alt, pause, caps, esc, space, page/home/end, arrows, ins/del
@@ -203,9 +216,6 @@ pub fn start(tx: Sender<KeyEvent>) {
         })
         .unwrap();
 }
-
-#[cfg(not(windows))]
-pub fn start(_tx: Sender<KeyEvent>) {}
 
 #[cfg(test)]
 mod tests {

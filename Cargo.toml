@@ -17,6 +17,10 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+# all three are in the tree already, through Slint
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+x11rb = { version = "0.13", features = ["damage", "dpms", "dri3", "present", "randr", "render", "res", "screensaver", "shape", "xfixes"] }
+zbus = { version = "5", features = ["blocking-api"] }
 
 [build-dependencies]
 embed-resource = "3.0.12"

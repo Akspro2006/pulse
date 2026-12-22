@@ -134,7 +134,8 @@ fn serve(mut c: TcpStream, key: &str, state: &Mutex<String>, last_seen: &AtomicU
                 }
                 ("GET", p) if p.starts_with("/api/icon/") => {
                     let exe = &p["/api/icon/".len()..].replace("%20", " ");
-                    let ok = exe.ends_with(".exe") && exe.len() < 100 && exe.bytes().all(|b| b.is_ascii_alphanumeric() || b"._- ".contains(&b));
+                    let named = cfg!(not(windows)) || exe.ends_with(".exe");
+                    let ok = named && !exe.is_empty() && exe.len() < 100 && exe.bytes().all(|b| b.is_ascii_alphanumeric() || b"._- +".contains(&b));
                     match crate::appinfo::png(&exe.to_ascii_lowercase()).filter(|_| ok) {
                         Some(png) => respond(&mut c, "200 OK", "image/png", &png),
                         None => respond(&mut c, "404 Not Found", "application/json", br#"{"error":"none"}"#),

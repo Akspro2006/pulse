@@ -844,7 +844,7 @@ function build() {
   $("addForm").onsubmit = e => {
     e.preventDefault();
     let exe = $("addExe").value.trim().toLowerCase(); if (!exe) return;
-    if (!exe.endsWith(".exe")) exe += ".exe";
+    if (S.os !== "linux" && !exe.endsWith(".exe")) exe += ".exe";
     $("addExe").value = ""; $("addExe").blur(); send({ rule_add: exe });
   };
   $("addRecent").onclick = e => { const b = e.target.closest("button"); if (b) send({ rule_add: b.dataset.exe }); };
@@ -1252,8 +1252,16 @@ function renderAutomate() {
 function renderSettings() {
   pressSeg("unitSeg", val("fahrenheit", S.fahrenheit) ? 1 : 0);
   $("nitroState").textContent = S.settings.nitro_state;
+  if (S.os === "linux" && !document.body.dataset.linux) {
+    document.body.dataset.linux = "1";
+    const say = { "Match Windows power mode": "Match the desktop's power mode", "Windows' own power slider follows this mode": "The desktop's own power slider follows this mode",
+      "Keys pulse on chat and Windows alerts": "Keys pulse when an app shows a notification", "Windows and menu keys": "Super and menu keys", "Start with Windows": "Start at sign-in" };
+    document.querySelectorAll(".row p").forEach(p => { if (say[p.textContent]) p.textContent = say[p.textContent]; });
+    document.querySelectorAll("button[aria-label]").forEach(b => { const t = say[b.getAttribute("aria-label")]; if (t) b.setAttribute("aria-label", t); });
+    $("addExe").placeholder = "program name, or game.exe";
+  }
   const app = S.acer_app || "NitroSense";
-  $("replaceName").textContent = "Replace " + app; $("keyName").textContent = app + " key";
+  $("replaceName").textContent = S.os === "linux" ? app + " key opens Pulse" : "Replace " + app; $("keyName").textContent = app + " key";
   $("launchKey").textContent = S.settings.learning ? `Press the ${app} key on the laptop now.` : "Opens Pulse: " + S.settings.launch_key;
   $("learnBtn").textContent = S.settings.learning ? "Listening" : "Teach the key";
 }

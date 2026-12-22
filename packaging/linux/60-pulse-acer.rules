@@ -11,3 +11,6 @@ ACTION=="add", SUBSYSTEM=="platform-profile", ATTR{name}=="acer-wmi", RUN+="/usr
 # keyboard colours: /dev/acer-gkbbl-0 and /dev/acer-gkbbl-static-0 from the out-of-tree
 # acer-predator-turbo-and-rgb-keyboard-linux-module
 KERNEL=="acer-gkbbl-*", GROUP="pulse-acer", MODE="0660"
+
+# Pulse's own driver (packaging/linux/driver)
+KERNEL=="pulse-acer", SUBSYSTEM=="misc", GROUP="pulse-acer", MODE="0660"

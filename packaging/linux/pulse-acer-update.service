@@ -1,0 +1,11 @@
+# Installs a newer Pulse if there is one. Started by pulse-acer-update.timer (once a day) and
+# when Pulse asks for a check. Switch it off in Pulse's settings.
+[Unit]
+Description=Pulse update
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/pulse-acer/pulse-acer-update
+Nice=10

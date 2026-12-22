@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for a newer Pulse once a day
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=2h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

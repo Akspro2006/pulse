@@ -135,6 +135,8 @@ pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<A
     let frame = Duration::from_millis(33);
     let mut last_err_log = Instant::now() - Duration::from_secs(60);
     let mut paused_for = 0u32;
+    #[cfg(target_os = "linux")]
+    linux::begin();
     while !stop.load(Ordering::Relaxed) {
         let t0 = Instant::now();
         if paused.load(Ordering::Relaxed) {

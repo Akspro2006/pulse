@@ -77,6 +77,7 @@ fn state_json(a: &App) -> String {
         "name": crate::model::get().name,
         "kb": crate::model::get().keyboard.ui(),
         "has_profiles": crate::model::get().profiles,
+        "os": std::env::consts::OS,
         "acer_app": crate::model::get().acer_app,
         "fahrenheit": st.fahrenheit,
         "cpu": { "t": t.sensors.cpu_temp, "load": stats.cpu_load, "rpm": t.sensors.cpu_rpm, "mhz": stats.cpu_mhz },
@@ -156,7 +157,8 @@ pub fn push(a: &App) {
 
 fn status(last: u64) -> (String, bool) {
     if last == 0 {
-        return ("Waiting for a phone. If it can't connect, set this Wi-Fi to Private in Windows network settings.".into(), false);
+        let hint = if cfg!(windows) { "set this Wi-Fi to Private in Windows network settings" } else { "allow Pulse's port in your firewall (docs/linux.md)" };
+        return (format!("Waiting for a phone. If it can't connect, {hint}."), false);
     }
     let ago = remote::now().saturating_sub(last);
     match ago {
@@ -361,7 +363,7 @@ fn handle(a: &mut App, v: Value) {
     // ---- game profiles
     if let Some(exe) = v.get("rule_add").and_then(Value::as_str) {
         let exe = exe.trim().to_lowercase();
-        if exe.len() > 4 && exe.len() < 80 && exe.ends_with(".exe") && !exe.contains(['/', '\\']) {
+        if exe.len() > (if cfg!(windows) { 4 } else { 0 }) && exe.len() < 80 && (cfg!(not(windows)) || exe.ends_with(".exe")) && !exe.contains(['/', '\\']) {
             a.edit(|st| {
                 if !st.app_rules.iter().any(|r| r.exe == exe) {
                     st.app_rules.push(AppRule { exe: exe.clone(), path: crate::appinfo::path_of(&exe).unwrap_or_default(), ..Default::default() });

@@ -280,8 +280,19 @@ const DAY: [(f32, [f32; 3], f32); 9] = [
 ];
 
 fn local_hour() -> f32 {
-    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    t.wHour as f32 + t.wMinute as f32 / 60.0 + t.wSecond as f32 / 3600.0
+    #[cfg(windows)]
+    let (h, m, s) = {
+        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        (t.wHour, t.wMinute, t.wSecond)
+    };
+    #[cfg(target_os = "linux")]
+    let (h, m, s) = unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut t: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut t);
+        (t.tm_hour, t.tm_min, t.tm_sec)
+    };
+    h as f32 + m as f32 / 60.0 + s as f32 / 3600.0
 }
 
 struct Spark {

@@ -84,6 +84,12 @@ struct Core {
     batt_warned: u8,
     /// Layers (Caps Lock, mic) as last drawn on Static
     layers_drawn: (bool, bool),
+    /// Linux: when Pulse last set the power mode, and whether the desktop's own power
+    /// service changed it back (then Pulse leaves its slider alone until it restarts)
+    #[cfg(target_os = "linux")]
+    profile_set: Instant,
+    #[cfg(target_os = "linux")]
+    slider_fights: bool,
 }
 
 pub fn spawn(sh: Arc<Shared>, first_run: bool, on_tel: impl Fn(Telemetry) + Send + 'static) -> (Sender<Cmd>, JoinHandle<()>) {
@@ -117,6 +123,10 @@ pub fn spawn(sh: Arc<Shared>, first_run: bool, on_tel: impl Fn(Telemetry) + Send
                 pal_exe: String::new(),
                 batt_warned: 0,
                 layers_drawn: (false, false),
+                #[cfg(target_os = "linux")]
+                profile_set: Instant::now(),
+                #[cfg(target_os = "linux")]
+                slider_fights: false,
             };
             c.startup(first_run);
             c.run(rx, on_tel);
@@ -320,10 +330,20 @@ impl Core {
         let s = self.settings();
         // Like NitroSense: Performance needs the charger; on battery fall back to Balanced.
         let p = if !self.power.on_ac && s.profile == Profile::Performance { Profile::Balanced } else { s.profile };
+        // Linux: the desktop's slider first, as its service sets the laptop's mode too
+        #[cfg(target_os = "linux")]
+        if s.sync_windows_power && !self.slider_fights {
+            crate::sys::set_windows_power_mode(p);
+        }
         if let Some(Err(e)) = self.hw(|a| a.set_profile(p)) {
             crate::log(&format!("set profile {p:?}: {e}"));
         }
         self.effective_profile = p;
+        #[cfg(target_os = "linux")]
+        {
+            self.profile_set = Instant::now();
+        }
+        #[cfg(windows)]
         if s.sync_windows_power {
             crate::sys::set_windows_power_mode(p);
         }
@@ -510,11 +530,10 @@ impl Core {
         }
     }
 
-    /// Linux: no input idle time without reading input devices, which Pulse won't do; the
-    /// backlight timeout is hidden there and this reports "active".
-    #[cfg(not(windows))]
+    /// Milliseconds since the last key press or mouse movement.
+    #[cfg(target_os = "linux")]
     fn idle_ms() -> u32 {
-        0
+        crate::sys::idle_ms().unwrap_or(0)
     }
 
     #[cfg(windows)]
@@ -551,15 +570,28 @@ impl Core {
         }
     }
 
-    /// Linux: the kernel cycles the power mode itself when the mode / NitroSense key is
-    /// pressed. Follow it, so Pulse shows and keeps what the person chose with the key.
+    /// Linux: the power mode can change outside Pulse, through the desktop's own slider, or
+    /// the Acer key when it isn't set to open Pulse. Follow it, so Pulse shows and keeps what
+    /// the person chose.
     #[cfg(target_os = "linux")]
     fn follow_profile(&mut self) {
+        // the Acer key: being put back at this moment (acpi/linux.rs)
+        if crate::acpi::KEY_OPENS_PULSE.load(Ordering::Relaxed) && crate::acpi::just_pressed() {
+            return;
+        }
         let Some(now) = self.hw(|a| a.profile()).flatten() else { return };
         if now == self.effective_profile {
             return;
         }
+        // right after Pulse set it nobody chose this: the desktop's service set its own idea
+        if self.profile_set.elapsed() < Duration::from_secs(4) {
+            crate::log(&format!("the desktop's power service changed the mode back to {now:?}; leaving its slider alone from now on"));
+            self.slider_fights = true;
+            self.apply_profile();
+            return;
+        }
         crate::log(&format!("power mode changed outside Pulse: {now:?}"));
+        self.hw(|a| a.accept_profile());
         self.effective_profile = now;
         if self.rule.as_ref().is_none_or(|r| r.profile < 0) {
             let mut s = self.sh.settings.lock().unwrap();
@@ -574,7 +606,7 @@ impl Core {
         let effect = self.settings().lighting.effect;
         if effect == Effect::AppColors && self.pal_exe != self.fg_exe {
             self.pal_exe = self.fg_exe.clone();
-            let pal = if self.fg_exe.is_empty() || self.fg_exe == "pulse.exe" || self.fg_exe == "explorer.exe" {
+            let pal = if crate::sys::is_shell_exe(&self.fg_exe) {
                 None
             } else {
                 crate::appinfo::get(&self.fg_exe).icon.map(|px| crate::media::palette_of(&px))

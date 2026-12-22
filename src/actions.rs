@@ -2,7 +2,7 @@
 //! - game boost: find apps with open windows using a lot of memory, and close them the
 //!   polite way (as if you clicked their close button, so they can ask to save)
 //! - lock, sleep, turn the screen off, shut down (with a minute to cancel)
-//! Windows: actions/win.rs. Linux: actions/linux.rs (power actions only; no game boost).
+//! Windows: actions/win.rs. Linux: actions/linux.rs.
 
 #[cfg(windows)]
 mod win;

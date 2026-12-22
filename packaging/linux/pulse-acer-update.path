@@ -1,0 +1,8 @@
+[Unit]
+Description=Pulse asks for an update check
+
+[Path]
+PathExists=/var/lib/pulse-acer/check-now
+
+[Install]
+WantedBy=multi-user.target

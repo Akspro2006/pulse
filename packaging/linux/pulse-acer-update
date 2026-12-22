@@ -1,0 +1,49 @@
+#!/bin/sh
+# Updates Pulse to the latest release on GitHub, if that is newer than the installed one.
+# Runs as root, from pulse-acer-update.timer. By hand: sudo /usr/local/lib/pulse-acer/pulse-acer-update
+#
+# The download must match the checksum published with the release. That catches a broken or
+# swapped file, not a taken-over GitHub account: the checksum comes from the same place.
+set -eu
+REPO=https://github.com/Akspro2006/pulse
+LIB=/usr/local/lib/pulse-acer
+STATE=/var/lib/pulse-acer
+FILE=pulse-linux-x86_64.tar.gz
+
+rm -f "$STATE/check-now"
+if [ -e "$STATE/no-auto-update" ]; then
+	echo "Auto-update is switched off in Pulse's settings."
+	exit 0
+fi
+now=$(cat "$LIB/version" 2>/dev/null || echo 0)
+# github.com/…/releases/latest leads to …/releases/tag/v1.2.3
+latest=$(curl -fsSL --proto '=https' --max-time 30 -o /dev/null -w '%{url_effective}' "$REPO/releases/latest")
+latest=${latest##*/v}
+case "$latest" in
+"" | *[!0-9.]*)
+	echo "Couldn't read the latest version." >&2
+	exit 1
+	;;
+esac
+if [ "$(printf '%s\n%s\n' "$now" "$latest" | sort -V | tail -n1)" = "$now" ]; then
+	echo "Pulse $now is up to date."
+	exit 0
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp"
+base=$REPO/releases/download/v$latest
+if ! curl -fsSL --proto '=https' --max-time 60 -o "$FILE.sha256" "$base/$FILE.sha256"; then
+	echo "Pulse $latest has no Linux build yet; keeping $now."
+	exit 0
+fi
+curl -fsSL --proto '=https' --max-time 600 -o "$FILE" "$base/$FILE"
+sum=$(cut -d' ' -f1 "$FILE.sha256")
+echo "$sum  $FILE" | sha256sum -c - >/dev/null || {
+	echo "The download doesn't match its checksum; nothing was changed." >&2
+	exit 1
+}
+tar -xzf "$FILE" --no-same-owner
+echo "Updating Pulse $now to $latest"
+sh pulse-linux-x86_64/install.sh --update

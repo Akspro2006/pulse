@@ -312,7 +312,7 @@ impl Insights {
                 report = Some(s);
             }
         }
-        if self.live.is_none() && !crate::sys::is_shell_exe(fg) && fg != "pulse.exe" {
+        if self.live.is_none() && !crate::sys::is_shell_exe(fg) {
             self.live = Some(Live { exe: fg.to_string(), start: now(), ..Default::default() });
         }
         report

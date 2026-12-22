@@ -3,3 +3,7 @@
 *.ico binary
 # Linux scripts and config must keep LF line endings
 packaging/linux/* text eol=lf
+packaging/linux/driver/* text eol=lf
+packaging/linux/gnome/* text eol=lf
+install.sh text eol=lf
+.github/linux/* text eol=lf

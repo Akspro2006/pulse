@@ -209,7 +209,6 @@ fn product_name() -> String {
     std::fs::read_to_string("/sys/class/dmi/id/product_name").map(|s| s.trim().to_string()).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "Acer laptop".into())
 }
 
-#[cfg(windows)]
 /// The model, e.g. "Nitro AN515-58". Read from the firmware's own SMBIOS table first: the
 /// registry copy (HKLM\HARDWARE\DESCRIPTION\System\BIOS) can be changed by other software,
 /// e.g. tools that make PredatorSense run on a Nitro, and then shows a code that isn't a model.
@@ -250,6 +249,7 @@ pub fn looks_like_acer_model(p: &str) -> bool {
 }
 
 /// SMBIOS "System Information" (type 1) product name, straight from the firmware.
+#[cfg(windows)]
 fn smbios_product() -> Option<String> {
     use windows::Win32::System::SystemInformation::{GetSystemFirmwareTable, RSMB};
     let n = unsafe { GetSystemFirmwareTable(RSMB, 0, None) } as usize;
@@ -343,9 +343,10 @@ fn detect(acer: Option<&Acer>) -> Machine {
         }
         profiles = a.profile().is_some();
         fan_control = a.fan_control();
-        // Linux: the keyboard is only reachable through the gkbbl module's devices, whatever
-        // the model has; without them Pulse can't light it.
-        if cfg!(not(windows)) && keyboard.is_none() {
+        // Linux without Pulse's driver: the keyboard is only reachable through the gkbbl
+        // module's devices, whatever the model has; without them Pulse can't light it.
+        #[cfg(target_os = "linux")]
+        if !a.driver() {
             let table = keyboard_from_table(&product);
             keyboard = Some(if a.rgb_zones_answer() {
                 table.filter(|k| *k != Keyboard::None).unwrap_or(Keyboard::FourZone)
@@ -400,6 +401,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn firmware_model() {
         // prints what this machine's firmware reports (cargo test -- --nocapture)

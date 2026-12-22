@@ -3,7 +3,8 @@
 //! terminal, every start until the problem is gone.
 //!
 //! Cases, in order:
-//!   - no acer-wmi interface at all (old kernel, driver not loaded, model not in its list);
+//!   - no way to the laptop's controls at all (Pulse's driver missing or not loaded, and the
+//!     kernel offers none);
 //!   - the interface is there but Pulse may not write to it:
 //!       - the installer never ran (no "pulse-acer" group),
 //!       - the person isn't in the group,
@@ -60,38 +61,28 @@ fn join(parts: &[&str]) -> String {
     }
 }
 
-/// The kernel version as (major, minor), from /proc/sys/kernel/osrelease ("6.14.2-arch1-1").
-fn kernel() -> Option<(String, u32, u32)> {
-    let r = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok()?.trim().to_string();
-    let mut it = r.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse::<u32>().ok());
-    let (major, minor) = (it.next()??, it.next()??);
-    Some((r, major, minor))
-}
-
-fn module_loaded(name: &str) -> bool {
-    Path::new("/sys/module").join(name).exists()
+/// Pulse's driver was built and put in place for this kernel.
+fn driver_installed() -> bool {
+    let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    let dir = Path::new("/lib/modules").join(release.trim());
+    ["updates/dkms", "updates", "extra"]
+        .iter()
+        .flat_map(|d| std::fs::read_dir(dir.join(d)).into_iter().flatten().flatten())
+        .any(|f| f.file_name().to_string_lossy().starts_with("pulse_acer.ko"))
 }
 
 fn not_found() -> Help {
-    let title = "Pulse can't find your laptop's Acer controls".to_string();
-    let mut body = String::from(
-        "On Linux, Pulse reaches the fans, power modes and temperature sensors through the kernel's acer-wmi driver, and it isn't offering them here. ",
-    );
-    let old = kernel().filter(|(_, ma, mi)| (*ma, *mi) < (6, 14));
-    let loaded = module_loaded("acer_wmi") || module_loaded("facer");
-    let command;
-    if let Some((r, _, _)) = &old {
-        body += &format!("This kernel is {r}; the sensors need Linux 6.14 or newer, power modes 6.8 or newer (fan control 6.19). Updating the kernel is the fix. ");
-        command = "uname -r".to_string();
-    } else if !loaded {
-        body += "The acer_wmi module isn't loaded. Load it with the command below; if that fails, the laptop may not be in its list. ";
-        command = "sudo modprobe acer_wmi".to_string();
+    let title = "Pulse can't reach your laptop's Acer controls".to_string();
+    let lead = "Pulse reaches the fans, power modes and keyboard lighting through its own small kernel driver, which isn't running. ";
+    let (body, command) = if driver_installed() {
+        (
+            "It is installed, so load it with the command below. \"Key was rejected\" means Secure Boot is on and has to be told to trust it once (docs/linux.md, \"Secure Boot\"); \"No such device\" means this laptop doesn't have Acer's gaming controls. ",
+            "sudo modprobe pulse_acer".to_string(),
+        )
     } else {
-        body += "The driver is loaded but your model isn't in its list of gaming laptops. Adding acer_wmi.predator_v4=1 to the kernel command line turns the gaming features on for unlisted models (not for listed ones: it replaces their own settings). ";
-        command = "cat /sys/class/dmi/id/product_name; uname -r".to_string();
-    }
-    body += "Until then Pulse shows CPU and GPU load only. Details: docs/linux.md, Troubleshooting.";
-    Help { title, body, command }
+        ("The installer builds it for your kernel; run it (again) with the command below. If it says the driver didn't build, docs/linux.md, \"Pulse's driver\" has the usual reasons. ", install_command())
+    };
+    Help { title, body: format!("{lead}{body}Until then Pulse shows CPU and GPU load only."), command }
 }
 
 // ---------------------------------------------------------------------- permissions
@@ -175,7 +166,7 @@ pub fn install_command() -> String {
             }
         }
     }
-    "sudo ./install.sh   (in the folder Pulse was unpacked to)".to_string()
+    "curl -fsSL https://raw.githubusercontent.com/Akspro2006/pulse/main/install.sh | sh".to_string()
 }
 
 fn no_access(what: &str) -> Help {
@@ -210,5 +201,46 @@ fn no_access(what: &str) -> Help {
             + "You're in the pulse-acer group, but the udev rule hasn't given the group the files yet (it runs when the acer-wmi driver starts). "
             + if helper { "Run its helper once, or restart:" } else { "The helper isn't installed either: run the installer again." },
         command: if helper { format!("sudo {PERMS_HELPER}") } else { install_command() },
+    }
+}
+
+// ---------------------------------------------------------------------- `pulse --check`
+/// What each part of Pulse sees on this machine, for bug reports and Pulse's own tests.
+/// Changes nothing. Names the app in front, never window titles or typed keys.
+pub fn report() {
+    use crate::{audio, desktop, fps, glow, hw, keys, media, notify, sys};
+    use std::time::Duration;
+    let (ntx, nrx) = std::sync::mpsc::channel();
+    notify::start(ntx);
+    let (ktx, _krx) = std::sync::mpsc::channel();
+    keys::start(ktx);
+    media::start();
+    desktop::start();
+    fps::start();
+    println!("pulse {}", env!("CARGO_PKG_VERSION"));
+    match hw::Acer::open() {
+        Ok(a) => {
+            println!("hardware: driver {}, fan control {}, power mode {:?}, {:?}", a.driver(), a.fan_control(), a.profile(), a.sensors());
+            println!("not allowed to change: {:?}", a.locked());
+        }
+        Err(e) => println!("hardware: {e}"),
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    println!("desktop: {:?}, X server {}", desktop::desktop(), desktop::x11::there());
+    println!("app in front: {:?}", sys::foreground_exe());
+    let mut open: Vec<String> = desktop::windows().iter().filter_map(|w| desktop::program(w).map(|p| p.0)).collect();
+    open.sort();
+    open.dedup();
+    println!("open apps: {open:?}");
+    println!("keys: {}, idle for {:?} ms, caps lock {}", keys::available(), sys::idle_ms(), keys::caps_on());
+    println!("sticky keys setting: {}, animations {}", sys::sticky_supported(), sys::animations_enabled());
+    println!("sound: {}", audio::probe(2));
+    println!("volume: {:?}, microphone muted: {:?}", audio::speaker(), audio::mic_muted());
+    let m = media::now();
+    println!("media: there {}, playing {}, cover colours {:?}", m.has, m.playing, m.palette);
+    println!("frame rate: {:?}", fps::take(sys::foreground_pid()).map(|s| s.fps));
+    println!("notifications seen: {}", nrx.try_iter().count());
+    if std::env::args().any(|a| a == "--screen") {
+        println!("{}", glow::probe());
     }
 }

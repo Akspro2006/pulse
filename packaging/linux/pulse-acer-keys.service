@@ -1,0 +1,41 @@
+# Watches the keyboard for Pulse: its shortcuts, the Typing effect's light zones, the
+# Super-key lock and "is anyone there". Pulse itself never gets the keys (src/keys/linux.rs).
+# Runs apart from everything: no network, no home folders, input devices only.
+[Unit]
+Description=Pulse key helper
+
+[Service]
+ExecStart=/usr/local/bin/pulse --key-helper
+Restart=on-failure
+RestartSec=5
+Group=pulse-acer
+RuntimeDirectory=pulse-acer
+RuntimeDirectoryMode=0750
+UMask=0117
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+DevicePolicy=closed
+DeviceAllow=char-input rw
+DeviceAllow=/dev/uinput rw
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

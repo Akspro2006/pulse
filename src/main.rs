@@ -6,6 +6,8 @@ mod appinfo;
 mod actions;
 mod audio;
 mod core;
+#[cfg(target_os = "linux")]
+mod desktop;
 mod fps;
 mod fx;
 mod glow;
@@ -406,6 +408,7 @@ fn fan_from(i: i32) -> FanMode {
 
 fn key_name(vk: u32, scan: u32) -> String {
     match vk {
+        1.. if cfg!(target_os = "linux") => format!("Key {vk}"),
         0 => "Not set".into(),
         0x2C => format!("Print-code key (scan {scan:#04x})"),
         _ => format!("Key {vk:#04x} (scan {scan:#04x})"),
@@ -434,6 +437,7 @@ fn nitro_state_text(replace: bool, installed: bool, disabled: bool) -> String {
         (true, false, _) => format!("The {app} key opens Pulse."),
         (true, true, true) => format!("The {app} key opens Pulse, and {app} is switched off."),
         (true, true, false) => format!("Switching {app} off. This needs Pulse to run as administrator."),
+        (false, _, _) if cfg!(target_os = "linux") => format!("Off: the {app} key switches power modes, and Pulse follows."),
         (false, _, _) => format!("Turn on to make the {app} key open Pulse and switch {app} off."),
     }
 }
@@ -465,7 +469,7 @@ fn cursor_pos() -> (i32, i32) {
 
 #[cfg(not(windows))]
 fn cursor_pos() -> (i32, i32) {
-    (0, 0)
+    desktop::x11::cursor().unwrap_or_default()
 }
 
 /// Linux: the window manager moves the window (X11 and Wayland both offer this); Windows
@@ -477,18 +481,25 @@ fn system_drag(ui: &AppWindow) -> bool {
     ui.window().with_winit_window(|w| w.drag_window().is_ok()).unwrap_or(false)
 }
 
-/// What this system lets Pulse do, for the UI (docs/linux.md lists the Linux gaps).
+/// What this system lets Pulse do, for the UI. Everything on Windows; on Linux some switches
+/// need something the desktop or the installer provides (docs/linux.md), and are hidden without it.
+#[cfg(windows)]
 fn set_platform(s: &S) {
-    let win = cfg!(windows);
-    s.set_os_name(if win { "Windows" } else { "Linux" }.into());
+    s.set_os_name("Windows".into());
     s.set_has_fan_control(model::get().fan_control);
-    s.set_has_capture(win);
-    s.set_has_overlay(win);
-    s.set_has_acer_key(win);
-    s.set_has_win_settings(win);
-    s.set_has_app_watch(win);
-    s.set_has_idle(win);
-    s.set_has_notify(win);
+}
+
+#[cfg(target_os = "linux")]
+fn set_platform(s: &S) {
+    s.set_os_name("Linux".into());
+    s.set_has_fan_control(model::get().fan_control);
+    s.set_has_overlay(desktop::x11::there());
+    s.set_has_sticky(sys::sticky_supported());
+    s.set_has_key_lock(keys::available());
+    s.set_has_idle(sys::idle_ms().is_some());
+    let auto = sys::auto_update();
+    s.set_has_updates(auto.is_some());
+    s.set_auto_update(auto.unwrap_or(false));
 }
 
 // ---------------------------------------------------------------------- telemetry -> UI
@@ -610,6 +621,12 @@ fn on_telemetry(t: Telemetry) {
         #[cfg(target_os = "linux")]
         if let Some(ui) = &a.ui {
             ui.global::<S>().set_profile(profile_idx(a.settings().profile));
+        }
+        // Linux: an update replaced Pulse's file; start the new one once nobody is looking
+        #[cfg(target_os = "linux")]
+        if a.ui.is_none() && a.quick.is_none() && a.last.rule.is_none() && linux_app::updated() {
+            log("Pulse was updated, starting the new version");
+            let _ = slint::quit_event_loop();
         }
         push_overlay(a);
         phone::push(a);
@@ -944,8 +961,12 @@ pub(crate) fn boost_close(a: &mut App, exes: Vec<String>) {
 }
 
 fn show_overlay(a: &mut App) {
-    // the overlay needs a click-through, never-focused window: Windows only for now
-    if a.overlay.is_some() || cfg!(not(windows)) {
+    if a.overlay.is_some() {
+        return;
+    }
+    // it needs a click-through window placed by Pulse, which Wayland only offers through X11
+    #[cfg(target_os = "linux")]
+    if !desktop::x11::there() {
         return;
     }
     // the attributes hook runs when the window object is made, so flag it around `new`
@@ -1012,8 +1033,24 @@ fn style_overlay(o: &Overlay) {
     }
 }
 
-#[cfg(not(windows))]
-fn style_overlay(_o: &Overlay) {}
+#[cfg(target_os = "linux")]
+fn style_overlay(o: &Overlay) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Some(id) = x11_id(o.window()) else { return };
+    let (sz, m) = (o.window().size(), (18.0 * o.window().scale_factor()) as i32);
+    desktop::x11::style_overlay(id, (sz.width, sz.height), m, OVERLAY_CORNER.load(Relaxed), OVERLAY_ALPHA.load(Relaxed));
+}
+
+/// The X11 id of one of Pulse's windows (None on a desktop without an X server).
+#[cfg(target_os = "linux")]
+fn x11_id(w: &slint::Window) -> Option<u32> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    w.with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Xlib(h) => Some(h.window as u32),
+        RawWindowHandle::Xcb(h) => Some(h.window.get()),
+        _ => None,
+    })?
+}
 
 fn toggle_overlay(a: &mut App) {
     let on = !a.settings().overlay_on;
@@ -1167,9 +1204,12 @@ fn style_window(_ui: &AppWindow) {}
 #[cfg(not(windows))]
 fn guard_frame(_ui: &AppWindow) {}
 
-/// Linux: winit's focus_window is all a program may do; the window manager decides.
 #[cfg(not(windows))]
-fn bring_to_front(_ui: &AppWindow) {}
+fn bring_to_front(ui: &AppWindow) {
+    if let Some(id) = x11_id(ui.window()) {
+        desktop::x11::activate(id);
+    }
+}
 
 #[cfg(windows)]
 fn bring_to_front(ui: &AppWindow) {
@@ -1178,11 +1218,14 @@ fn bring_to_front(ui: &AppWindow) {
     }
 }
 
-/// Another app's window lies over Pulse's. Linux can't tell: taken as covered unless Pulse
-/// has the focus.
+/// Another app's window lies over Pulse's. On Wayland X11 only knows about some windows, so
+/// there Pulse counts as covered unless it has the focus.
 #[cfg(not(windows))]
 fn covered(ui: &AppWindow) -> bool {
-    !is_foreground(ui)
+    if desktop::desktop() != desktop::Desktop::X11 {
+        return !is_foreground(ui);
+    }
+    x11_id(ui.window()).and_then(desktop::x11::covered).unwrap_or(!is_foreground(ui))
 }
 
 #[cfg(windows)]
@@ -1192,7 +1235,7 @@ fn covered(ui: &AppWindow) -> bool {
 
 #[cfg(not(windows))]
 fn nothing_in_front() -> bool {
-    false
+    desktop::desktop() == desktop::Desktop::X11 && desktop::x11::nothing_in_front()
 }
 
 #[cfg(not(windows))]
@@ -1686,6 +1729,19 @@ fn quick_in_front(q: &QuickPanel) -> bool {
     quick_hwnd(q) == Some(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() })
 }
 
+#[cfg(target_os = "linux")]
+fn quick_in_front(q: &QuickPanel) -> bool {
+    q.window().with_winit_window(|w| w.has_focus()).unwrap_or(false)
+}
+
+/// By the panel with the tray icon, on the screen the mouse is on, and in front.
+#[cfg(target_os = "linux")]
+fn place_quick(q: &QuickPanel) {
+    let Some(id) = x11_id(q.window()) else { return };
+    let (sz, m) = (q.window().size(), (12.0 * q.window().scale_factor()) as i32);
+    desktop::x11::place_quick(id, (sz.width, sz.height), m);
+}
+
 #[cfg(windows)]
 fn quick_hwnd(q: &QuickPanel) -> Option<windows::Win32::Foundation::HWND> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -1695,8 +1751,8 @@ fn quick_hwnd(q: &QuickPanel) -> Option<windows::Win32::Foundation::HWND> {
     })?
 }
 
-#[cfg(windows)]
 /// Bottom right of the screen the mouse is on, just above the taskbar, and in front.
+#[cfg(windows)]
 fn place_quick(q: &QuickPanel) {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
@@ -1940,7 +1996,12 @@ fn wire(ui: &AppWindow) {
             let Some(ui) = &a.ui else { return };
             let want = ui.global::<S>().get_autostart();
             match sys::set_autostart(want) {
-                Ok(()) => a.toast(if want { "Pulse will start with Windows" } else { "Pulse won't start with Windows" }),
+                Ok(()) => a.toast(match (want, cfg!(windows)) {
+                    (true, true) => "Pulse will start with Windows",
+                    (false, true) => "Pulse won't start with Windows",
+                    (true, false) => "Pulse will start when you sign in",
+                    (false, false) => "Pulse won't start by itself",
+                }),
                 Err(e) => {
                     log(&format!("autostart: {e}"));
                     ui.global::<S>().set_autostart(!want);
@@ -1956,7 +2017,25 @@ fn wire(ui: &AppWindow) {
             if let Some(ui) = &a.ui {
                 ui.global::<S>().set_learning(true);
             }
-            a.toast("Press the NitroSense key now");
+            a.toast(&format!("Press the {} key now", model::get().acer_app));
+        });
+    });
+    #[cfg(target_os = "linux")]
+    s.on_auto_update_changed(|| {
+        with_app(|a| {
+            let Some(ui) = &a.ui else { return };
+            let s = ui.global::<S>();
+            let on = !s.get_auto_update();
+            match sys::set_auto_update(on) {
+                Ok(()) => {
+                    s.set_auto_update(on);
+                    a.toast(if on { "Pulse updates itself. Checking now" } else { "Pulse won't update itself" });
+                }
+                Err(e) => {
+                    log(&format!("auto-update switch: {e}"));
+                    a.toast("Couldn't change the update setting");
+                }
+            }
         });
     });
     s.on_open_audio(|_| sys::launch_app(sys::AUDIO_APPS[0].1));
@@ -2126,6 +2205,8 @@ fn learned(a: &mut App) {
 
 /// Switches NitroSense off (or back on) in the background, then reports the result in Settings.
 fn apply_nitrosense(replace: bool) {
+    #[cfg(target_os = "linux")]
+    acpi::KEY_OPENS_PULSE.store(replace, std::sync::atomic::Ordering::Relaxed);
     std::thread::spawn(move || {
         let installed = sys::nitrosense_installed();
         if installed {
@@ -2328,14 +2409,25 @@ fn uninstall() {
     uninstall::run(false);
 }
 
-/// Linux: Pulse is removed with packaging/linux/uninstall.sh (or the package manager).
+/// Linux: Pulse is removed with its uninstall script (or the package manager).
 #[cfg(not(windows))]
 fn uninstall() {
-    eprintln!("Remove Pulse with packaging/linux/uninstall.sh, or with your package manager if it came from a package.");
+    eprintln!("Remove Pulse with: sudo /usr/local/lib/pulse-acer/uninstall.sh (or with your package manager if it came from a package).");
 }
 
 // ---------------------------------------------------------------------- main
 fn main() {
+    // Linux: the system service that watches the keyboard for Pulse (keys/linux.rs)
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some("--key-helper") {
+        std::process::exit(keys::helper());
+    }
+    // dev: what each Linux part sees right now, one line each (docs/linux.md, "Reporting")
+    #[cfg(target_os = "linux")]
+    if std::env::args().any(|a| a == "--check") {
+        linux_check::report();
+        return;
+    }
     // dev: "--icons DIR" writes the icon as raw RGBA at several sizes and colourings
     if let Some(dir) = std::env::args().skip_while(|a| a != "--icons").nth(1) {
         let sets: [(&str, [[u8; 3]; 4]); 4] = [
@@ -2485,8 +2577,20 @@ notification events at: {}
     // the overlay's window must never take focus from a game, nor show in the taskbar
     // the software renderer keeps the GPU driver (~150 MB) out of Pulse; PULSE_RENDERER=femtovg uses the GPU
     let renderer = std::env::var("PULSE_RENDERER").unwrap_or_else(|_| "software".into());
-    if let Ok(sel) = slint::BackendSelector::new()
-        .renderer_name(renderer)
+    let selector = slint::BackendSelector::new().renderer_name(renderer);
+    // Linux: X11 windows wherever there is an X server (XWayland on Wayland desktops). Wayland
+    // itself lets no program place a window, so the overlay and the quick panel need this.
+    // PULSE_WAYLAND=1 uses Wayland directly, without those two.
+    #[cfg(target_os = "linux")]
+    let selector = if std::env::var_os("PULSE_WAYLAND").is_none() && desktop::x11::there() {
+        use slint::winit_030::winit::{event_loop::EventLoop, platform::x11::EventLoopBuilderExtX11};
+        let mut b = EventLoop::with_user_event();
+        b.with_x11();
+        selector.with_winit_event_loop_builder(b)
+    } else {
+        selector
+    };
+    if let Ok(sel) = selector
         .with_winit_window_attributes_hook(|attrs| {
             if OVERLAY_NEXT.load(std::sync::atomic::Ordering::Relaxed) {
                 #[cfg(windows)]
@@ -2494,6 +2598,12 @@ notification events at: {}
                 let attrs = attrs.with_active(false);
                 #[cfg(windows)]
                 let attrs = attrs.with_skip_taskbar(true);
+                // X11: not the window manager's business, so it stays above everything where
+                // Pulse puts it, and never takes the focus
+                #[cfg(target_os = "linux")]
+                use slint::winit_030::winit::platform::x11::WindowAttributesExtX11;
+                #[cfg(target_os = "linux")]
+                let attrs = attrs.with_override_redirect(true);
                 attrs
             } else if QUICK_NEXT.load(std::sync::atomic::Ordering::Relaxed) {
                 #[cfg(windows)]
@@ -2556,6 +2666,11 @@ notification events at: {}
     let sh = Arc::new(Shared { settings: Mutex::new(settings), acer: Arc::new(Mutex::new(acer)), hw_error });
 
     // keyboard hook -> UI thread
+    #[cfg(target_os = "linux")]
+    if !dev_snapshot {
+        acpi::KEY_OPENS_PULSE.store(sh.settings.lock().unwrap().replace_nitrosense, std::sync::atomic::Ordering::Relaxed);
+        desktop::start();
+    }
     let (ktx, krx) = std::sync::mpsc::channel();
     let ktx_hw = ktx.clone();
     keys::start(ktx);
@@ -2660,7 +2775,6 @@ notification events at: {}
     };
 
     let tray = Tray::new().expect("tray");
-    tray.set_capture(cfg!(windows));
     tray.set_fan_control(model::get().fan_control);
     tray.on_open(|| {
         with_app(tray_clicked);
@@ -2758,6 +2872,10 @@ notification events at: {}
     fps::stop();
     let _ = core_thread.join();
     log("Pulse stopped");
+    #[cfg(target_os = "linux")]
+    if linux_app::updated() {
+        linux_app::restart();
+    }
 }
 
 // ---------------------------------------------------------------------- dev: render pages to images

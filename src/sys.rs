@@ -1,6 +1,5 @@
 //! Desktop integration: start-up, sticky keys, power mode sync, Acer's own app, the app in front.
-//! Windows: sys/win.rs. Linux: sys/linux.rs (same functions; the Windows-only ones do nothing
-//! and their settings are hidden).
+//! Windows: sys/win.rs. Linux: sys/linux.rs (the same functions).
 
 #[cfg(windows)]
 mod win;
@@ -19,7 +18,7 @@ pub const AUDIO_APPS: [(&str, &str); 3] = [
     ("Purified Voice Console", "AcerIncorporated.AcerPurifiedVoiceConsoleR_48frkmn4z8aw4!App"),
 ];
 
-/// Windows' own shell processes: never offered as apps to make a profile for.
+/// The system's own shell processes: never offered as apps to make a profile for.
 pub fn is_shell_exe(exe: &str) -> bool {
     matches!(
         exe,
@@ -36,5 +35,14 @@ pub fn is_shell_exe(exe: &str) -> bool {
             | "taskmgr.exe"
             | "consent.exe"
             | "pulse.exe"
+            | "gnome-shell"
+            | "plasmashell"
+            | "kwin_wayland"
+            | "cinnamon"
+            | "xfdesktop"
+            | "xfce4-panel"
+            | "mate-panel"
+            | "gnome-control-center"
+            | "systemsettings"
     ) || exe.starts_with("pulse")
 }

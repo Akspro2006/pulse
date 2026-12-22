@@ -1,0 +1,7 @@
+{
+  "uuid": "pulse-acer@akspro2006.github.io",
+  "name": "Pulse",
+  "description": "Tells Pulse (Acer laptop control) which app is in front, for game profiles, app colours and the overlay. Shares process numbers and app ids with programs of yours that ask; never window titles or contents.",
+  "shell-version": ["45", "46", "47", "48", "49", "50"],
+  "url": "https://github.com/Akspro2006/pulse"
+}

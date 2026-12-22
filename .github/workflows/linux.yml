@@ -1,9 +1,16 @@
 name: Linux build
 
+# Builds and tests the Linux version. On a version tag it also attaches the downloads to the
+# release: the one-command install and the auto-update take them from there.
+
 on:
   push:
-    branches: [linux-support]
+    branches: [linux-support, main]
+    tags: ["v*"]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -15,15 +22,36 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev \
-            xvfb dbus-x11 desktop-file-utils shellcheck file
+            xvfb dbus-x11 desktop-file-utils shellcheck file \
+            openbox xterm imagemagick pulseaudio pulseaudio-utils python3-gi gir1.2-glib-2.0 \
+            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good
       - name: Rust
         run: rustup update stable && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: linux-${{ hashFiles('Cargo.lock') }}
       - name: Build
         run: cargo build --release
 
+      # with a real X server and window manager, GStreamer, the kernel's event socket and a
+      # virtual keyboard, which the tests skip elsewhere
+      - name: Tests
+        run: |
+          cargo test --release --no-run
+          t=$(ls -t target/release/deps/pulse-* | grep -v '\.d$' | head -1)
+          sudo modprobe uinput || sudo apt-get install -y linux-modules-extra-$(uname -r) && sudo modprobe uinput
+          export PULSE_TEST_GST=1 PULSE_TEST_NETLINK=1 PULSE_TEST_X=1
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1280x720x24" sh -c "openbox & sleep 1; $t --nocapture"
+          sudo PULSE_TEST_UINPUT=1 "$t" --nocapture keys::
+      - name: What Pulse sees on an X11 desktop
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x720x24" sh .github/linux/check_x11.sh ./target/release/pulse
+
       - name: Check the scripts and the menu entry
         run: |
-          shellcheck -s sh -S warning packaging/linux/install.sh packaging/linux/uninstall.sh packaging/linux/pulse-acer-perms packaging/linux/AppRun
+          shellcheck -s sh -S warning packaging/linux/install.sh packaging/linux/uninstall.sh packaging/linux/pulse-acer-perms packaging/linux/AppRun packaging/linux/pulse-acer-update install.sh .github/linux/*.sh
           desktop-file-validate packaging/linux/pulse-acer.desktop
 
       # The program starts, draws every page and quits (sample data; there is no Acer
@@ -49,10 +77,12 @@ jobs:
           cp target/release/pulse "$d/"
           cp -r packaging/linux/. "$d/"
           rm "$d/AppRun"
+          sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1 > "$d/VERSION"
           cp docs/linux.md "$d/README.md"
           cp LICENSE "$d/"
           tar -C dist -czf pulse-linux-x86_64.tar.gz pulse-linux-x86_64
           tar -tzvf pulse-linux-x86_64.tar.gz
+          sha256sum pulse-linux-x86_64.tar.gz > pulse-linux-x86_64.tar.gz.sha256
 
       # Pulse-x86_64.AppImage: runs as is (chmod +x); `sudo ./Pulse-x86_64.AppImage --install`
       # or `--install-permissions` sets up the rest (see docs/linux.md)
@@ -64,6 +94,7 @@ jobs:
           install -m755 packaging/linux/AppRun "$a/AppRun"
           cp -r packaging/linux/. "$a/usr/share/pulse-acer/"
           rm "$a/usr/share/pulse-acer/AppRun"
+          cp dist/pulse-linux-x86_64/VERSION "$a/usr/share/pulse-acer/"
           cp -r packaging/linux/icons "$a/usr/share/"
           # inside the AppImage the menu entry runs the bundled program
           sed -e 's|^Exec=.*|Exec=pulse|' -e '/^TryExec=/d' packaging/linux/pulse-acer.desktop > "$a/pulse-acer.desktop"
@@ -86,9 +117,104 @@ jobs:
           name: pulse-linux-x86_64
           path: |
             pulse-linux-x86_64.tar.gz
+            pulse-linux-x86_64.tar.gz.sha256
             Pulse-x86_64.AppImage
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: screenshots
           path: shots
+
+  # Pulse's kernel driver builds and installs through DKMS, on an older and a newer kernel.
+  # Loading it must answer "No such device": the runner isn't an Acer laptop.
+  driver:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y dkms linux-headers-$(uname -r)
+          sudo mkdir -p /usr/src/pulse-acer-1.0
+          sudo cp packaging/linux/driver/* /usr/src/pulse-acer-1.0/
+          sudo dkms add -m pulse-acer -v 1.0
+          sudo dkms install -m pulse-acer -v 1.0 || { sudo cat /var/lib/dkms/pulse-acer/1.0/build/make.log; exit 1; }
+          modinfo pulse_acer
+          sudo modprobe wmi || sudo apt-get install -y linux-modules-extra-$(uname -r)
+          out=$(sudo modprobe pulse_acer 2>&1 || true); echo "$out"
+          echo "$out" | grep -q "No such device"
+
+  # The one-command install, from this build's download; then the services, the key helper's
+  # lock-down, the updater, each Wayland desktop, and the uninstall.
+  install:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pulse-linux-x86_64
+          path: download
+      - name: Desktops to try
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sway foot kwin-wayland xwayland gnome-shell dbus-x11 libglib2.0-bin libxkbcommon-x11-0
+      - name: Install with the one command
+        run: |
+          cat install.sh | PULSE_DOWNLOAD="file://$PWD/download" sh
+          pulse --check || true
+          systemctl is-active pulse-acer-keys.service pulse-acer-update.timer pulse-acer-update.path
+          sudo ls -la /run/pulse-acer /var/lib/pulse-acer
+          test "$(stat -c '%U:%G %a' /run/pulse-acer/keys.sock 2>/dev/null || sudo stat -c '%U:%G %a' /run/pulse-acer/keys.sock)" = "root:pulse-acer 660"
+          systemd-analyze security pulse-acer-keys.service --no-pager | tail -3
+      - name: Keys arrive through the helper, for the group only
+        run: |
+          sudo -g pulse-acer /usr/local/bin/pulse --check | tee check.txt
+          grep -q '^keys: true' check.txt
+          sudo -u nobody /usr/local/bin/pulse --check | grep -q '^keys: false'
+      - name: A broken download is refused
+        run: |
+          mkdir bad && cp download/* bad/ && echo x >> bad/pulse-linux-x86_64.tar.gz
+          if PULSE_DOWNLOAD="file://$PWD/bad" sh install.sh; then exit 1; fi
+      - name: Updater
+        run: |
+          sudo /usr/local/lib/pulse-acer/pulse-acer-update
+          echo 0.0.1 | sudo tee /usr/local/lib/pulse-acer/version
+          sudo /usr/local/lib/pulse-acer/pulse-acer-update
+          # asking for a check starts it; the off switch stops it
+          sudo -g pulse-acer touch /var/lib/pulse-acer/no-auto-update /var/lib/pulse-acer/check-now
+          sleep 4
+          test ! -e /var/lib/pulse-acer/check-now
+          sudo journalctl -u pulse-acer-update --no-pager | tail -5 | tee log.txt
+          grep -q "switched off" log.txt
+      - name: Sway
+        if: always()
+        run: sh .github/linux/check_wayland.sh sway
+      - name: KDE Plasma
+        if: always()
+        run: sh .github/linux/check_wayland.sh kde
+      - name: GNOME
+        if: always()
+        run: sh .github/linux/check_wayland.sh gnome
+      - name: Uninstall
+        run: |
+          sudo /usr/local/lib/pulse-acer/uninstall.sh
+          test ! -e /usr/local/bin/pulse && test ! -e /usr/local/lib/pulse-acer && test ! -e /var/lib/pulse-acer
+          ! systemctl is-active pulse-acer-keys.service
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, driver, install]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pulse-linux-x86_64
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" pulse-linux-x86_64.tar.gz pulse-linux-x86_64.tar.gz.sha256 Pulse-x86_64.AppImage --clobber --repo "$GITHUB_REPOSITORY"

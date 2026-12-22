@@ -1,12 +1,13 @@
 //! What's playing, and the speaker volume.
 //!
-//! Reads the "now playing" session Windows shows in its media flyout (Spotify, browsers,
-//! media players), takes four colours from its cover art for the lighting, and passes on
+//! Reads the "now playing" session the system shows in its media controls (Spotify, browsers,
+//! media players; Linux: MPRIS, media/linux.rs), takes four colours from its cover art for the lighting, and passes on
 //! play/pause/skip and volume changes from the phone. The cover is shrunk to 24×24 pixels
 //! to pick colours and dropped; nothing is kept.
-//! Windows only for now: elsewhere nothing is reported as playing and Album art is hidden.
 
-use std::sync::mpsc::{channel, Receiver, Sender};
+#[cfg(windows)]
+use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Mutex, OnceLock};
 #[cfg(windows)]
 use std::time::{Duration, Instant};
@@ -25,6 +26,11 @@ use windows::Win32::Media::Audio::*;
 #[cfg(windows)]
 use windows::Win32::System::Com::*;
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux::run;
+
 #[derive(Clone, Default, Debug)]
 pub struct Now {
     /// a session exists
@@ -39,7 +45,6 @@ pub struct Now {
     pub muted: bool,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 pub enum Ask {
     PlayPause,
     Next,
@@ -61,7 +66,6 @@ pub fn now() -> Now {
     NOW.get().map(|m| m.lock().unwrap().clone()).unwrap_or_default()
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn palette() -> Option<[[u8; 3]; 4]> {
     NOW.get().and_then(|m| m.lock().unwrap().palette)
 }
@@ -205,7 +209,6 @@ fn cover_palette(p: &GlobalSystemMediaTransportControlsSessionMediaProperties) -
 
 /// Groups pixels by hue, weighs each by how vivid it is, and returns the four strongest
 /// groups as colours bright enough for LEDs. A grey cover gives soft white.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn palette_of(rgba: &[u8]) -> [[u8; 3]; 4] {
     const BINS: usize = 18;
     let mut w = [0f32; BINS];
@@ -264,10 +267,4 @@ pub fn palette_of(rgba: &[u8]) -> [[u8; 3]; 4] {
         cols.push(cols[cols.len() % picked.len().max(1)]);
     }
     [cols[0], cols[1], cols[2], cols[3]]
-}
-
-/// No media session to read here: answer the phone's requests with nothing.
-#[cfg(not(windows))]
-fn run(rx: Receiver<Ask>) {
-    while rx.recv().is_ok() {}
 }
