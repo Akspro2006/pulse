@@ -135,7 +135,8 @@ jobs:
             build-essential pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxcb1-dev \
             xvfb dbus-x11 jq openbox xterm imagemagick pulseaudio pulseaudio-utils python3-gi gir1.2-glib-2.0 \
-            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            libcanberra0 libcanberra-pulse sound-theme-freedesktop
           sudo modprobe uinput || { sudo apt-get install -y linux-modules-extra-$(uname -r) && sudo modprobe uinput; }
       - name: Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
@@ -152,6 +153,14 @@ jobs:
           cat test-program
       - name: Tests
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x720x24" sh -c "openbox & sleep 1; PULSE_TEST_GST=1 PULSE_TEST_NETLINK=1 PULSE_TEST_X=1 $(cat test-program) --nocapture"
+      - name: The desktop's own charger sound is switched off
+        if: ${{ !cancelled() }}
+        run: |
+          export XDG_RUNTIME_DIR=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d)
+          pulseaudio -n --daemonize=yes --exit-idle-time=-1 -L module-null-sink -L module-native-protocol-unix
+          for i in 1 2 3 4 5 6 7 8 9 10; do pactl info >/dev/null 2>&1 && break; sleep 0.3; done
+          PULSE_TEST_CANBERRA=1 "$(cat test-program)" --nocapture sounds::
+          pulseaudio --kill
       - name: Key helper, with a virtual keyboard
         if: ${{ !cancelled() }}
         run: |

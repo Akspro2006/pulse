@@ -19,6 +19,7 @@ mod fx;
 mod glow;
 mod gpu;
 mod hid;
+mod hold;
 mod hw;
 mod insights;
 mod keyart;
@@ -278,7 +279,12 @@ struct App {
     anim_last: Instant,
     clock: f32,
     drag: Option<((i32, i32), (i32, i32))>,
-    last_launch: Instant,
+    /// the NitroSense key: tapped or held
+    nitro: hold::Key,
+    /// waiting to see whether it is held
+    launch_wait: Timer,
+    /// this press of it opened the window
+    launch_opened: bool,
     learn_until: Option<Instant>,
     nitro_state: String,
     tray_cols: [[u8; 3]; 4],
@@ -454,27 +460,42 @@ fn launch_pressed() {
     if is_demo() {
         return; // the key belongs to the real Pulse
     }
-    let go = with_app(|a| {
-        if a.last_launch.elapsed() < Duration::from_millis(700) {
-            return false;
+    with_app(|a| match a.nitro.press(Instant::now()) {
+        hold::Is::First => {
+            a.launch_opened = false;
+            if a.wheel.is_some() {
+                // pressed in the wheel: Pulse itself
+                a.nitro.done();
+                wheel::close(a);
+                open_window(a);
+            } else if wheel::wanted(a) {
+                wheel::open(a);
+            } else if showing(a) {
+                close_window(a);
+            } else if wheel::on_hold(a) && (a.settings().launch_vk != 0 || a.nitro.repeats()) {
+                let wait = a.nitro.wait();
+                a.launch_wait.start(TimerMode::SingleShot, wait, || {
+                    with_app(launch_tap);
+                });
+            } else {
+                launch_tap(a);
+            }
         }
-        a.last_launch = Instant::now();
-        if a.wheel.is_some() {
-            // a second press: Pulse itself
-            wheel::close(a);
-            open_window(a);
-            return false;
-        }
-        if wheel::wanted(a) {
+        hold::Is::Held if wheel::on_hold(a) => {
+            a.launch_wait.stop();
+            // the keyboard was slower to repeat than expected: Pulse makes way again
+            if std::mem::take(&mut a.launch_opened) {
+                close_window(a);
+            }
             wheel::open(a);
-            return false;
         }
-        true
-    })
-    .unwrap_or(false);
-    if go {
-        toggle_window();
-    }
+        _ => {}
+    });
+}
+
+fn launch_tap(a: &mut App) {
+    a.launch_opened = true;
+    open_window(a);
 }
 
 #[cfg(windows)]
@@ -1560,17 +1581,14 @@ fn trim_memory() {
 /// The NitroSense key: closes Pulse when it's open with no other app in front of it
 /// (it may not have focus: Windows doesn't always give it to a window opened by the key),
 /// otherwise opens it or brings it to the front.
-fn toggle_window() {
-    with_app(|a| {
-        let state = a.ui.as_ref().map(|ui| {
-            let minimized = ui.window().with_winit_window(|w| w.is_minimized().unwrap_or(false)).unwrap_or(false);
-            let covered = covered(ui);
-            (minimized, is_foreground(ui), nothing_in_front(), covered)
-        });
-        // open and on screen: close it, whichever app has the keyboard focus
-        let showing = matches!(state, Some((false, fg, empty, covered)) if fg || empty || !covered);
-        if showing { close_window(a) } else { open_window(a) }
+/// Open and on screen, whichever app has the keyboard focus.
+fn showing(a: &App) -> bool {
+    let state = a.ui.as_ref().map(|ui| {
+        let minimized = ui.window().with_winit_window(|w| w.is_minimized().unwrap_or(false)).unwrap_or(false);
+        let covered = covered(ui);
+        (minimized, is_foreground(ui), nothing_in_front(), covered)
     });
+    matches!(state, Some((false, fg, empty, covered)) if fg || empty || !covered)
 }
 
 /// The NitroSense key reports only that it was pressed, never released (as on Linux, where
@@ -3016,7 +3034,7 @@ notification events at: {}
                         keys::LAUNCH_SCAN.store(scan, std::sync::atomic::Ordering::Relaxed);
                         // a firmware event from the same key may follow within a moment
                         a.learn_until = Some(Instant::now() + Duration::from_millis(800));
-                        a.last_launch = Instant::now();
+                        a.nitro.skip(Instant::now());
                         learned(a);
                     });
                 }
@@ -3048,6 +3066,8 @@ notification events at: {}
                     let hex = bytes.iter().take(8).map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ");
                     log(&format!("hardware key event: {hex}"));
                     if !acpi::is_key_like(&bytes) {
+                        // the charger: the laptop can say so before the system does
+                        sounds::hush();
                         return;
                     }
                     let sig = acpi::signature(&bytes);
@@ -3077,7 +3097,7 @@ notification events at: {}
                                 a.learn_until = None;
                                 learned(a);
                             }
-                            a.last_launch = Instant::now();
+                            a.nitro.skip(Instant::now());
                         });
                     } else if with_app(|a| a.settings().launch_hw == sig).unwrap_or(false) {
                         launch_pressed();
@@ -3172,7 +3192,9 @@ notification events at: {}
         anim_last: Instant::now(),
         clock: 0.0,
         drag: None,
-        last_launch: Instant::now() - Duration::from_secs(5),
+        nitro: hold::Key::new(sys::repeat_delay()),
+        launch_wait: Timer::default(),
+        launch_opened: false,
         learn_until: None,
         nitro_state: String::new(),
         tray_cols: [[0; 3]; 4],
@@ -3318,6 +3340,34 @@ fn snapshot_mode(dir: std::path::PathBuf) {
                 });
             });
             Timer::single_shot(Duration::from_secs(4), || {
+                let _ = slint::quit_event_loop();
+            });
+            return;
+        }
+        // "PULSE_EFFECT=n": with another lighting effect
+        if let Some(e) = std::env::var("PULSE_EFFECT").ok().and_then(|n| n.parse().ok()) {
+            a.edit(|st| st.lighting.effect = Effect::from_index(e));
+        }
+        // "PULSE_PRESSES=0,500,533": the NitroSense key at these moments; PULSE_SEEN gets what opened
+        if let Ok(v) = std::env::var("PULSE_PRESSES") {
+            a.edit(|st| st.launch_vk = 0xFF);
+            for ms in v.split(',').filter_map(|n| n.parse().ok()) {
+                Timer::single_shot(Duration::from_millis(ms), launch_pressed);
+            }
+            let (t, looks) = (Instant::now(), Box::leak(Box::new(Timer::default())));
+            let mut was = (true, true);
+            looks.start(TimerMode::Repeated, Duration::from_millis(10), move || {
+                let now = with_app(|a| (a.ui.is_some(), a.wheel.is_some())).unwrap_or_default();
+                if now != was {
+                    was = now;
+                    use std::io::Write;
+                    let to = std::env::var("PULSE_SEEN").ok().and_then(|p| std::fs::OpenOptions::new().append(true).create(true).open(p).ok());
+                    if let Some(mut f) = to {
+                        let _ = writeln!(f, "{} ms: Pulse {}, wheel {}", t.elapsed().as_millis(), now.0, now.1);
+                    }
+                }
+            });
+            Timer::single_shot(Duration::from_millis(4500), || {
                 let _ = slint::quit_event_loop();
             });
             return;

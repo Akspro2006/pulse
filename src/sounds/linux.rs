@@ -79,6 +79,7 @@ impl Quiet {
     pub fn set(&mut self, on: bool) {
         if let Some(h) = &self.home {
             silence(h, Path::new("/usr/share/sounds"), on);
+            cinnamon(&h.with_file_name("pulse-acer-cinnamon-sounds"), on, &gsettings);
         }
     }
 
@@ -87,6 +88,37 @@ impl Quiet {
         None
     }
     pub fn over(&mut self) {}
+}
+
+/// Runs `gsettings` and gives what it printed, if it worked.
+fn gsettings(args: &[&str]) -> Option<String> {
+    let o = Command::new("gsettings").args(args).stderr(Stdio::null()).output().ok()?;
+    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+/// Linux Mint's desktop plays its charger sounds from its own settings, not from the sound
+/// theme. `note` remembers which of the two Pulse switched off, so only those come back.
+fn cinnamon(note: &Path, on: bool, run: &dyn Fn(&[&str]) -> Option<String>) {
+    const GROUP: &str = "org.cinnamon.sounds";
+    if on {
+        let mut ours = std::fs::read_to_string(note).unwrap_or_default();
+        for key in ["plug-enabled", "unplug-enabled"] {
+            if run(&["get", GROUP, key]).as_deref() == Some("true") {
+                if !ours.lines().any(|l| l == key) {
+                    ours += &format!("{key}\n");
+                }
+                // noted first: a Pulse cut off right here still gives it back
+                if std::fs::write(note, &ours).is_ok() {
+                    run(&["set", GROUP, key, "false"]);
+                }
+            }
+        }
+    } else if let Ok(ours) = std::fs::read_to_string(note) {
+        for key in ours.lines().filter(|k| matches!(*k, "plug-enabled" | "unplug-enabled")) {
+            run(&["set", GROUP, key, "true"]);
+        }
+        let _ = std::fs::remove_file(note);
+    }
 }
 
 fn silence(own: &Path, system: &Path, on: bool) {
@@ -121,6 +153,60 @@ fn silence(own: &Path, system: &Path, on: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cinnamon_gets_back_what_it_had() {
+        use std::cell::RefCell;
+        let note = std::env::temp_dir().join(format!("pulse-cinnamon-{}", std::process::id()));
+        // the person had switched the unplug sound off already
+        let set = RefCell::new(std::collections::HashMap::from([("plug-enabled".to_string(), "true".to_string()), ("unplug-enabled".into(), "false".into())]));
+        let run = |a: &[&str]| {
+            if a[0] == "set" {
+                set.borrow_mut().insert(a[2].into(), a[3].into());
+            }
+            set.borrow().get(a[2]).cloned()
+        };
+        let is = |k: &str| set.borrow()[k] == "true";
+        cinnamon(&note, true, &run);
+        cinnamon(&note, true, &run); // a second start without a proper end
+        assert!(!is("plug-enabled") && !is("unplug-enabled"));
+        cinnamon(&note, false, &run);
+        assert!(is("plug-enabled") && !is("unplug-enabled") && !note.exists());
+        // another desktop: nothing there, nothing noted
+        cinnamon(&note, true, &|_| None);
+        assert!(!note.exists());
+    }
+
+    /// Asks the library GNOME, KDE and MATE play their sounds with (GitHub Actions, with a sound
+    /// server): the charger's sound is found, then refused as switched off, then found again.
+    #[test]
+    fn desktop_library_obeys() {
+        if std::env::var_os("PULSE_TEST_CANBERRA").is_none() {
+            return;
+        }
+        type Create = unsafe extern "C" fn(*mut *mut libc::c_void) -> i32;
+        type Play = unsafe extern "C" fn(*mut libc::c_void, u32, ...) -> i32;
+        type Destroy = unsafe extern "C" fn(*mut libc::c_void) -> i32;
+        let play = |event: &std::ffi::CStr| unsafe {
+            let lib = libc::dlopen(c"libcanberra.so.0".as_ptr(), libc::RTLD_NOW);
+            assert!(!lib.is_null(), "no libcanberra");
+            let create: Create = std::mem::transmute(libc::dlsym(lib, c"ca_context_create".as_ptr()));
+            let play: Play = std::mem::transmute(libc::dlsym(lib, c"ca_context_play".as_ptr()));
+            let destroy: Destroy = std::mem::transmute(libc::dlsym(lib, c"ca_context_destroy".as_ptr()));
+            let mut c = std::ptr::null_mut();
+            assert_eq!(create(&mut c), 0);
+            let r = play(c, 1u32, c"event.id".as_ptr(), event.as_ptr(), std::ptr::null::<libc::c_char>());
+            destroy(c);
+            r
+        };
+        let own = PathBuf::from(std::env::var_os("XDG_DATA_HOME").expect("a data folder of its own")).join("sounds");
+        let all = || [c"power-plug", c"power-unplug", c"bell"].map(play);
+        assert_eq!(all(), [0, 0, 0]);
+        silence(&own, Path::new("/usr/share/sounds"), true);
+        assert_eq!(all(), [-16, -16, 0]); // CA_ERROR_DISABLED, and only for the charger
+        silence(&own, Path::new("/usr/share/sounds"), false);
+        assert_eq!(all(), [0, 0, 0]);
+    }
 
     #[test]
     fn silences_and_gives_back() {

@@ -242,6 +242,92 @@ mod tests {
         assert!(took < Duration::from_millis(60), "{took:?}");
     }
 
+    /// For finding out who plays a sound when the charger moves: listens for PULSE_LISTEN seconds
+    /// and prints which program's audio starts when, next to what Windows says about the charger.
+    #[test]
+    #[ignore]
+    fn who_sounds() {
+        use std::collections::HashMap;
+        use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+        static START: Mutex<Option<Instant>> = Mutex::new(None);
+        fn at() -> u128 {
+            START.lock().unwrap().unwrap().elapsed().as_millis()
+        }
+        unsafe extern "system" fn told(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            if matches!(msg, WM_DEVICECHANGE | WM_POWERBROADCAST | WM_SETTINGCHANGE | WM_DISPLAYCHANGE) {
+                println!("{:>7} message {msg:#x} {:#x}, on ac {}", at(), wp.0, crate::stats::power().on_ac);
+            }
+            unsafe { DefWindowProcW(h, msg, wp, lp) }
+        }
+        *START.lock().unwrap() = Some(Instant::now());
+        let q = Quiet::new(false);
+        std::thread::spawn(|| unsafe {
+            let inst = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap();
+            let wc = WNDCLASSW { lpfnWndProc: Some(told), hInstance: inst.into(), lpszClassName: w!("PulseListen"), ..Default::default() };
+            RegisterClassW(&wc);
+            let _h = CreateWindowExW(WS_EX_TOOLWINDOW, w!("PulseListen"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None).unwrap();
+            let mut m = MSG::default();
+            while GetMessageW(&mut m, None, 0, 0).as_bool() {
+                DispatchMessageW(&m);
+            }
+        });
+        let secs: u64 = std::env::var("PULSE_LISTEN").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
+        let name = |pid: u32| format!("process {pid}");
+        let mut sounding: HashMap<String, (bool, Instant, f32)> = HashMap::new();
+        let mut list: Vec<(String, IAudioMeterInformation, Option<ISimpleAudioVolume>, bool)> = Vec::new();
+        let (mut looked, mut ac) = (Instant::now() - Duration::from_secs(9), None);
+        while at() < secs as u128 * 1000 {
+            if looked.elapsed() > Duration::from_millis(150) {
+                looked = Instant::now();
+                let olds: HashMap<String, bool> = list.iter().map(|l| (l.0.clone(), l.3)).collect();
+                list.clear();
+                unsafe {
+                    let all = q.devices.as_ref().unwrap().EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE).unwrap();
+                    for d in 0..all.GetCount().unwrap() {
+                        let dev = all.Item(d).unwrap();
+                        list.push((format!("[out {d}] everything"), dev.Activate(CLSCTX_ALL, None).unwrap(), None, false));
+                        let Ok(ss) = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None).and_then(|m| m.GetSessionEnumerator()) else { continue };
+                        for i in 0..ss.GetCount().unwrap() {
+                            let Ok(s) = ss.GetSession(i).and_then(|s| s.cast::<IAudioSessionControl2>()) else { continue };
+                            let sys = s.IsSystemSoundsSession() == S_OK;
+                            let label = format!("[out {d}] {} #{i}", if sys { "System sounds".into() } else { name(s.GetProcessId().unwrap_or(0)) });
+                            let was = olds.get(&label).copied().unwrap_or(false);
+                            if let Ok(m) = s.cast() {
+                                list.push((label, m, s.cast().ok(), was));
+                            }
+                        }
+                    }
+                }
+            }
+            let now = crate::stats::power().on_ac;
+            if ac.replace(now).is_some_and(|a| a != now) {
+                println!("{:>7} CHARGER {}", at(), if now { "in" } else { "out" });
+            }
+            for (label, m, v, muted) in list.iter_mut() {
+                let p = unsafe { m.GetPeakValue().unwrap_or(0.0) };
+                if let Some(v) = v {
+                    let is = unsafe { v.GetMute().map(|m| m.as_bool()).unwrap_or(false) };
+                    if is != *muted {
+                        println!("{:>7} {label} muted: {is}", at());
+                        *muted = is;
+                    }
+                }
+                let e = sounding.entry(label.clone()).or_insert((false, Instant::now(), 0.0));
+                if p > 0.002 {
+                    if !e.0 {
+                        println!("{:>7} {label} starts to sound ({p:.3})", at());
+                        e.0 = true;
+                    }
+                    (e.1, e.2) = (Instant::now(), e.2.max(p));
+                } else if e.0 && e.1.elapsed() > Duration::from_millis(250) {
+                    println!("{:>7} {label} is silent again (loudest {:.3})", at(), e.2);
+                    *e = (false, Instant::now(), 0.0);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    }
+
     /// Tells the real taskbar and Pulse at once what Windows tells them, without and with Pulse
     /// listening: the taskbar's sound must be heard the first time and not the second.
     #[test]

@@ -265,7 +265,6 @@ pub fn wav(samples: &[i16]) -> Vec<u8> {
 // ---------------------------------------------------------------------- playing them
 pub enum Msg {
     /// the system may be about to play its own sound: keep it quiet, play nothing yet
-    #[cfg(windows)]
     Hush,
     /// the charger went in (true) or out
     Power(bool),
@@ -333,7 +332,6 @@ fn listen(rx: Receiver<Msg>, c: &mut Choice, quiet: &mut os::Quiet, follow: bool
             },
         };
         match m {
-            #[cfg(windows)]
             Msg::Hush => {
                 if c.on {
                     quiet.moment();
@@ -370,6 +368,10 @@ fn listen(rx: Receiver<Msg>, c: &mut Choice, quiet: &mut os::Quiet, follow: bool
 
 pub fn changed(s: &Settings) {
     tell(Msg::Set(choice(s)));
+}
+
+pub fn hush() {
+    tell(Msg::Hush);
 }
 
 pub fn try_out(which: u8, plug: bool, volume: u8) {

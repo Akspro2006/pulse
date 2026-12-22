@@ -209,6 +209,12 @@ pub fn animations_enabled() -> bool {
         .unwrap_or(true)
 }
 
+/// How long a held key waits before it repeats: the kernel's 250 ms, with room for keyboards
+/// that do it by themselves.
+pub fn repeat_delay() -> std::time::Duration {
+    std::time::Duration::from_millis(400)
+}
+
 pub fn cleanup_leftovers() {}
 
 // ---------------------------------------------------------------- Acer's app (Windows only)

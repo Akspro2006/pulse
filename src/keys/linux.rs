@@ -321,7 +321,8 @@ impl Keys {
             return false;
         }
         if cfg.launch != 0 && code as u32 == cfg.launch {
-            if press {
+            // repeats too: they tell a held key from a tapped one (hold.rs)
+            if value != 0 {
                 out.push_str("l\n");
             }
             return !cfg.launchblock;
@@ -696,8 +697,8 @@ mod tests {
     #[test]
     fn launch_key() {
         let mut c = Config::parse("launch=148 launchblock=1");
-        let (out, pass) = run(&mut c, &[(148, 1), (148, 0)]);
-        assert_eq!((out.as_str(), pass), ("l\n", vec![false, false]));
+        let (out, pass) = run(&mut c, &[(148, 1), (148, 2), (148, 0)]);
+        assert_eq!((out.as_str(), pass), ("l\nl\n", vec![false; 3]));
         // a letter can't be asked for
         assert_eq!(Config::parse("launch=30").launch, 0);
     }

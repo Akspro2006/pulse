@@ -232,7 +232,7 @@ If you change the lighting by hand at night, yours stays until the next evening.
 ### Charging sounds
 Pulse plays a sound of its own when the charger goes in, and another when it comes out (on by default). There are six sets, Glass, Power up, Marimba, Arcade, Reactor and Soft, plus "No sound". The two moments are chosen separately, with a volume, and a click plays them.
 
-- **In place of the system's**: on Windows, Pulse mutes "System sounds" in the volume mixer for 2.5 seconds as the charger goes in or out, then switches them back on. A docking station's own sound is muted along with it. On Linux it switches off the desktop's plug and unplug sounds for your account while the option is on, the way sound themes provide for it.
+- **In place of the system's**: on Windows, Pulse mutes "System sounds" in the volume mixer for 2.5 seconds as the charger goes in or out, then switches them back on. A docking station's own sound is muted along with it. On Linux it switches off the desktop's plug and unplug sounds for your account while the option is on, the way sound themes provide for it, and in Linux Mint's own sound settings.
 - A beep made by the laptop's own hardware can't be changed by any program.
 - Pulse makes the sounds itself, note by note; there are no recordings in it.
 
@@ -263,10 +263,11 @@ mode, fans, overlay, sound, music, microphone, keyboard lights and effect. Bars 
 how far each is turned up, and two arcs around the middle the temperatures. Only what your laptop
 has is shown.
 
-- **Opening it**: the NitroSense key while an app is full screen or has a game profile, or
-  `Ctrl+Alt+W` anywhere. Pressing the key again in the wheel opens Pulse. Settings > Shortcuts
-  sets what the key opens: Pulse, the wheel in games, or always the wheel. (The key only reports
-  that it was pressed, never that it was let go, so "hold it down" isn't possible.)
+- **Opening it**: hold the NitroSense key, or press `Ctrl+Alt+W`. While an app is full screen or
+  has a game profile, a tap of the key opens it too. Pressing the key again in the wheel opens
+  Pulse. Settings > Shortcuts sets what the key does: always Pulse, hold for the wheel, or always
+  the wheel. (The key never says that it was let go, only that it is still down, so with "hold for
+  the wheel" a tap opens Pulse after half a second, once it is clear that it isn't a hold.)
 - **Using it**: ← → choose, ↑ ↓ or Enter change, 1 to 8 change a part at once, Esc closes. Where
   a mouse pointer shows, hover, click and scroll work too. It closes by itself after six seconds.
 - **Windows**: the game keeps the focus. Only while the wheel is open, the arrows, Enter, Esc and

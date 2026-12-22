@@ -2254,10 +2254,10 @@ component ShortcutsSheet inherits Sheet {
     TextButton { x: root.w - self.width - 26px; y: 368px; label: "Show the wheel"; clicked => { S.wheel-try(); } }
     SlideSwitch {
         x: 26px; y: 410px; width: 508px; height: 38px;
-        options: ["Pulse", "Wheel in games", "Wheel"];
+        options: ["Pulse", "Hold for the wheel", "Wheel"];
         index <=> S.wheel-mode; selected => { S.extras-changed(); }
     }
-    Text { x: 26px; y: 456px; text: S.wheel-mode == 0 ? "Ctrl + Alt + W still opens the wheel." : S.wheel-mode == 1 ? "In full-screen games the wheel, elsewhere Pulse. Press it again for Pulse." : "Press it again in the wheel and Pulse opens."; color: S.haze; font-size: 12.5px; }
+    Text { x: 26px; y: 456px; text: S.wheel-mode == 0 ? "Ctrl + Alt + W still opens the wheel." : S.wheel-mode == 1 ? "Tap for Pulse, hold for the wheel. In full-screen games a tap opens the wheel too." : "Press it again in the wheel and Pulse opens."; color: S.haze; font-size: 12.5px; }
     Rectangle { x: 26px; y: 482px; width: 508px; height: 1px; background: S.wire; }
     Text { x: 26px; y: 332px; width: 508px; wrap: word-wrap; color: S.haze; font-size: 12.5px;
         text: "Pulse only watches for these key combinations. It never records what you type."; }
@@ -2994,8 +2994,11 @@ export component QuickWheel inherits Window {
                     source: root.picture(t.icon); colorize: parent.chosen ? #ffffff : t.on ? t.tint : S.haze;
                 }
                 Text {
-                    x: 0px; y: 42px; width: 88px; horizontal-alignment: center; overflow: elide;
-                    text: t.value; color: parent.chosen ? #ffffff : t.on ? S.frost : S.haze; font-size: 13px; font-weight: parent.chosen ? 600 : 400;
+                    // a long name gets smaller instead of being cut off
+                    property <float> fit: Math.min(1, 82px / Math.max(1px, full.preferred-width));
+                    x: -4px; y: 42px; width: 96px; height: 17px; horizontal-alignment: center; vertical-alignment: center; overflow: elide;
+                    text: t.value; color: parent.chosen ? #ffffff : t.on ? S.frost : S.haze; font-size: Math.max(10px, 13px * self.fit); font-weight: parent.chosen ? 600 : 400;
+                    full := Text { visible: false; text: t.value; font-size: 13px; font-weight: 600; }
                 }
             }
             // on the hub: what is chosen, and how hot it is
@@ -3003,7 +3006,8 @@ export component QuickWheel inherits Window {
                 x: 163px; y: 163px; width: 194px; height: 194px;
                 if !root.in-middle : Rectangle {
                     Text { x: 20px; y: 34px; width: 154px; horizontal-alignment: center; text: root.now.name; color: root.now.tint; font-size: 15px; }
-                    Text { x: 12px; y: 54px; width: 170px; horizontal-alignment: center; overflow: elide; text: root.now.value; color: #ffffff; font-size: 27px; font-weight: 600; }
+                    whole := Text { visible: false; text: root.now.value; font-size: 27px; font-weight: 600; }
+                    Text { x: 8px; y: 54px; width: 178px; height: 33px; horizontal-alignment: center; vertical-alignment: center; overflow: elide; text: root.now.value; color: #ffffff; font-size: Math.max(16px, 27px * Math.min(1, 168px / Math.max(1px, whole.preferred-width))); font-weight: 600; }
                     Text { x: 16px; y: 91px; width: 162px; horizontal-alignment: center; overflow: elide; text: root.now.note; color: S.frost.mix(S.haze, 0.35); font-size: 12.5px; }
                 }
                 if root.in-middle : Text { y: 62px; text: "Open Pulse"; color: #ffffff; font-size: 24px; font-weight: 600; }

@@ -213,6 +213,15 @@ pub fn animations_enabled() -> bool {
     on != 0
 }
 
+/// How long a held key waits before it repeats: Windows' "Repeat delay".
+pub fn repeat_delay() -> std::time::Duration {
+    let mut step: u32 = 1;
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETKEYBOARDDELAY, 0, Some(&mut step as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+    }
+    std::time::Duration::from_millis(250 * (step.min(3) as u64 + 1))
+}
+
 // ---------------------------------------------------------------- install location
 /// Pulse lives in Program Files so the elevated start-up task runs a copy only admins can change.
 pub fn installed_exe() -> std::path::PathBuf {

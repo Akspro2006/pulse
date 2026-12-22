@@ -265,7 +265,7 @@ It:
 | Switch power mode | The switch at the top of the window, the tray menu, a game profile, or the phone |
 | See temperatures and switch modes quickly | Click the tray icon for the **quick panel**; double-click opens the window |
 | Show or hide the in-game overlay | `Ctrl` + `Alt` + `O` |
-| Change modes, sound, microphone or lights in a game | Press the **NitroSense key** in the game, or `Ctrl` + `Alt` + `W`, for the **quick wheel** |
+| Change modes, sound, microphone or lights in a game | Hold the **NitroSense key**, or press `Ctrl` + `Alt` + `W`, for the **quick wheel** |
 | Next power mode, next effect, lights off / on | `Ctrl` + `Alt` + `P`, `E` or `K` |
 | Change the keyboard brightness | The slider on the Lighting tab, or the keyboard's own Fn keys (Fn+F9 / F10 on the AN515-58) |
 | Close the window | The ✕ button; Pulse keeps running in the tray and frees the window's memory |
@@ -337,7 +337,7 @@ effects they support, with brightness.
 - **Game boost**: closes background apps you pick, the polite way, and reports the memory freed.
 - **Session reports** and a **weekly summary**; **cooling health** warns when the fans need cleaning.
 - **Throttle detector**: session reports say when the CPU or GPU slowed itself down from heat, for how long and by how much.
-- **Quick wheel** (NitroSense key in a game, or `Ctrl+Alt+W`): power mode, fans, sound, music, microphone, lights and overlay in a ring over the game, without leaving it.
+- **Quick wheel** (hold the NitroSense key, or `Ctrl+Alt+W`): power mode, fans, sound, music, microphone, lights and overlay in a ring over the game, without leaving it.
 - **Shortcuts**: `Ctrl+Alt+P` next power mode, `Ctrl+Alt+E` next effect, `Ctrl+Alt+K` lights off / on.
 - **Quick panel** from the tray icon: temperatures, power mode, fans, effect and brightness in one click.
 
@@ -346,8 +346,8 @@ effects they support, with brightness.
 ### The NitroSense key
 Opens Pulse (PredatorSense key on Predators). With Acer's app switched off, the firmware stops
 reporting the key until someone asks for it; Pulse does that at start and after sleep, the way
-Acer's service did. **Teach the key** in Settings lets you pick another key instead. In a game it opens the
-quick wheel, and pressed again Pulse (Settings > Shortcuts changes that).
+Acer's service did. **Teach the key** in Settings lets you pick another key instead. Held down, or in a
+game, it opens the quick wheel (Settings > Shortcuts changes that).
 
 ### Also
 - **Temperature alert**: the keyboard flashes red and the overlay shows why.

@@ -995,7 +995,7 @@ function build() {
     t.onclick = () => { prefs[t.dataset.local] = !prefs[t.dataset.local]; setToggle(t, prefs[t.dataset.local]); localStorage.setItem("pulse-alerts", JSON.stringify(prefs)); };
   });
   seg("unitSeg", ["°C", "°F"], i => send({ fahrenheit: i === 1 }, { fahrenheit: i === 1 }));
-  seg("wheelSeg", ["Pulse", "Wheel in games", "Wheel"], i => send({ wheel: i }, { wheel: i }));
+  seg("wheelSeg", ["Pulse", "Hold for wheel", "Wheel"], i => send({ wheel: i }, { wheel: i }));
   $("learnBtn").onclick = () => send({ learn_key: true });
   $("unpair").onclick = () => { localStorage.removeItem("pulse-key"); key = null; if (window.PulseApp) { window.PulseApp.forget(); return; } showPair(false); };
 
@@ -1508,7 +1508,7 @@ function renderLaptop() {
 
 function renderSettings() {
   const wm = val("wheel", S.settings.wheel); pressSeg("wheelSeg", wm);
-  $("wheelNote").textContent = ["Ctrl + Alt + W still opens the quick wheel.", "The quick wheel over full-screen games, Pulse everywhere else.", "Press it again in the wheel and Pulse opens."][wm];
+  $("wheelNote").textContent = ["Ctrl + Alt + W still opens the quick wheel.", "Tap for Pulse, hold for the quick wheel. In full-screen games a tap opens the wheel too.", "Press it again in the wheel and Pulse opens."][wm];
   $("soundMore").hidden = !val("s_charge_sounds", S.settings.charge_sounds);
   if (changed("sounds", S.sounds)) $("sndIn").innerHTML = $("sndOut").innerHTML = S.sounds.map((n, i) => `<option value="${i}">${n}</option>`).join("");
   for (const [id, k] of [["sndIn", "charge_in"], ["sndOut", "charge_out"]]) if (document.activeElement !== $(id)) $(id).value = val(k, S.settings[k]);

@@ -338,7 +338,8 @@ pub struct Settings {
     pub light_keys: [u32; 2],
     /// This laptop's keyboard light keys were seen working
     pub light_keys_seen: bool,
-    /// The NitroSense key and the quick wheel: 0 opens Pulse, 1 the wheel in games, 2 always the wheel
+    /// The NitroSense key and the quick wheel: 0 always opens Pulse, 1 the wheel when
+    /// held and in games, 2 always the wheel
     pub wheel: u8,
     /// A small pop-up when Caps, Num or Scroll Lock changes
     pub lock_popup: bool,

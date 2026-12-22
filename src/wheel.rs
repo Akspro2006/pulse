@@ -149,6 +149,15 @@ pub fn wanted(a: &App) -> bool {
     }
 }
 
+/// Whether holding the key opens the wheel.
+pub fn on_hold(a: &App) -> bool {
+    #[cfg(target_os = "linux")]
+    if !crate::overlay_possible() {
+        return false;
+    }
+    a.settings().wheel != 0
+}
+
 pub fn toggle(a: &mut App) {
     if a.wheel.is_some() { close(a) } else { open(a) }
 }
@@ -310,6 +319,8 @@ fn fill(a: &mut App) {
         .map(|(i, what)| {
             let (sin, cos) = (i as f32 / n as f32 * TAU).sin_cos();
             let r = (OUT + IN) / 2.0 - 7.0;
+            // in the slanted blades of the upper half the words sit beside the middle: outwards
+            let aside = 22.0 * sin * cos.max(0.0);
             let (name, value, note, icon, tint, on) = face(*what, a, &st, &m);
             parts.push(draw::Part { tint: rgb(tint), on, level: level(*what, a, &st, &m) });
             WheelItem {
@@ -319,7 +330,7 @@ fn fill(a: &mut App) {
                 icon,
                 tint,
                 on,
-                x: MID + r * sin,
+                x: MID + r * sin + aside,
                 y: MID - r * cos,
             }
         })
