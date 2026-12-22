@@ -12,10 +12,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+
 jobs:
   build:
     # an older Ubuntu, so the program runs on older distributions too (glibc 2.35)
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Libraries Slint needs, and tools for the checks
@@ -114,9 +122,11 @@ jobs:
   # kernel's event socket and a virtual keyboard (the tests skip those elsewhere).
   test:
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Libraries and tools
+        timeout-minutes: 4
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -155,6 +165,7 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -174,6 +185,7 @@ jobs:
   install:
     needs: build
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -232,6 +244,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build, test, driver, install]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
