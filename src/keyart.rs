@@ -36,6 +36,17 @@ pub fn draw(mirror: bool, f: impl Fn(f32, f32) -> Rgb) -> Frame {
     std::array::from_fn(|i| f(if mirror { 1.0 - s[i].x } else { s[i].x }, s[i].y))
 }
 
+/// The average colour of each quarter of the keyboard.
+pub fn quarters(f: &Frame) -> [Rgb; 4] {
+    let mut sum = [([0f32; 3], 0f32); 4];
+    for (s, c) in spots().iter().zip(f) {
+        let (z, n) = &mut sum[s.zone];
+        *z = std::array::from_fn(|i| z[i] + c[i]);
+        *n += 1.0;
+    }
+    sum.map(|(c, n)| c.map(|v| v / n.max(1.0)))
+}
+
 /// Caps Lock lights its own key; a muted microphone the keys at the top right.
 pub fn layers(caps: bool, mic: Option<Rgb>) -> Vec<(usize, Rgb)> {
     let mut v = Vec::new();

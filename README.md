@@ -55,7 +55,7 @@ profiles with an fps overlay, and a phone remote.
 | **Always answers the key** | Starts at sign-in, restarts itself if it ever stops, re-arms the key after sleep |
 | **Reversible** | Acer's app is switched off, not removed; uninstalling Pulse puts it back exactly as it was |
 | **Fan curves** | Draw a temperature-to-speed curve per fan, with a safety guard |
-| **Lighting Acer doesn't have** | 13 effects drawn by Pulse (Screen glow, Audio, Thermal, Typing, Aurora, Fire and more), layers, notification flash, presets |
+| **Lighting Acer doesn't have** | 13 effects drawn by Pulse (Screen glow, Audio, Thermal, Typing, Aurora, Fire and more), effects you make and share yourself, night lighting, a game's keys lit up, layers, notification flash, presets |
 | **Games** | Per-game profiles, fps and 1 % low (DirectX, Vulkan, OpenGL), in-game overlay, game boost, session reports, throttle detector |
 | **Phone remote** | Everything from your phone on the same Wi-Fi, plus an Android app with notifications, a widget and a quick-settings tile |
 | **Fast** | Window on screen in 0.08 s (NitroSense: 6.5 s, 11.7 s the first time) |

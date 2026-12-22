@@ -1,6 +1,7 @@
 //! Persistent settings in %APPDATA%\Pulse\settings.json (Linux: ~/.config/pulse-acer/settings.json;
 //! not ~/.config/pulse, which is PulseAudio's)
 
+use crate::custom::CustomFx;
 use crate::hw::{FanMode, Profile};
 use crate::lights::LightCfg;
 use serde::{Deserialize, Serialize};
@@ -39,10 +40,25 @@ pub enum Effect {
     Daylight,
     /// Key presses send colour ripples across the zones.
     Typing,
+    // only offered on per-key keyboards (keyshow.rs)
+    /// Drops of light falling down the columns.
+    CodeRain,
+    /// Rockets that climb and burst.
+    Fireworks,
+    /// Slow blobs that drift, meet and part.
+    LavaLamp,
+    /// Single keys flaring up and fading.
+    Starlight,
+    /// A snake that hunts for its food by itself.
+    Snake,
+    /// Colour winding into the middle.
+    Vortex,
+    /// One the person made (custom.rs), on any colour keyboard.
+    Custom,
 }
 
 impl Effect {
-    pub const ALL: [Effect; 19] = [
+    pub const ALL: [Effect; 26] = [
         Effect::Static,
         Effect::Breathing,
         Effect::Neon,
@@ -62,6 +78,13 @@ impl Effect {
         Effect::PowerMode,
         Effect::Daylight,
         Effect::Typing,
+        Effect::CodeRain,
+        Effect::Fireworks,
+        Effect::LavaLamp,
+        Effect::Starlight,
+        Effect::Snake,
+        Effect::Vortex,
+        Effect::Custom,
     ];
     pub fn index(self) -> i32 {
         Self::ALL.iter().position(|e| *e == self).unwrap() as i32
@@ -88,12 +111,16 @@ impl Effect {
     pub fn engine(self) -> bool {
         self.index() >= Effect::AppColors.index()
     }
+    /// Needs a light under every key.
+    pub fn per_key_only(self) -> bool {
+        (Effect::CodeRain.index()..=Effect::Vortex.index()).contains(&self.index())
+    }
     pub fn uses_color(self) -> bool {
         matches!(self, Effect::Breathing | Effect::Shifting | Effect::Zoom)
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GlowCfg {
     pub single: bool,
@@ -128,6 +155,8 @@ pub struct GlowCfg {
     pub color: [u8; 3],
     #[serde(skip)]
     pub speed: u8,
+    #[serde(skip)]
+    pub custom: CustomFx,
 }
 
 impl Default for GlowCfg {
@@ -137,6 +166,7 @@ impl Default for GlowCfg {
             audio_style: 0, audio_sens: 1, audio_idle: true,
             thermal_mode: 0, thermal_lo: 45, thermal_hi: 90, thermal_breathe: true,
             meter_src: 2, aurora_palette: 0, fire_load: true, typing_style: 0, color: [255, 0, 40], speed: 5,
+            custom: CustomFx::default(),
         }
     }
 }
@@ -149,7 +179,7 @@ pub struct Preset {
     pub lighting: Lighting,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Lighting {
     pub effect: Effect,
@@ -164,6 +194,8 @@ pub struct Lighting {
     /// Static on a per-key keyboard: keys with a colour of their own (scan code, colour).
     /// 0x100 is added to the scan code of the E0 keys.
     pub keys: Vec<(u16, [u8; 3])>,
+    /// The effect shown by Effect::Custom; a copy, so presets keep theirs
+    pub custom: CustomFx,
 }
 
 impl Default for Lighting {
@@ -179,6 +211,7 @@ impl Default for Lighting {
             recent: Vec::new(),
             glow: GlowCfg::default(),
             keys: Vec::new(),
+            custom: CustomFx::default(),
         }
     }
 }
@@ -216,6 +249,12 @@ pub struct Settings {
     /// Fan % at the temperatures in CURVE_T.
     pub curve_cpu: [u8; 5],
     pub curve_gpu: [u8; 5],
+    /// The curve is one Pulse learns: the quietest that stays under `learn_target` °C (learn.rs).
+    /// Kept apart from the curve drawn by hand.
+    pub learn_on: bool,
+    pub learn_target: u8,
+    pub learn_cpu: [u8; 5],
+    pub learn_gpu: [u8; 5],
     /// Per-app profiles: applied while that app is in front.
     pub app_rules: Vec<AppRule>,
     pub alert_on: bool,
@@ -227,6 +266,20 @@ pub struct Settings {
     pub remote_on: bool,
     /// Pairing key the phone must send (hex, 128 bits). Made when the remote is first switched on.
     pub remote_key: String,
+    /// Effects the person made or got from someone
+    pub my_effects: Vec<CustomFx>,
+    /// Calmer lights at night (minutes after midnight), over the normal lighting and under
+    /// a game's profile
+    pub night_on: bool,
+    pub night_from: u16,
+    pub night_to: u16,
+    /// "" the same lighting, only dimmer; NIGHT_WARM; else a preset's name
+    pub night_look: String,
+    /// brightest the lights get at night
+    pub night_max: u8,
+    /// Layer: a game's keys stand out while its profile is on (gamekeys.rs)
+    pub game_keys: bool,
+    pub game_color: [u8; 3],
     /// Saved lighting looks.
     pub presets: Vec<Preset>,
     /// Apps game boost should never suggest closing.
@@ -273,6 +326,11 @@ pub static NO_SAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// Temperatures (°C) of the fan-curve points.
 pub const CURVE_T: [f32; 5] = [40.0, 55.0, 70.0, 80.0, 90.0];
 
+/// Where a learned curve starts.
+pub const LEARN_START: [u8; 5] = [25, 35, 55, 75, 100];
+/// Settings::night_look: a warm, still glow
+pub const NIGHT_WARM: &str = "*warm";
+
 /// Fan % for temperature `t` on a curve: straight lines between the points, flat outside them.
 pub fn curve_at(c: &[u8; 5], t: f32) -> u8 {
     if t <= CURVE_T[0] {
@@ -301,13 +359,15 @@ pub struct AppRule {
     pub effect: i8,
     /// A saved lighting preset by name; overrides `effect` when set.
     pub preset: String,
+    /// Game lighting: -1 off, 0 by the game's name, else 1.. of gamekeys::KINDS
+    pub keys: i8,
     /// Where the exe was when the profile was made, for its name and icon
     pub path: String,
 }
 
 impl Default for AppRule {
     fn default() -> Self {
-        AppRule { exe: String::new(), profile: 2, fan: -1, effect: -1, preset: String::new(), path: String::new() }
+        AppRule { exe: String::new(), profile: 2, fan: -1, effect: -1, preset: String::new(), keys: 0, path: String::new() }
     }
 }
 
@@ -339,6 +399,74 @@ impl AppRule {
     }
 }
 
+impl Settings {
+    /// The curves the fans follow in Curve mode: the person's own, or the learned ones.
+    pub fn curves(&self) -> ([u8; 5], [u8; 5]) {
+        if self.learn_on { (self.learn_cpu, self.learn_gpu) } else { (self.curve_cpu, self.curve_gpu) }
+    }
+
+    /// Night falls between these two times, usually over midnight. `now`: minutes after it.
+    pub fn is_night(&self, now: u16) -> bool {
+        let (a, b) = (self.night_from, self.night_to);
+        self.night_on && if a <= b { (a..b).contains(&now) } else { now >= a || now < b }
+    }
+
+    /// Puts the night's lighting over the normal one.
+    pub fn apply_night(&mut self) {
+        let normal = self.lighting.clone();
+        if self.night_look == NIGHT_WARM {
+            self.lighting = Lighting { effect: Effect::Static, zone_colors: [[255, 96, 20]; 4], zone_on: [true; 4], brightness: 100, ..normal };
+            self.lighting.keys.clear();
+        } else if let Some(p) = self.presets.iter().find(|p| !self.night_look.is_empty() && p.name == self.night_look) {
+            self.lighting = Lighting { recent: normal.recent, ..p.lighting.clone() };
+        }
+        // lights that are off stay off
+        let most = if normal.brightness == 0 { 0 } else { self.night_max };
+        self.lighting.brightness = self.lighting.brightness.min(most);
+        self.bar.brightness = self.bar.brightness.min(self.night_max);
+        self.logo.brightness = self.logo.brightness.min(self.night_max);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nights() {
+        let mut s = Settings { night_on: true, ..Default::default() };
+        for (h, night) in [(20, false), (21, true), (23, true), (0, true), (6, true), (7, false), (12, false)] {
+            assert_eq!(s.is_night(h * 60), night, "{h}");
+        }
+        (s.night_from, s.night_to) = (60, 300);
+        assert!(s.is_night(60) && s.is_night(299) && !s.is_night(300) && !s.is_night(0));
+        s.night_on = false;
+        assert!(!s.is_night(100));
+    }
+
+    #[test]
+    fn night_dims_and_keeps_off_off() {
+        let mut s = Settings::default();
+        s.apply_night();
+        assert_eq!((s.lighting.effect, s.lighting.brightness, s.bar.brightness), (Effect::Wave, 30, 30));
+        let mut s = Settings { night_look: NIGHT_WARM.into(), ..Default::default() };
+        s.lighting.brightness = 0;
+        s.apply_night();
+        assert_eq!((s.lighting.effect, s.lighting.brightness), (Effect::Static, 0));
+        let mut s = Settings { night_look: "gone".into(), ..Default::default() };
+        s.lighting.brightness = 10;
+        s.apply_night();
+        assert_eq!(s.lighting.brightness, 10);
+    }
+
+    /// Settings saved by an older Pulse still load.
+    #[test]
+    fn old_files_load() {
+        let s: Settings = serde_json::from_str(r#"{"lighting":{"effect":"Vortex"},"app_rules":[{"exe":"a.exe","profile":1}]}"#).unwrap();
+        assert_eq!((s.lighting.effect, s.app_rules[0].keys, s.learn_target), (Effect::Vortex, 0, 75));
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -361,6 +489,10 @@ impl Default for Settings {
             fan_curve: false,
             curve_cpu: [25, 35, 55, 75, 100],
             curve_gpu: [25, 35, 55, 75, 100],
+            learn_on: false,
+            learn_target: 75,
+            learn_cpu: LEARN_START,
+            learn_gpu: LEARN_START,
             app_rules: Vec::new(),
             alert_on: true,
             alert_temp: 90,
@@ -369,6 +501,14 @@ impl Default for Settings {
             overlay_on: false,
             remote_on: false,
             remote_key: String::new(),
+            my_effects: crate::custom::examples(),
+            night_on: false,
+            night_from: 21 * 60,
+            night_to: 7 * 60,
+            night_look: String::new(),
+            night_max: 30,
+            game_keys: false,
+            game_color: [255, 40, 40],
             presets: Vec::new(),
             boost_keep: Vec::new(),
             layer_mic: true,

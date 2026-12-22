@@ -5,7 +5,11 @@ mod acpi;
 mod appinfo;
 mod actions;
 mod audio;
+mod barart;
 mod core;
+mod custom;
+mod gamekeys;
+mod learn;
 #[cfg(target_os = "linux")]
 mod desktop;
 mod extras;
@@ -18,8 +22,10 @@ mod hw;
 mod insights;
 mod keyart;
 mod keymap;
+mod keyshow;
 mod keys;
 mod lights;
+mod maker;
 #[cfg(target_os = "linux")]
 mod linux_app;
 #[cfg(target_os = "linux")]
@@ -247,6 +253,7 @@ struct App {
     keys: Rc<VecModel<KeyCap>>,
     /// each key's colour now, on per-key keyboards
     live_keys: Rc<VecModel<slint::Color>>,
+    live_bar: Rc<VecModel<slint::Color>>,
     extras: extras::Extras,
     /// a keyboard light key is being taught until then
     teach_until: Option<Instant>,
@@ -631,6 +638,8 @@ fn on_telemetry(t: Telemetry) {
             let s = ui.global::<S>();
             s.set_clocks_now(text.into());
             s.set_clocks_bad(bad);
+            s.set_night_now(a.last.night as i32);
+            maker::follow_curves(a);
         }
     });
 }
@@ -675,8 +684,18 @@ fn fill_settings(ui: &AppWindow, st: &Settings) {
     s.set_launch_block(st.launch_block);
     s.set_launch_key(launch_desc(st).into());
     s.set_replace_nitro(st.replace_nitrosense);
-    s.set_curve_cpu(ModelRc::new(VecModel::from(st.curve_cpu.iter().map(|v| *v as f32).collect::<Vec<_>>())));
-    s.set_curve_gpu(ModelRc::new(VecModel::from(st.curve_gpu.iter().map(|v| *v as f32).collect::<Vec<_>>())));
+    let (cc, cg) = st.curves();
+    s.set_curve_cpu(ModelRc::new(VecModel::from(cc.iter().map(|v| *v as f32).collect::<Vec<_>>())));
+    s.set_curve_gpu(ModelRc::new(VecModel::from(cg.iter().map(|v| *v as f32).collect::<Vec<_>>())));
+    s.set_learn_on(st.learn_on);
+    s.set_learn_target(st.learn_target as i32);
+    s.set_night_on(st.night_on);
+    s.set_night_from(st.night_from as i32);
+    s.set_night_to(st.night_to as i32);
+    s.set_night_look(st.night_look.as_str().into());
+    s.set_night_max(st.night_max as f32);
+    s.set_game_keys(st.game_keys);
+    s.set_game_color(rgb(st.game_color));
     s.set_rules(rules_model(st));
     s.set_alert_on(st.alert_on);
     s.set_alert_temp(st.alert_temp as i32);
@@ -698,9 +717,13 @@ fn fill_settings(ui: &AppWindow, st: &Settings) {
     s.set_bar_mode(st.bar.mode as i32);
     s.set_bar_color(rgb(st.bar.color));
     s.set_bar_brightness(st.bar.brightness as f32);
+    s.set_bar_fx(st.bar.effect as i32);
+    s.set_bar_speed(st.bar.speed as f32);
     s.set_logo_mode(st.logo.mode as i32);
     s.set_logo_color(rgb(st.logo.color));
     s.set_logo_brightness(st.logo.brightness as f32);
+    s.set_logo_fx(st.logo.effect as i32);
+    s.set_logo_speed(st.logo.speed as f32);
     s.set_oc_when(st.oc_when as i32);
     s.set_oc_core(st.oc_core as f32);
     s.set_oc_mem(st.oc_mem as f32);
@@ -720,6 +743,7 @@ fn rules_model(st: &Settings) -> ModelRc<Rule> {
                     fan: r.fan as i32,
                     effect: r.effect as i32,
                     preset: r.preset.clone().into(),
+                    keys: r.keys as i32,
                 }
             })
             .collect::<Vec<_>>(),
@@ -804,6 +828,8 @@ fn extras_changed(a: &mut App) {
         st.layer_mic = s.get_layer_mic();
         st.layer_caps = s.get_layer_caps();
         st.layer_battery = s.get_layer_battery();
+        st.game_keys = s.get_game_keys();
+        st.game_color = from_color(s.get_game_color());
         st.shortcuts = s.get_shortcuts_on();
         st.tray_quick = s.get_tray_quick();
         st.overlay_corner = s.get_overlay_corner().clamp(0, 3) as u8;
@@ -1277,6 +1303,7 @@ fn open_window(a: &mut App) {
     fill_settings(&ui, &st);
     s.set_keys(ModelRc::from(a.keys.clone()));
     s.set_live_keys(ModelRc::from(a.live_keys.clone()));
+    s.set_live_bar(ModelRc::from(a.live_bar.clone()));
     s.set_sticky_keys(sys::sticky_keys_enabled());
     s.set_autostart(sys::autostart_enabled());
     s.set_accent(fcolor(a.accent_cur));
@@ -1313,6 +1340,9 @@ fn open_window(a: &mut App) {
     ui.window().on_close_requested(|| {
         Timer::single_shot(Duration::ZERO, || {
             with_app(close_window);
+            if std::env::args().any(|a| a == "--demo") {
+                let _ = slint::quit_event_loop(); // no tray icon to come back from
+            }
         });
         slint::CloseRequestResponse::KeepWindowShown
     });
@@ -1576,7 +1606,7 @@ fn apply_lighting_from_ui(a: &mut App) {
     a.retarget_accent();
 }
 
-fn set_effect(a: &mut App, i: i32) {
+pub(crate) fn set_effect(a: &mut App, i: i32) {
     let e = Effect::from_index(i);
     a.edit(|st| st.lighting.effect = e);
     if let Some(ui) = &a.ui {
@@ -1627,7 +1657,7 @@ fn step_effect(a: &mut App, dir: i32) -> Option<Effect> {
     let all: Vec<Effect> = match model::get().keyboard {
         model::Keyboard::None => return None,
         model::Keyboard::SingleColour => vec![Effect::Static, Effect::Breathing],
-        _ => Effect::ALL.to_vec(),
+        _ => Effect::ALL.into_iter().filter(|e| !e.per_key_only() || extras::key_lights()).collect(),
     };
     let at = all.iter().position(|e| *e == a.settings().lighting.effect).unwrap_or(0) as i32;
     let next = all[(at + dir).rem_euclid(all.len() as i32) as usize];
@@ -1843,7 +1873,8 @@ fn push_quick(a: &App) {
 fn effect_name(e: Effect) -> &'static str {
     [
         "Static", "Breathing", "Neon", "Wave", "Shifting", "Zoom", "Screen glow", "Thermal", "Audio", "Album art",
-        "App colours", "Load meter", "Battery", "Aurora", "Fire", "Airflow", "Power mode", "Daylight", "Typing",
+        "App colours", "Load meter", "Battery", "Aurora", "Fire", "Airflow", "Power mode", "Daylight", "Typing", "Code rain",
+        "Fireworks", "Lava lamp", "Starlight", "Snake", "Vortex", "My effect",
     ][e.index() as usize]
 }
 
@@ -1997,13 +2028,16 @@ fn wire(ui: &AppWindow) {
     s.on_pick_color(|target, c| {
         with_app(|a| {
             let col = from_color(c);
+            if target >= 10 {
+                return maker::color(a, target as usize - 10, col);
+            }
             a.edit(|st| {
                 let l = &mut st.lighting;
                 match target {
                     -1 => l.color = col,
                     5 => {}
-                    6 => (st.bar.color, st.bar.mode) = (col, 2),
-                    7 => (st.logo.color, st.logo.mode) = (col, 2),
+                    6 => (st.bar.color, st.bar.mode) = (col, if st.bar.mode == 4 { 4 } else { 2 }),
+                    7 => (st.logo.color, st.logo.mode) = (col, if st.logo.mode == 4 { 4 } else { 2 }),
                     4 => l.zone_colors = [col; 4],
                     z => l.zone_colors[z.clamp(0, 3) as usize] = col,
                 }
@@ -2030,6 +2064,38 @@ fn wire(ui: &AppWindow) {
     s.on_paint(|x, y, begin| {
         with_app(|a| extras::paint(a, x, y, begin));
     });
+    s.on_open_demo(extras::open_demo);
+    s.on_fx_use(|i| {
+        with_app(|a| maker::use_effect(a, i.max(0) as usize));
+    });
+    s.on_fx_delete(|i| {
+        with_app(|a| maker::delete(a, i.max(0) as usize));
+    });
+    s.on_fx_share(|i| {
+        with_app(|a| maker::share(a, i.max(0) as usize));
+    });
+    s.on_fx_open_file(maker::open_file);
+    s.on_maker_begin(|i| {
+        with_app(|a| maker::open(a, i));
+    });
+    s.on_maker_save(|| {
+        with_app(maker::save);
+    });
+    s.on_maker_drop_color(|i| {
+        with_app(|a| maker::drop_color(a, i.max(0) as usize));
+    });
+    s.on_night_changed(|| {
+        with_app(maker::night_changed);
+    });
+    s.on_learn_changed(|on, target| {
+        with_app(|a| maker::learn_changed(a, on, target));
+    });
+    s.on_learn_again(|| {
+        with_app(maker::learn_again);
+    });
+    s.on_learn_keep(|| {
+        with_app(maker::learn_keep);
+    });
     s.on_paint_clear(|| {
         with_app(extras::paint_clear);
     });
@@ -2037,9 +2103,15 @@ fn wire(ui: &AppWindow) {
         with_app(|a| {
             let Some(ui) = &a.ui else { return };
             let s = ui.global::<S>();
-            let cfg = |mode: i32, c, b: f32| lights::LightCfg { mode: mode.clamp(0, 3) as u8, color: from_color(c), brightness: b.round().clamp(0.0, 100.0) as u8 };
-            let bar = cfg(s.get_bar_mode(), s.get_bar_color(), s.get_bar_brightness());
-            let logo = cfg(s.get_logo_mode(), s.get_logo_color(), s.get_logo_brightness());
+            let cfg = |mode: i32, c, b: f32, fx: i32, speed: f32| lights::LightCfg {
+                mode: mode.clamp(0, 4) as u8,
+                color: from_color(c),
+                brightness: b.round().clamp(0.0, 100.0) as u8,
+                effect: fx.clamp(0, barart::Fx::ALL.len() as i32 - 1) as u8,
+                speed: speed.round().clamp(1.0, 9.0) as u8,
+            };
+            let bar = cfg(s.get_bar_mode(), s.get_bar_color(), s.get_bar_brightness(), s.get_bar_fx(), s.get_bar_speed());
+            let logo = cfg(s.get_logo_mode(), s.get_logo_color(), s.get_logo_brightness(), s.get_logo_fx(), s.get_logo_speed());
             extras::set_lights(a, bar, logo);
         });
     });
@@ -2138,6 +2210,9 @@ fn wire(ui: &AppWindow) {
         with_app(|a| {
             let (i, v) = (i.clamp(0, 4) as usize, v.round().clamp(0.0, 100.0) as u8);
             let mut st = a.sh.settings.lock().unwrap();
+            if st.learn_on {
+                return; // a learned curve isn't moved by hand
+            }
             let c = if fan == 0 { &mut st.curve_cpu } else { &mut st.curve_gpu };
             c[i] = v;
             // keep the curve rising: points to the right never sit lower, to the left never higher
@@ -2174,6 +2249,8 @@ fn wire(ui: &AppWindow) {
                         r.profile = all.get(next).map_or(-1, |p| p.index() as i8);
                     }
                     1 => r.fan = if r.fan >= 3 { -1 } else { r.fan + 1 },
+                    // by the game's name -> each kind -> off
+                    3 => r.keys = if r.keys >= gamekeys::KINDS.len() as i8 { -1 } else { r.keys + 1 },
                     _ => {}
                 }
             });
@@ -2610,7 +2687,18 @@ notification events at: {}
     }
     // dev: "--setup-preview" shows the setup window and walks through its steps without changing anything
     let setup_preview = std::env::args().any(|a| a == "--setup-preview");
-    let dev_snapshot = std::env::args().any(|a| a == "--snapshot") || setup_preview;
+    // "--demo": Pulse as it looks on a Predator with every light and mode, with made-up
+    // readings. It touches no hardware and saves nothing.
+    let show_demo = std::env::args().any(|a| a == "--demo");
+    if show_demo {
+        // Safety: nothing else runs yet
+        unsafe {
+            std::env::set_var("PULSE_FEATURES", "all");
+            std::env::set_var("PULSE_KEYBOARD", "perkey");
+            std::env::set_var("PULSE_DEMO_STEPS", "4000000000");
+        }
+    }
+    let dev_snapshot = std::env::args().any(|a| a == "--snapshot") || setup_preview || show_demo;
     // dev: "--uninstall-preview" shows the uninstall window and walks through it without changing anything
     #[cfg(windows)]
     if std::env::args().any(|a| a == "--uninstall-preview") {
@@ -2872,7 +2960,7 @@ notification events at: {}
         }
     });
 
-    let snapshot = std::env::args().skip_while(|a| a != "--snapshot").nth(1);
+    let snapshot = std::env::args().skip_while(|a| a != "--snapshot").nth(1).or(show_demo.then(|| "demo".into()));
     if snapshot.is_none() {
         acpi::start(ktx_hw);
         // notification flash: chat apps flashing in the taskbar, Windows notification pop-ups
@@ -2936,6 +3024,7 @@ notification events at: {}
         hist: History::default(),
         keys: Rc::new(VecModel::from(key_layout(&[]))),
         live_keys: Rc::new(VecModel::from(vec![slint::Color::from_rgb_u8(0, 0, 0); keyart::KEYS])),
+        live_bar: Rc::new(VecModel::from(vec![slint::Color::from_rgb_u8(0, 0, 0); lights::BAR])),
         extras: Default::default(),
         teach_until: None,
         last_turbo: Instant::now() - Duration::from_secs(5),
@@ -2961,7 +3050,7 @@ notification events at: {}
         alert_text: String::new(),
         recent: Vec::new(),
         remote: None,
-        insights: insights::Insights::load(),
+        insights: if show_demo { Default::default() } else { insights::Insights::load() },
         last_tick: Instant::now(),
         fps: None,
         fps_hist: VecDeque::new(),
@@ -3098,9 +3187,9 @@ fn snapshot_mode(dir: std::path::PathBuf) {
         if let Some(ui) = &a.ui {
             let sample = Settings {
                 app_rules: vec![
-                    AppRule { exe: "valorant.exe".into(), profile: 2, fan: 1, effect: 6, preset: String::new(), path: String::new() },
-                    AppRule { exe: "cyberpunk2077.exe".into(), profile: 2, fan: 3, effect: -1, preset: "Night".into(), path: String::new() },
-                    AppRule { exe: "vlc.exe".into(), profile: 0, fan: -1, effect: 8, preset: String::new(), path: String::new() },
+                    AppRule { exe: "valorant.exe".into(), profile: 2, fan: 1, effect: 6, preset: String::new(), path: String::new(), ..Default::default() },
+                    AppRule { exe: "cyberpunk2077.exe".into(), profile: 2, fan: 3, effect: -1, preset: "Night".into(), path: String::new(), ..Default::default() },
+                    AppRule { exe: "vlc.exe".into(), profile: 0, fan: -1, effect: 8, preset: String::new(), path: String::new(), ..Default::default() },
                 ],
                 ..Default::default()
             };
@@ -3195,9 +3284,34 @@ fn snapshot_mode(dir: std::path::PathBuf) {
                         s.set_help_open(true);
                     }
                     Some("layers") => s.set_layers_open(true),
+                    Some("maker") => maker::open(a, 2),
+                    Some("night") => {
+                        s.set_night_on(true);
+                        s.set_night_now(1);
+                        s.set_night_open(true);
+                    }
+                    Some("learn") => {
+                        a.edit(|st| (st.learn_on, st.learn_cpu, st.learn_gpu) = (true, [15, 22, 38, 74, 100], [15, 20, 31, 62, 100]));
+                        s.set_fan_mode(3);
+                        maker::show_curves(a);
+                    }
+                    Some("gamekeys") => s.set_game_keys(true),
                     Some("overlay") => s.set_overlay_open(true),
                     Some("shortcuts") => s.set_shortcuts_open(true),
                     Some("lights") => s.set_lights_open(true),
+                    // "bar=3", "logo=1": that light with one of its effects
+                    Some(l) if l.starts_with("bar=") || l.starts_with("logo=") => {
+                        let n = l.split('=').nth(1).and_then(|n| n.parse().ok()).unwrap_or(0);
+                        a.edit(|st| {
+                            let c = if l.starts_with("bar") { &mut st.bar } else { &mut st.logo };
+                            (c.mode, c.effect) = (4, n);
+                        });
+                        fill_settings(ui, &a.settings());
+                        let st = a.settings();
+                        lights::set_extras(st.bar, st.logo);
+                        s.set_lights_tab(l.starts_with("logo") as i32);
+                        s.set_lights_open(true);
+                    }
                     Some("graphics") => s.set_graphics_open(true),
                     Some("laptop") => s.set_laptop_open(true),
                     Some("paint") => {

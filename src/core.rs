@@ -28,6 +28,8 @@ pub enum Cmd {
     ApplyExtras,
     /// The graphics clock settings changed.
     ApplyClocks,
+    /// The night lighting's times or look changed.
+    NightChanged,
     /// The per-app profiles were edited.
     RulesChanged,
     Quit,
@@ -51,6 +53,8 @@ pub struct Telemetry {
     pub alert: Option<(String, f32)>,
     /// Something to tell the person once.
     pub news: Option<String>,
+    /// Night lighting: 0 not now, 1 on, 2 set aside for tonight as the lighting was changed by hand
+    pub night: u8,
     /// NVIDIA clock offsets in force (MHz), and why there are none if that isn't as asked
     pub clocks: (i32, i32),
     pub clocks_error: String,
@@ -83,6 +87,14 @@ struct Core {
     rule_miss: u8,
     fg_exe: String,
     curve_now: Option<(u8, u8)>,
+    /// The curve that learns: CPU, GPU; when it last looked and was last saved
+    learners: [crate::learn::Learner; 2],
+    learn_at: Instant,
+    learn_saved: Instant,
+    learn_new: bool,
+    /// Night lighting: it is night, and the lighting to go back to; None once it was changed by hand
+    night: bool,
+    night_over: Option<crate::settings::Lighting>,
     alert_since: Option<Instant>,
     alert_armed: bool,
     /// What the shared effects show (fx::run)
@@ -132,6 +144,12 @@ pub fn spawn(sh: Arc<Shared>, first_run: bool, on_tel: impl Fn(Telemetry) + Send
                 rule_miss: 0,
                 fg_exe: String::new(),
                 curve_now: None,
+                learners: Default::default(),
+                learn_at: Instant::now(),
+                learn_saved: Instant::now(),
+                learn_new: false,
+                night: false,
+                night_over: None,
                 alert_since: None,
                 alert_armed: true,
                 live: Default::default(),
@@ -170,6 +188,9 @@ impl Core {
     /// The settings in force: the saved ones, with the per-app profile of the app in front on top.
     fn settings(&self) -> Settings {
         let mut s = self.sh.settings.lock().unwrap().clone();
+        if self.night_over.is_some() {
+            s.apply_night();
+        }
         if let Some(r) = &self.rule {
             r.apply(&mut s);
         }
@@ -185,7 +206,39 @@ impl Core {
         self.effective_profile == Profile::Turbo && crate::model::get().features.old_turbo
     }
 
+    /// Night lighting on and off by the clock. True if that changed the lights.
+    fn check_night(&mut self) -> bool {
+        let s = self.sh.settings.lock().unwrap();
+        let night = s.is_night((crate::fx::local_hour() * 60.0) as u16);
+        if night == self.night {
+            return false;
+        }
+        let was = self.night_over.is_some();
+        self.night = night;
+        self.night_over = night.then(|| s.lighting.clone());
+        crate::log(if night { "night lighting on" } else { "night lighting off" });
+        was || night
+    }
+
+    /// The person chose another lighting at night: theirs counts until the next evening.
+    fn night_by_hand(&mut self) {
+        let l = self.sh.settings.lock().unwrap().lighting.clone();
+        if self.night_over.as_ref().is_some_and(|o| crate::settings::Lighting { recent: Vec::new(), ..o.clone() } != crate::settings::Lighting { recent: Vec::new(), ..l }) {
+            self.night_over = None;
+            crate::log("night lighting set aside: changed by hand");
+            self.apply_extras();
+        }
+    }
+
+    /// The keys of the game in front, if they are to stand out. True if that changed.
+    fn sync_game_keys(&self) -> bool {
+        let s = self.settings();
+        let look = self.rule.as_ref().filter(|_| s.game_keys && !self.kb_off).and_then(|r| crate::gamekeys::Look::new(&r.exe, &r.path, r.keys, s.game_color, s.lighting.brightness));
+        crate::gamekeys::set(look)
+    }
+
     fn startup(&mut self, first_run: bool) {
+        self.check_night();
         if first_run {
             // Adopt whatever the laptop is set to right now instead of changing it.
             let (fm, sp, pr) = (self.hw(|a| a.fan_mode()).flatten(), self.hw(|a| a.fan_speeds()).flatten(), self.hw(|a| a.profile()).flatten());
@@ -294,6 +347,37 @@ impl Core {
         self.update_curve(&s);
     }
 
+    /// Curve mode with a curve that learns: watch both chips and change it a little.
+    fn learn(&mut self, s: &mut Settings) {
+        let dt = self.learn_at.elapsed().as_secs_f32();
+        self.learn_at = Instant::now();
+        if s.fan_mode != FanMode::Custom || !s.fan_curve || !s.learn_on || self.guard_active || dt > 10.0 {
+            return;
+        }
+        let (t, target) = (self.last_sensors, s.learn_target as f32);
+        let a = self.learners[0].watch(&mut s.learn_cpu, t.cpu_temp, target, dt);
+        let b = self.learners[1].watch(&mut s.learn_gpu, t.gpu_temp, target, dt);
+        if a || b {
+            let mut own = self.sh.settings.lock().unwrap();
+            // switched off or started afresh a moment ago: that wins
+            if own.learn_on {
+                (own.learn_cpu, own.learn_gpu) = (s.learn_cpu, s.learn_gpu);
+                self.learn_new = true;
+            }
+        }
+        if self.learn_new && self.learn_saved.elapsed() > Duration::from_secs(60) {
+            self.save_learned();
+        }
+    }
+
+    fn save_learned(&mut self) {
+        if self.learn_new {
+            self.sh.settings.lock().unwrap().save();
+        }
+        self.learn_new = false;
+        self.learn_saved = Instant::now();
+    }
+
     /// Custom curve mode: set each fan from its chip's temperature. Speeds go up at once
     /// and come down a few percent per poll, so the fans don't hunt up and down.
     fn update_curve(&mut self, s: &Settings) {
@@ -301,7 +385,9 @@ impl Core {
             self.curve_now = None;
             return;
         }
-        let want = (curve_at(&s.curve_cpu, self.last_sensors.cpu_temp), curve_at(&s.curve_gpu, self.last_sensors.gpu_temp));
+        let (c, g) = s.curves();
+        let at = |curve: &[u8; 5], t: f32| if s.learn_on { crate::learn::speed(curve, t, s.learn_target as f32) } else { curve_at(curve, t) };
+        let want = (at(&c, self.last_sensors.cpu_temp), at(&g, self.last_sensors.gpu_temp));
         let step = |want: u8, now: Option<u8>| match now {
             Some(n) if want < n => n.saturating_sub(3).max(want),
             _ => want,
@@ -351,7 +437,9 @@ impl Core {
         if touched(|r| r.profile) {
             self.apply_profile();
         }
-        if touched(|r| r.effect) {
+        // a preset counts too, and a game's own keys
+        let keys = self.sync_game_keys();
+        if touched(|r| if r.preset.is_empty() { r.effect } else { 0 }) || keys {
             self.apply_lighting();
         }
     }
@@ -491,10 +579,12 @@ impl Core {
         g.brightness = l.brightness;
         g.color = l.color;
         g.speed = l.speed;
+        g.custom = l.custom;
         *self.glow_cfg.lock().unwrap() = g;
     }
 
     fn apply_lighting(&mut self) {
+        self.sync_game_keys();
         let l = self.settings().lighting;
         if l.effect != Effect::ScreenGlow {
             self.stop_glow();
@@ -553,6 +643,13 @@ impl Core {
                 }
                 let dim = |c: [u8; 3]| c.map(|v| (v as u32 * l.brightness as u32 / 100) as u8);
                 let mut keys: Vec<_> = l.keys.iter().map(|(k, c)| (*k, dim(*c))).collect();
+                if let Some(game) = crate::gamekeys::now() {
+                    // every key gets a colour of its own then: the game's, or its usual one dimmed
+                    let spots = crate::keyart::spots();
+                    let mut f = std::array::from_fn(|i| keys.iter().find(|k| k.0 == spots[i].scan).map_or(dim(zones[spots[i].zone]), |k| k.1).map(f32::from));
+                    game.on_keys(&mut f);
+                    keys = spots.iter().zip(&f).filter(|(s, _)| s.scan != 0).map(|(s, c)| (s.scan, c.map(|v| v as u8))).collect();
+                }
                 keys.extend(crate::fx::key_layers().iter().map(|(i, c)| (crate::keyart::spots()[*i].scan, c.map(|v| v as u8))).filter(|k| k.0 != 0));
                 crate::lights::keyboard_static(keys);
             }
@@ -715,6 +812,7 @@ impl Core {
         l.on_ac = self.power.on_ac;
         l.charging = self.power.charging;
         l.profile = self.effective_profile;
+        crate::lights::readings(&l);
     }
 
     /// Lighting layers: a muted microphone, Caps Lock, and a warning pulse when the battery runs low.
@@ -753,8 +851,13 @@ impl Core {
         }
         self.power = p;
         self.check_rules();
-        let s = self.settings();
+        if self.check_night() {
+            self.apply_extras();
+            self.apply_lighting();
+        }
+        let mut s = self.settings();
         self.fan_guard(&s);
+        self.learn(&mut s);
         self.update_curve(&s);
         let alert = self.check_alert(&s);
         // loads are always measured now: game sessions, the phone and Thermal lighting need them
@@ -778,6 +881,7 @@ impl Core {
             rule: self.rule.as_ref().map(|r| r.exe.clone()),
             alert,
             news: self.news.take(),
+            night: if !self.night { 0 } else if self.night_over.is_some() { 1 } else { 2 },
             clocks: if self.clocks_error.is_empty() { self.clocks } else { (0, 0) },
             clocks_error: self.clocks_error.clone(),
         });
@@ -798,12 +902,24 @@ impl Core {
                 Ok(Cmd::ApplyFan) => self.apply_fan(),
                 Ok(Cmd::ApplyProfile) => self.apply_profile(),
                 Ok(Cmd::ApplyLighting) => {
+                    self.night_by_hand();
                     if self.kb_off {
                         self.kb_off = false;
                     }
                     self.apply_lighting()
                 }
-                Ok(Cmd::ApplyGlowCfg) => self.sync_glow_cfg(),
+                Ok(Cmd::ApplyGlowCfg) => {
+                    self.night_by_hand();
+                    self.sync_game_keys();
+                    self.sync_glow_cfg()
+                }
+                Ok(Cmd::NightChanged) => {
+                    self.night = false;
+                    self.night_over = None;
+                    self.check_night();
+                    self.apply_extras();
+                    self.apply_lighting();
+                }
                 Ok(Cmd::Flash(c, n)) => self.flash(c, n),
                 Ok(Cmd::ApplyExtras) => self.apply_extras(),
                 Ok(Cmd::ApplyClocks) => self.apply_clocks(),
@@ -839,6 +955,7 @@ impl Core {
                 next_poll = now + Duration::from_millis(if self.visible { 1000 } else { 2000 });
             }
         }
+        self.save_learned();
         // Leaving: software effects can't run without us, so hand the keyboard a hardware wave.
         let l = self.settings().lighting;
         if self.clocks != (0, 0) {

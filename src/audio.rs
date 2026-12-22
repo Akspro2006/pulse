@@ -106,6 +106,86 @@ fn hsv(h: f32, s: f32, v: f32) -> [f32; 3] {
     crate::glow::hsv_to_rgb(h.rem_euclid(1.0), s, v).map(|c| c * 255.0)
 }
 
+// ---------------------------------------------------------------------- for the light bar and logo
+static HEARD: Mutex<crate::barart::Sound> = Mutex::new(crate::barart::Sound { bands: [0.0; 4], beat: 0.0 });
+
+/// The sound playing now, while `listen` is on.
+pub fn heard() -> crate::barart::Sound {
+    *HEARD.lock().unwrap()
+}
+
+/// Starts or stops listening for the light bar and logo, whatever the keyboard shows. Only
+/// how loud each band is gets kept, and only until the next moment.
+pub fn listen(on: bool) {
+    static STOP: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+    let mut s = STOP.lock().unwrap();
+    if on == s.is_some() {
+        return;
+    }
+    if let Some(stop) = s.take() {
+        stop.store(true, Ordering::Relaxed);
+        return;
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    *s = Some(stop.clone());
+    let _ = std::thread::Builder::new().name("listen".into()).spawn(move || listener(&stop));
+}
+
+fn listener(stop: &AtomicBool) {
+    let mut cap: Option<Capture> = None;
+    let mut filt = [Lp::default(); 3];
+    let mut bands = [Band::new(); 4];
+    let (mut bass_avg, mut beat, mut since_beat) = (0f32, 0f32, 1f32);
+    let mut last_packet = Instant::now();
+    let mut last = Instant::now();
+    while !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(30));
+        let dt = last.elapsed().as_secs_f32().clamp(0.001, 0.2);
+        last = Instant::now();
+        let Some(c) = &mut cap else {
+            match Capture::open() {
+                Ok(c) => {
+                    filt = [Lp::new(150.0, c.rate), Lp::new(800.0, c.rate), Lp::new(3000.0, c.rate)];
+                    last_packet = Instant::now();
+                    cap = Some(c);
+                }
+                // no sound device for now: look again in a while
+                Err(_) => (0..20).for_each(|_| if !stop.load(Ordering::Relaxed) { std::thread::sleep(Duration::from_millis(100)) }),
+            }
+            continue;
+        };
+        let (mut energy, mut n) = ([0f32; 4], 0usize);
+        let got = c.read(&mut |x| {
+            let (a, b, d) = (filt[0].step(x), filt[1].step(x), filt[2].step(x));
+            for (e, v) in energy.iter_mut().zip([a, b - a, d - b, x - d]) {
+                *e += v * v;
+            }
+            n += 1;
+        });
+        if got == Ok(true) {
+            last_packet = Instant::now();
+        }
+        if got.is_err() || last_packet.elapsed() > Duration::from_secs(10) {
+            cap = None;
+        }
+        let rms = energy.map(|e| if n > 0 { (e / n as f32).sqrt() } else { 0.0 });
+        let lv: [f32; 4] = std::array::from_fn(|j| bands[j].step(rms[j], dt, 1.0));
+        let e_bass = rms[0] * rms[0];
+        since_beat += dt;
+        if bass_avg > 1e-7 && e_bass > bass_avg * 1.9 && since_beat > 0.18 && lv[0] > 0.35 {
+            beat = 1.0;
+            since_beat = 0.0;
+        }
+        bass_avg += (e_bass - bass_avg) * (1.0 - (-dt / 1.2).exp());
+        beat *= (-dt * 5.0).exp();
+        // stopped meanwhile: what follows is not ours to write
+        if !stop.load(Ordering::Relaxed) {
+            *HEARD.lock().unwrap() = crate::barart::Sound { bands: lv, beat };
+        }
+    }
+    *HEARD.lock().unwrap() = Default::default();
+}
+
 pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<AtomicBool>, shown: Arc<Mutex<Zones>>, paused: Arc<AtomicBool>) {
     let mut cap: Option<Capture> = None;
     let mut filt = [Lp::default(); 3];

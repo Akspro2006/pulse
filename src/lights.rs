@@ -6,6 +6,7 @@
 //! passes those on here, and one thread draws them on what this laptop has. With no such
 //! light, no thread runs and nothing here costs anything. Protocols: docs/firmware.md.
 
+use crate::barart::{self, Now};
 use crate::hid::{self, Found, Hid};
 use crate::hw::Acer;
 use crate::keyart::{KEYS, spots};
@@ -21,15 +22,18 @@ type Rgb = [f32; 3];
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct LightCfg {
-    /// 0 leave it to the laptop, 1 like the keyboard, 2 its own colour, 3 off
+    /// 0 leave it to the laptop, 1 like the keyboard, 2 its own colour, 3 off, 4 an effect of its own
     pub mode: u8,
     pub color: [u8; 3],
     pub brightness: u8,
+    /// which effect (barart::Fx), and how fast, 1..=9
+    pub effect: u8,
+    pub speed: u8,
 }
 
 impl Default for LightCfg {
     fn default() -> Self {
-        LightCfg { mode: 0, color: [0, 200, 255], brightness: 100 }
+        LightCfg { mode: 0, color: [0, 200, 255], brightness: 100, effect: 2, speed: 5 }
     }
 }
 
@@ -38,6 +42,8 @@ impl Default for LightCfg {
 pub struct Have {
     pub bar: bool,
     pub logo: bool,
+    /// one of them sits behind the firmware, which takes two changes a second
+    pub slow: bool,
 }
 
 /// What the keyboard is asked to show.
@@ -59,6 +65,10 @@ struct Want {
     painted: Vec<(Scan, [u8; 3])>,
     bar: LightCfg,
     logo: LightCfg,
+    /// the laptop's readings: as told, and as shown (easing towards them)
+    told: Now,
+    now: Now,
+    now_at: f32,
     changed: bool,
     quit: bool,
 }
@@ -68,8 +78,11 @@ static WANT: Mutex<Want> = Mutex::new(Want {
     zones: [[0; 3]; 4],
     keys: [[0; 3]; KEYS],
     painted: Vec::new(),
-    bar: LightCfg { mode: 0, color: [0; 3], brightness: 100 },
-    logo: LightCfg { mode: 0, color: [0; 3], brightness: 100 },
+    bar: LightCfg { mode: 0, color: [0; 3], brightness: 100, effect: 2, speed: 5 },
+    logo: LightCfg { mode: 0, color: [0; 3], brightness: 100, effect: 2, speed: 5 },
+    told: Now::START,
+    now: Now::START,
+    now_at: 0.0,
     changed: false,
     quit: false,
 });
@@ -89,7 +102,7 @@ pub fn have() -> Have {
 
 /// For development: pretend the bar and logo are there (PULSE_FEATURES=all).
 pub fn pretend() {
-    let _ = HAVE.set(Have { bar: true, logo: true });
+    let _ = HAVE.set(Have { bar: true, logo: true, slow: false });
 }
 
 fn change(f: impl FnOnce(&mut Want)) {
@@ -132,9 +145,34 @@ fn seconds() -> f32 {
     T0.get_or_init(Instant::now).elapsed().as_secs_f32()
 }
 
+/// The laptop's readings, for the light bar's and logo's effects. Doesn't wake the thread: it
+/// draws all the time while such an effect is on.
+pub fn readings(l: &crate::fx::Live) {
+    if ON.load(Ordering::Relaxed) {
+        WANT.lock().unwrap().told = Now::of(l);
+    }
+}
+
+/// Lamps in the window's picture of the light bar
+pub const BAR: usize = 28;
+
+/// What the light bar and logo show now, for the window's picture; None: left to the laptop.
+pub fn extras_now() -> (Option<[[u8; 3]; BAR]>, Option<[u8; 3]>) {
+    let mut w = WANT.lock().unwrap();
+    let t = seconds();
+    w.ease(t);
+    let bar = |i: usize| extra(&w.bar, &w.scene, &w.zones, &w.now, t, Some(i as f32 / (BAR - 1) as f32));
+    (bar(0).map(|_| std::array::from_fn(|i| bar(i).unwrap_or_default())), extra(&w.logo, &w.scene, &w.zones, &w.now, t, None))
+}
+
+/// For the demo: the settings and the pictures work, no thread and no device.
+pub fn pretend_on() {
+    ON.store(true, Ordering::Relaxed);
+}
+
 /// For the demo: act as if there were a per-key keyboard.
 pub fn pretend_keyboard() {
-    ON.store(true, Ordering::Relaxed);
+    pretend_on();
     KEYBOARD.store(true, Ordering::Relaxed);
 }
 
@@ -149,6 +187,10 @@ pub fn keyboard_static(painted: Vec<(Scan, [u8; 3])>) {
 }
 
 pub fn set_extras(bar: LightCfg, logo: LightCfg) {
+    // sound is listened to only while one of the two shows it
+    let have = have();
+    let hears = |c: &LightCfg| c.mode == 4 && c.brightness > 0 && barart::Fx::from(c.effect).hears();
+    crate::audio::listen(ON.load(Ordering::Relaxed) && (have.bar && hears(&bar) || have.logo && hears(&logo)));
     change(|w| {
         w.bar = bar;
         w.logo = logo;
@@ -195,6 +237,17 @@ fn effect_at(mode: u8, speed: u8, direction: u8, rgb: [u8; 3], t: f32, (x, y): (
     }
 }
 
+impl Want {
+    /// Moves the shown readings towards the latest ones.
+    fn ease(&mut self, t: f32) {
+        let dt = (t - self.now_at).clamp(0.0, 1.0);
+        self.now_at = t;
+        let told = self.told;
+        self.now.follow(&told, 1.0 - (-dt / 0.6).exp());
+        self.now.sound = crate::audio::heard();
+    }
+}
+
 impl Scene {
     fn moving(&self) -> bool {
         matches!(self, Scene::Effect { .. })
@@ -225,6 +278,12 @@ fn frame(w: &Want, t: f32) -> [[u8; 3]; KEYS] {
         Scene::Zones { brightness, sharp: true } => bytes(w.zones[spots[i].zone].map(|v| v as f32 * brightness.min(100) as f32 / 100.0)),
         s => bytes(s.at(&w.zones, t, spots[i].x, spots[i].y)),
     });
+    // a game's keys over the keyboard's own effects; Static brings them along as painted keys
+    if let (Scene::Effect { .. }, Some(l)) = (w.scene, crate::gamekeys::now()) {
+        let mut g: crate::keyart::Frame = f.map(|c: [u8; 3]| c.map(f32::from));
+        l.on_keys(&mut g);
+        f = g.map(bytes);
+    }
     for (scan, rgb) in &w.painted {
         if let Some(i) = spots.iter().position(|s| s.scan == *scan) {
             f[i] = *rgb;
@@ -342,7 +401,7 @@ impl Lamps {
 
     fn has(&self) -> Have {
         let parts = || (0..self.count).map(|i| part(self.kind, self.count, i));
-        Have { bar: parts().any(|p| p != Part::Logo), logo: parts().any(|p| p == Part::Logo) }
+        Have { bar: parts().any(|p| p != Part::Logo), logo: parts().any(|p| p == Part::Logo), slow: false }
     }
 
     /// `at` gives a lamp's colour, or None to leave that light to the laptop. The device is
@@ -387,12 +446,14 @@ impl Lamps {
 }
 
 /// A light's colour now, or None when it's left to the laptop.
-fn extra(cfg: &LightCfg, scene: &Scene, zones: &[[u8; 3]; 4], t: f32, x: f32) -> Option<[u8; 3]> {
+/// `x`: a lamp's place on the bar, None for the logo.
+fn extra(cfg: &LightCfg, scene: &Scene, zones: &[[u8; 3]; 4], now: &Now, t: f32, x: Option<f32>) -> Option<[u8; 3]> {
     let dim = |c: Rgb| bytes(c.map(|v| v * cfg.brightness.min(100) as f32 / 100.0));
     match cfg.mode {
-        1 => Some(dim(scene.at(zones, t, x, 0.5))),
+        1 => Some(dim(scene.at(zones, t, x.unwrap_or(0.5), 0.5))),
         2 => Some(dim(cfg.color.map(f32::from))),
         3 => Some([0; 3]),
+        4 => Some(dim(barart::colour(barart::Fx::from(cfg.effect), cfg.color.map(f32::from), cfg.speed, now, t, x))),
         _ => None,
     }
 }
@@ -429,7 +490,7 @@ impl Firmware {
             }
         };
         if self.bar {
-            let at = |x| extra(&w.bar, &w.scene, &w.zones, t, x);
+            let at = |x| extra(&w.bar, &w.scene, &w.zones, &w.now, t, Some(x));
             let want = at(0.1).zip(at(0.5)).zip(at(0.9)).map(|((a, b), c)| [a, b, c]);
             if let Some(z) = want.filter(|z| self.bar_sent != Some(*z)) {
                 call(&|a| a.set_bar(z, 100));
@@ -437,7 +498,7 @@ impl Firmware {
             self.bar_sent = want;
         }
         if self.logo {
-            let want = match extra(&w.logo, &w.scene, &w.zones, t, 0.5) {
+            let want = match extra(&w.logo, &w.scene, &w.zones, &w.now, t, None) {
                 Some(c) => Some([c[0], c[1], c[2], 100, (c != [0; 3]) as u8]),
                 None if self.logo_sent.is_some() => self.logo_was,
                 None => None,
@@ -457,6 +518,7 @@ struct View {
     zones: [[u8; 3]; 4],
     bar: LightCfg,
     logo: LightCfg,
+    now: Now,
 }
 
 /// Looks for the lights, once, and starts the thread if there are any. `fw_bar`, `fw_logo`:
@@ -468,7 +530,7 @@ pub fn start(acer: AcerRef, fw_bar: bool, fw_logo: bool) -> Option<JoinHandle<()
     }
     let keys = open_keys(&found);
     let lamps = open_lamps(&found);
-    let mut have = Have { bar: fw_bar, logo: fw_logo };
+    let mut have = Have { bar: fw_bar, logo: fw_logo, slow: fw_bar || fw_logo };
     for l in &lamps {
         have.bar |= l.has().bar;
         have.logo |= l.has().logo;
@@ -504,11 +566,12 @@ fn run(acer: AcerRef, mut keys: Option<Keys>, mut lamps: Vec<Lamps>, mut fw: Fir
         let (view, cells, quit) = {
             let mut w = WANT.lock().unwrap();
             w.changed = false;
+            w.ease(t);
             let cells = keys.as_ref().map(|k| {
                 let f = frame(&w, t);
                 k.cells.map(|i| f[i])
             });
-            (View { scene: w.scene, zones: w.zones, bar: w.bar, logo: w.logo }, cells, w.quit)
+            (View { scene: w.scene, zones: w.zones, bar: w.bar, logo: w.logo, now: w.now }, cells, w.quit)
         };
         let mut failed = None;
         if let (Some(k), Some(c)) = (&keys, cells) {
@@ -523,8 +586,8 @@ fn run(acer: AcerRef, mut keys: Option<Keys>, mut lamps: Vec<Lamps>, mut fw: Fir
         }
         for l in &mut lamps {
             let r = l.show(|p| match p {
-                Part::Bar(x) => extra(&view.bar, &view.scene, &view.zones, t, x),
-                Part::Logo => extra(&view.logo, &view.scene, &view.zones, t, 0.5),
+                Part::Bar(x) => extra(&view.bar, &view.scene, &view.zones, &view.now, t, Some(x)),
+                Part::Logo => extra(&view.logo, &view.scene, &view.zones, &view.now, t, None),
             });
             failed = r.err().or(failed);
         }
@@ -556,7 +619,12 @@ fn run(acer: AcerRef, mut keys: Option<Keys>, mut lamps: Vec<Lamps>, mut fw: Fir
         }
         // moving scenes redraw at 20 a second; anything else waits for a change
         let follows = keys.is_some() || view.bar.mode == 1 || view.logo.mode == 1;
-        let wait = if view.scene.moving() && follows {
+        // the firmware's own bar and logo take two changes a second at most, so with only those
+        // there is no need to draw faster
+        let own = view.bar.mode == 4 || view.logo.mode == 4;
+        let wait = if own && lamps.is_empty() {
+            Duration::from_millis(500)
+        } else if own || view.scene.moving() && follows {
             FRAME
         } else if behind {
             Duration::from_millis(500)
@@ -577,6 +645,7 @@ fn run(acer: AcerRef, mut keys: Option<Keys>, mut lamps: Vec<Lamps>, mut fw: Fir
 
 /// Hands the lights back; waits for the thread to have done it.
 pub fn stop(thread: Option<JoinHandle<()>>) {
+    crate::audio::listen(false);
     if let Some(h) = thread {
         WANT.lock().unwrap().quit = true;
         WAKE.notify_one();
@@ -610,7 +679,7 @@ mod tests {
     }
 
     fn want(scene: Scene) -> Want {
-        Want { scene, keys: [[0; 3]; KEYS], zones: [[200, 0, 0], [0, 200, 0], [0, 0, 200], [100, 100, 100]], painted: vec![(0x01, [1, 2, 3])], bar: LightCfg::default(), logo: LightCfg::default(), changed: false, quit: false }
+        Want { scene, keys: [[0; 3]; KEYS], zones: [[200, 0, 0], [0, 200, 0], [0, 0, 200], [100, 100, 100]], painted: vec![(0x01, [1, 2, 3])], bar: LightCfg::default(), logo: LightCfg::default(), told: Now::START, now: Now::START, now_at: 0.0, changed: false, quit: false }
     }
 
     #[test]
@@ -641,6 +710,6 @@ mod tests {
         assert_eq!(part(10, 16, 15), Part::Bar(1.0));
         assert_eq!(part(7, 33, 17), Part::Bar(1.0));
         assert_eq!(part(7, 33, 18), Part::Logo);
-        assert_eq!(extra(&LightCfg::default(), &Scene::Zones { brightness: 100, sharp: true }, &[[9; 3]; 4], 0.0, 0.0), None);
+        assert_eq!(extra(&LightCfg::default(), &Scene::Zones { brightness: 100, sharp: true }, &[[9; 3]; 4], &Now::START, 0.0, Some(0.0)), None);
     }
 }

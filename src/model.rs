@@ -105,6 +105,9 @@ pub fn init(acer: Option<&Acer>) -> &'static Machine {
             m.features = Features { modes: vec![Profile::Eco, Profile::Quiet, Profile::Balanced, Profile::Performance, Profile::Turbo], old_turbo: false, gpu_mode: true, usb_charging: true, boot_sound: true, logo: true, bar: true };
             m.profiles = true;
             crate::lights::pretend();
+            if std::env::args().any(|a| a == "--demo") {
+                m.name = "Predator demo".into();
+            }
         }
         m
     });

@@ -187,7 +187,7 @@
   #addRecent .appicon { width: 20px; height: 20px; margin-right: 6px; }
   .rules .name.on { color: var(--glacier); }
   .rules .x { width: 32px; height: 32px; border-radius: 16px; border: 1px solid var(--wire); color: var(--haze); font-size: 18px; line-height: 1; }
-  .rules .picks { grid-column: span 2; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .rules .picks { grid-column: span 2; display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 6px; }
   .rules label { font-size: 11.5px; color: var(--haze); display: grid; gap: 3px; }
   select { appearance: none; -webkit-appearance: none; width: 100%; height: 36px; padding: 0 20px 0 8px; border-radius: 10px; border: 1px solid var(--wire);
            background: #0a1120 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238391ae' fill='none' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 7px center / 9px; font-size: 12.5px; }
@@ -380,7 +380,14 @@
       <div id="curveBox" hidden>
         <div class="seg small" role="group" aria-label="Which fan's curve" id="curveFan" style="margin-top:14px"></div>
         <div class="curve"><svg viewBox="0 0 330 200" id="curveSvg" aria-label="Fan curve: drag the points"></svg></div>
-        <p class="note">Drag a point up or down. Fans speed up at once and slow down gently.</p>
+        <p class="note" id="curveNote">Drag a point up or down. Fans speed up at once and slow down gently.</p>
+      </div>
+      <div class="group" id="learnBox" hidden>
+        <div class="row"><div><p>Learn the curve</p><p id="learnNote"></p></div><button class="toggle" role="switch" id="learnOn" aria-label="Learn the curve"></button></div>
+        <div id="learnMore">
+          <div class="row"><div><p>Stay under</p></div><div class="stepper" style="flex:none"><button id="ltDown" aria-label="Lower">−</button><b id="ltv">--</b><button id="ltUp" aria-label="Higher">+</button></div></div>
+          <div class="btns"><button class="btn" id="learnAgain">Start again</button><button class="btn" id="learnKeep">Keep as mine</button></div>
+        </div>
       </div>
       <div class="group">
         <div class="row"><div><p>Safety guard</p><p>In Custom and Curve, fans go to full at 90° and back below 75°</p></div><button class="toggle" role="switch" data-flag="fan_guard" aria-label="Safety guard"></button></div>
@@ -427,6 +434,8 @@
       <div class="effects" id="fxHw"></div>
       <h2 id="swHead">Drawn by Pulse</h2>
       <div class="effects" id="fxSw"></div>
+      <h2 id="keyHead">Made for single keys</h2>
+      <div class="effects" id="fxKey"></div>
       <div class="fader"><label for="br">Brightness <b id="brv">--</b></label><input id="br" type="range" min="0" max="100" step="5"></div>
 
       <div id="speedBox">
@@ -445,6 +454,7 @@
         <div style="margin-top:12px" id="allZonesBox"><button class="btn" id="allZones">Use on all zones</button></div>
       </div>
       <p class="note" id="fxNote"></p>
+      <div class="effects" id="mineBox" style="margin-top:12px"></div>
 
       <div id="audioBox">
         <h2>Style</h2>
@@ -507,15 +517,31 @@
       <h2>Presets <small>Save a look, use it in one tap</small></h2>
       <ul class="list presets" id="presets"></ul>
       <form class="typed" id="presetForm"><input id="presetName" placeholder="Name, e.g. Night" maxlength="40" autocomplete="off" aria-label="Preset name"><button class="btn" type="submit">Save current</button></form>
+      <div id="nightBox">
+        <h2>Night lighting</h2>
+        <div class="group">
+          <div class="row"><div><p>Calmer lights at night</p><p id="nightNote"></p></div><button class="toggle" role="switch" id="nightOn" aria-label="Night lighting"></button></div>
+          <div id="nightMore">
+            <div class="row"><div><p>From</p></div><div class="stepper" style="flex:none"><button id="nfDown" aria-label="Earlier">−</button><b id="nfv">--</b><button id="nfUp" aria-label="Later">+</button></div></div>
+            <div class="row"><div><p>Until</p></div><div class="stepper" style="flex:none"><button id="ntDown" aria-label="Earlier">−</button><b id="ntv">--</b><button id="ntUp" aria-label="Later">+</button></div></div>
+            <div class="picks" style="margin:10px 0"><label>Lighting<select id="nightLook"></select></label></div>
+            <div class="fader"><label for="nm">No brighter than <b id="nmv">--</b></label><input id="nm" type="range" min="0" max="100" step="5"></div>
+          </div>
+        </div>
+      </div>
       <div id="barBox" hidden>
         <h2>Light bar</h2>
         <div class="seg small" id="barSeg" role="group" aria-label="Light bar"></div>
+        <div class="effects" id="barFx" style="margin-top:12px"></div>
+        <div class="fader" id="barSpeed"><label for="barSp">Speed <b id="barSpV">--</b></label><input id="barSp" type="range" min="1" max="9" step="1"></div>
         <div class="swatches" id="barSw" style="margin-top:12px"></div>
         <div class="fader" id="barFader"><label for="barBr">Brightness <b id="barBrV">--</b></label><input id="barBr" type="range" min="5" max="100" step="5"></div>
       </div>
       <div id="logoBox" hidden>
         <h2>Lid logo</h2>
         <div class="seg small" id="logoSeg" role="group" aria-label="Lid logo"></div>
+        <div class="effects" id="logoFx" style="margin-top:12px"></div>
+        <div class="fader" id="logoSpeed"><label for="logoSp">Speed <b id="logoSpV">--</b></label><input id="logoSp" type="range" min="1" max="9" step="1"></div>
         <div class="swatches" id="logoSw" style="margin-top:12px"></div>
         <div class="fader" id="logoFader"><label for="logoBr">Brightness <b id="logoBrV">--</b></label><input id="logoBr" type="range" min="5" max="100" step="5"></div>
       </div>
@@ -542,6 +568,8 @@
       <h2>Game profiles</h2>
       <p class="note" style="margin-top:-4px">While one of these apps is in front, Pulse switches to its settings.</p>
       <ul class="list rules" id="rules"></ul>
+      <div class="row" id="gkRow"><div><p>Light up the game's keys</p><p>WASD and more stand out and the rest dims</p></div><button class="toggle" role="switch" data-flag="game_keys" aria-label="Light up the game's keys"></button></div>
+      <div class="swatches" id="gkSw" style="margin:0 0 12px"></div>
       <div class="add" id="addRecent"></div>
       <form class="typed" id="addForm"><input id="addExe" placeholder="game.exe" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="App file name"><button class="btn" type="submit">Add</button></form>
 
@@ -657,7 +685,15 @@ const FAN_NOTE = [
   "Each fan follows the curve you draw below.",
 ];
 const FX_NAME = ["Static", "Breathing", "Neon", "Wave", "Shifting", "Zoom", "Screen glow", "Thermal", "Audio", "Album art",
-  "App colours", "Load meter", "Battery", "Aurora", "Fire", "Airflow", "Power mode", "Daylight", "Typing"];
+  "App colours", "Load meter", "Battery", "Aurora", "Fire", "Airflow", "Power mode", "Daylight", "Typing",
+  "Code rain", "Fireworks", "Lava lamp", "Starlight", "Snake", "Vortex", "My effects"];
+const PER_KEY = 19, MINE = 25;  // 19 to 24: only on per-key keyboards; 25: the person's own
+const perKey = n => n >= PER_KEY && n < MINE;
+const GAME_KEYS = [[-1, "Off"], [0, "By the game"], [1, "Shooter"], [2, "MOBA"], [3, "Racing"], [4, "Adventure"]];
+const clock = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+// the light bar's and logo's own effects
+const LIGHT_FX = ["Breathing", "Heartbeat", "Rainbow", "Scanner", "Comet", "Ripple", "Fire", "Aurora", "Temperature", "Load", "Battery", "Power mode", "Music", "Beat"];
+const LIGHT_MODES = [0, 1, 2, 4, 3];  // the order of the buttons
 const FX_NOTE = {
   2: "This effect runs through every colour by itself, so there's no colour to pick.",
   3: "This effect runs through every colour by itself, so there's no colour to pick.",
@@ -672,13 +708,22 @@ const FX_NOTE = {
   16: "The keys show the power mode: each in its own colour. A new mode sweeps across.",
   17: "Bright cool white at midday, warm amber in the evening, a dim ember glow at night.",
   18: "Each key you press lights its part of the keyboard, and the light spreads to the next zones in new colours, like a chain reaction. Pulse only notes which quarter of the keyboard was pressed, never which key.",
+  19: "Drops of light fall down the keys, each column at its own pace.",
+  20: "Rockets climb from the bottom row and burst.",
+  21: "Slow blobs of light drift, meet and part, in the colours you choose.",
+  22: "Single keys flare up like stars and fade.",
+  23: "A snake hunts for its food across the keys, and grows until it starts again.",
+  24: "Every colour, winding into the middle of the keyboard.",
+  25: "Effects you made or got from someone. Make, change and share them in Pulse on the laptop.",
 };
 const RAINBOW = ["#ff2858", "#ffd23c", "#3cff8c", "#3c8cff"];
 const FX_COLS = { 2: ["#ff3cd2", "#8f45ff", "#3c8cff", "#ff3cd2"], 3: ["#ff2858", "#ffd23c", "#3cff8c", "#3c8cff"], 6: ["#ff3d6e", "#ffb02e", "#2ec5ff", "#8f45ff"],
   7: ["#008cff", "#00ff78", "#ffaf00", "#ff3700"], 8: ["#ff2858", "#ff9620", "#28c8ff", "#9646ff"], 9: ["#ff2870", "#00aaff", "#8c3cff", "#00dcc8"],
   10: ["#3fd0ff", "#8f45ff", "#ff3bc4", "#ffb02e"], 11: ["#3fd0ff", "#5ff0b8", "#ffc24b", "#1a2236"], 12: ["#2bd94b", "#2bd94b", "#2bd94b", "#14301c"],
   13: ["#00ff8c", "#00a0ff", "#7a30ff", "#00ff8c"], 14: ["#c81e00", "#ff7a00", "#ffaa1e", "#ff4600"], 15: ["#3fd0ff", "#1d5a78", "#0d1a2c", "#0d1a2c"],
-  16: ["#3fd0ff", "#3fd0ff", "#3fd0ff", "#3fd0ff"], 17: ["#ffd9a0", "#ffd9a0", "#ffd9a0", "#ffd9a0"], 18: ["#ff2858", "#ffd23c", "#3cff8c", "#3c8cff"] };
+  16: ["#3fd0ff", "#3fd0ff", "#3fd0ff", "#3fd0ff"], 17: ["#ffd9a0", "#ffd9a0", "#ffd9a0", "#ffd9a0"], 18: ["#ff2858", "#ffd23c", "#3cff8c", "#3c8cff"],
+  19: ["#00ff5a", "#0a5a28", "#b4ffd0", "#0a3c1c"], 20: ["#ffd23c", "#ff3bc4", "#3c8cff", "#ffffff"], 21: ["#ffd23c", "#ff4646", "#ff4646", "#5a1e96"],
+  22: ["#1c2944", "#e4ebf8", "#3fd0ff", "#1c2944"], 23: ["#ffffff", "#2bd94b", "#19d3c5", "#ff3d1e"], 24: ["#ff2858", "#ffd23c", "#3cff8c", "#3c8cff"], 25: ["#ff1f3d", "#8f45ff", "#00c8ff", "#ff1f3d"] };
 const KIND_COL = { hot: "#ff2d6f", battery: "#ffc24b", session: "#3fd0ff", dust: "#ff6a3d", week: "#5ff0b8", boost: "#8b9dff" };
 const AUDIO_NOTE = [
   "Bass on the left, treble on the right. Beats flash the keys brighter.",
@@ -801,8 +846,14 @@ function build() {
   seg("usbSeg", ["Off", "To 30%", "To 20%", "To 10%"], i => send({ usb: USB[i] }, { usb: USB[i] }));
   $("bootSound").onclick = () => { const on = $("bootSound").getAttribute("aria-checked") !== "true"; send({ boot_sound: on }, { boot_sound: on ? 1 : 0 }); };
   for (const k of ["bar", "logo"]) {
-    seg(k + "Seg", ["Leave as is", "Like keys", "Own colour", "Off"], i => send({ [k]: { mode: i } }, { [k + "_mode"]: i }));
-    $(k + "Sw").onclick = e => { const b = e.target.closest("button"); if (b) send({ [k]: { mode: 2, color: b.dataset.c } }, { [k + "_mode"]: 2, [k + "_color"]: b.dataset.c }); };
+    seg(k + "Seg", ["As is", "Like keys", "Colour", "Effect", "Off"], i => send({ [k]: { mode: LIGHT_MODES[i] } }, { [k + "_mode"]: LIGHT_MODES[i] }));
+    $(k + "Sw").onclick = e => { const b = e.target.closest("button"); if (!b) return;
+      const mode = val(k + "_mode", S.laptop[k].mode) === 4 ? 4 : 2;
+      send({ [k]: { mode, color: b.dataset.c } }, { [k + "_mode"]: mode, [k + "_color"]: b.dataset.c }); };
+    // the logo is one light, so the effects that travel along the bar aren't for it
+    $(k + "Fx").innerHTML = LIGHT_FX.map((n, i) => k === "logo" && i >= 3 && i <= 5 ? "" : `<button class="fx plain" data-n="${i}" aria-pressed="false"><span>${n}</span></button>`).join("");
+    $(k + "Fx").onclick = e => { const b = e.target.closest("button"); if (b) send({ [k]: { effect: +b.dataset.n } }, { [k + "_fx"]: +b.dataset.n }); };
+    fader(k + "Sp", k + "SpV", "", v => send({ [k]: { speed: v } }, { [k + "_sp"]: v }), 1, 9);
     fader(k + "Br", k + "BrV", "%", v => send({ [k]: { brightness: v } }, { [k + "_br"]: v }), 5, 100);
   }
 
@@ -813,7 +864,25 @@ function build() {
 
   const fxBtn = n => `<button class="fx" data-n="${n}" aria-pressed="false"><span class="keys"><i></i><i></i><i></i><i></i></span><span>${FX_NAME[n]}</span></button>`;
   $("fxHw").innerHTML = [0, 1, 2, 3, 4, 5].map(fxBtn).join("");
-  $("fxSw").innerHTML = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18].map(fxBtn).join("");
+  $("fxSw").innerHTML = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 25].map(fxBtn).join("");
+  $("fxKey").innerHTML = [19, 20, 21, 22, 23, 24].map(fxBtn).join("");
+  $("mineBox").onclick = e => { const b = e.target.closest("button"); if (b) send({ my_fx: b.dataset.n }); };
+  // night lighting
+  const night = (k, v) => send({ night: { [k]: v } }, { ["n_" + k]: v });
+  $("nightOn").onclick = () => night("on", $("nightOn").getAttribute("aria-checked") !== "true");
+  const nstep = (k, d) => () => night(k, (val("n_" + k, S.own.night[k]) + d + 1440) % 1440);
+  $("nfDown").onclick = nstep("from", -30); $("nfUp").onclick = nstep("from", 30);
+  $("ntDown").onclick = nstep("to", -30); $("ntUp").onclick = nstep("to", 30);
+  $("nightLook").onchange = e => night("look", e.target.value);
+  fader("nm", "nmv", "%", v => night("max", v));
+  // a game's keys
+  $("gkSw").onclick = e => { const b = e.target.closest("button"); if (b) send({ game_color: b.dataset.c }, { game_color: b.dataset.c }); };
+  // the curve that learns
+  $("learnOn").onclick = () => { const on = $("learnOn").getAttribute("aria-checked") !== "true"; send({ learn: on }, { learn: on }); };
+  const lt = d => () => { const t = Math.max(65, Math.min(85, val("learn_target", S.fan.target) + d)); send({ learn_target: t }, { learn_target: t }); };
+  $("ltDown").onclick = lt(-5); $("ltUp").onclick = lt(5);
+  $("learnAgain").onclick = () => send({ learn_again: true });
+  $("learnKeep").onclick = () => send({ learn_keep: true }, { learn: false });
   seg("meterSrc", ["CPU", "GPU", "Busier chip"], i => send({ glow: { meter_src: i } }, { g_meter_src: i }));
   seg("auroraPal", ["Northern", "Sunset", "Ocean", "Synthwave"], i => send({ glow: { aurora_palette: i } }, { g_aurora_palette: i }));
   seg("typingStyle", ["Rainbow", "One colour"], i => send({ glow: { typing_style: i } }, { g_typing_style: i }));
@@ -862,7 +931,7 @@ function build() {
   });
   $("cancelShut").onclick = () => { send({ power: "cancel_shutdown" }); $("cancelBox").hidden = true; $("powerNote").textContent = "Shut down cancelled."; };
 
-  for (const id of ["fxHw", "fxSw"]) $(id).onclick = e => { const b = e.target.closest("button"); if (b) send({ effect: +b.dataset.n }, { effect: +b.dataset.n }); };
+  for (const id of ["fxHw", "fxSw", "fxKey"]) $(id).onclick = e => { const b = e.target.closest("button"); if (b) send({ effect: +b.dataset.n }, { effect: +b.dataset.n }); };
   fader("br", "brv", "%", v => send({ brightness: v }, { brightness: v }));
   fader("sp", "spv", "", v => send({ speed: v }, { speed: v }), 1, 9);
   seg("dirSeg", ["Leftward", "Rightward"], i => send({ direction: i + 1 }, { direction: i + 1 }));
@@ -950,7 +1019,7 @@ function build() {
   const toY = ev => { const r = svg.getBoundingClientRect(); return (ev.clientY - r.top) / r.height * 200; };
   const toX = ev => { const r = svg.getBoundingClientRect(); return (ev.clientX - r.left) / r.width * 330; };
   svg.addEventListener("pointerdown", ev => {
-    if (!S) return;
+    if (!S || val("learn", S.fan.learn)) return;  // a learned curve isn't moved by hand
     const pts = curvePts(), x = toX(ev);
     let best = 0; pts.forEach((p, i) => { if (Math.abs(CX(S.fan.curve_t[i]) - x) < Math.abs(CX(S.fan.curve_t[best]) - x)) best = i; });
     dragging = { i: best, pts: pts.slice() };
@@ -1094,9 +1163,14 @@ function renderCooling() {
   const fm = val("fan", S.fan.mode);
   pressSeg("fanModes", fm);
   $("custom").hidden = fm !== 2; $("curveBox").hidden = fm !== 3;
-  $("fanNote").textContent = S.guard ? "The CPU or GPU reached 90°, so the fans are on full until both cool below 75°." : FAN_NOTE[fm];
+  $("fanNote").textContent = S.guard ? "The CPU or GPU reached 90°, so the fans are on full until both cool below 75°." : fm === 3 && val("learn", S.fan.learn) ? "Each fan follows the curve Pulse is learning." : FAN_NOTE[fm];
   $("fanNow").textContent = `${S.cpu.rpm} and ${S.gpu.rpm} rpm`;
   setFader("fc", "fcv", "%", val("fan_cpu", S.fan.cpu)); setFader("fg", "fgv", "%", val("fan_gpu", S.fan.gpu));
+  const learn = val("learn", S.fan.learn), target = val("learn_target", S.fan.target);
+  $("learnBox").hidden = fm !== 3; $("learnMore").hidden = !learn;
+  setToggle($("learnOn"), learn); $("ltv").textContent = deg(target);
+  $("learnNote").textContent = learn ? `Finding the quietest curve that keeps both chips under ${deg(target)}` : "Pulse finds the quietest curve that stays under a temperature you choose";
+  $("curveNote").hidden = learn;
   if (fm === 3) { pressSeg("curveFan", curveFan); if (!dragging) drawCurve(); }
   const H = S.health, hb = $("health");
   const [col, title, body] = {
@@ -1125,8 +1199,9 @@ function renderLighting() {
   $("p-lighting").classList.toggle("kb-one", kb === 1);
   $("p-lighting").classList.toggle("kb-none", kb === 2);
   $("kbNone").textContent = kb === 2 ? `This ${S.name} doesn't let Pulse control its keyboard light. Use its Fn shortcut for the backlight.` : "";
+  $("keyHead").hidden = $("fxKey").hidden = !S.key_lights;
   // effect previews
-  document.querySelectorAll(".fx").forEach(b => {
+  document.querySelectorAll(".fx:not(.plain)").forEach(b => {
     const n = +b.dataset.n; b.setAttribute("aria-pressed", String(n === fx));
     let cols;
     if (n === 0) cols = [0, 1, 2, 3].map(z => val("zon" + z, L.zone_on[z]) ? zoneColor(z) : "#1c2944");
@@ -1137,14 +1212,14 @@ function renderLighting() {
     [...b.querySelectorAll(".keys i")].forEach((k, z) => k.style.background = cols[z]);
   });
   setFader("br", "brv", "%", val("brightness", L.brightness));
-  $("speedBox").hidden = !((fx >= 1 && fx <= 5) || [13, 14, 15, 18].includes(fx));
+  $("speedBox").hidden = !((fx >= 1 && fx <= 5) || ([13, 14, 15, 18].includes(fx) || perKey(fx)));
   setFader("sp", "spv", "", val("speed", L.speed), 1, 9);
   $("dirSeg").hidden = !(fx >= 3 && fx <= 5); pressSeg("dirSeg", val("direction", L.direction) - 1);
   $("zoneBox").hidden = fx !== 0; $("allZonesBox").hidden = fx !== 0;
   const typingStyle = val("g_typing_style", L.glow.typing_style);
-  $("colorBox").hidden = !([0, 1, 4, 5, 15].includes(fx) || (fx === 18 && typingStyle === 1));
+  $("colorBox").hidden = !([0, 1, 4, 5, 15, 19, 22].includes(fx) || (fx === 18 && typingStyle === 1));
   $("meterBox").hidden = fx !== 11; pressSeg("meterSrc", val("g_meter_src", L.glow.meter_src));
-  $("auroraBox").hidden = fx !== 13; pressSeg("auroraPal", val("g_aurora_palette", L.glow.aurora_palette));
+  $("auroraBox").hidden = fx !== 13 && fx !== 21; pressSeg("auroraPal", val("g_aurora_palette", L.glow.aurora_palette));
   $("fireBox").hidden = fx !== 14;
   $("typingBox").hidden = fx !== 18; pressSeg("typingStyle", typingStyle);
   $("fxNote").textContent = FX_NOTE[fx] || ""; $("fxNote").hidden = !FX_NOTE[fx];
@@ -1194,6 +1269,23 @@ function renderLighting() {
     $("recent").innerHTML = L.recent.length ? "Recent" + L.recent.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Colour ${c}"></button>`).join("") : "Colours you mix will be kept here.";
   }
   $("recent").onclick = e => { const b = e.target.closest("button"); if (b) pick(b.dataset.c); };
+
+  // the person's own effects
+  $("mineBox").hidden = fx !== MINE;
+  if (changed("mine", S.own.fx)) {
+    $("mineBox").innerHTML = S.own.fx.map(f => `<button class="fx plain" data-n="${esc(f.name)}" aria-pressed="${f.on}"><span class="keys">${[0, 1, 2, 3].map(i => `<i style="background:${f.colors[i % f.colors.length]}"></i>`).join("")}</span><span>${esc(f.name)}</span></button>`).join("");
+  }
+  // night lighting
+  const N = S.own.night, on = val("n_on", N.on);
+  $("nightBox").hidden = kb === 2;
+  setToggle($("nightOn"), on); $("nightMore").hidden = !on;
+  $("nfv").textContent = clock(val("n_from", N.from)); $("ntv").textContent = clock(val("n_to", N.to));
+  $("nightNote").textContent = !on ? "Your usual lights by day" : N.now === 1 ? "On now. Change the lighting and yours stays until the next evening" : N.now === 2 ? "Set aside for tonight, as you changed the lighting" : `Starts at ${clock(val("n_from", N.from))}`;
+  if (changed("nightLook", [L.presets.map(p => p.name)])) {
+    $("nightLook").innerHTML = `<option value="">The same, dimmer</option><option value="*warm">Warm glow</option>` + L.presets.map(p => `<option value="${esc(p.name)}">${esc(p.name)}</option>`).join("");
+  }
+  if (document.activeElement !== $("nightLook")) $("nightLook").value = val("n_look", N.look);
+  setFader("nm", "nmv", "%", val("n_max", N.max));
 
   // presets
   if (changed("presets", L.presets)) {
@@ -1269,14 +1361,19 @@ const SEL_F = [[-1, "Keep"], [0, "Auto"], [1, "Max"], [2, "Custom"], [3, "Curve"
 const SEL_E = [[-1, "Keep"], ...FX_NAME.map((n, i) => [i, n])];  // presets follow as "p:name"
 const opts = (list, v) => list.map(([k, n]) => `<option value="${k}"${k === v ? " selected" : ""}>${n}</option>`).join("");
 function renderAutomate() {
-  if (changed("rules", [S.rules, S.rule, S.light.presets.map(p => p.name), S.app_names])) {
+  const gk = val("game_keys", S.game_keys), zoned = S.kb === 0 || S.kb === 3;
+  $("gkRow").hidden = !zoned || !S.rules.length; $("gkSw").hidden = !gk || $("gkRow").hidden;
+  if (changed("gkSw", S.swatches)) $("gkSw").innerHTML = S.swatches.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Colour ${c}"></button>`).join("");
+  [...$("gkSw").children].forEach(b => b.setAttribute("aria-pressed", String(b.dataset.c === val("game_color", S.own.game_color))));
+  if (changed("rules", [gk, zoned, S.rules, S.rule, S.light.presets.map(p => p.name), S.app_names])) {
     $("rules").innerHTML = S.rules.length ? S.rules.map((r, i) => `<li>
       <span class="name${S.rule === r.exe ? " on" : ""}">${appIcon(r.exe)}${esc(pretty(r.exe))}${S.rule === r.exe ? ", on now" : ""}</span>
       <button class="x" data-i="${i}" aria-label="Remove ${esc(r.exe)}">×</button>
       <div class="picks">
         <label>Power<select data-i="${i}" data-f="profile">${opts(selP(), r.profile)}</select></label>
         <label>Fans<select data-i="${i}" data-f="fan">${opts(SEL_F, r.fan)}</select></label>
-        <label>Lighting<select data-i="${i}" data-f="effect">${opts(SEL_E, r.preset ? -2 : r.effect)}${S.light.presets.map(p => `<option value="p:${esc(p.name)}"${r.preset === p.name ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+        <label>Lighting<select data-i="${i}" data-f="effect">${opts(SEL_E.filter(e => S.key_lights || !perKey(e[0]) || e[0] === r.effect), r.preset ? -2 : r.effect)}${S.light.presets.map(p => `<option value="p:${esc(p.name)}"${r.preset === p.name ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+        ${gk && zoned ? `<label>Game keys<select data-i="${i}" data-f="keys">${opts(GAME_KEYS, r.keys)}</select></label>` : ""}
       </div></li>`).join("")
       : `<li class="empty">No game profiles yet. Open a game on the laptop and it shows up below.</li>`;
     loadIcons($("rules"));
@@ -1341,11 +1438,15 @@ function renderLaptop() {
     $(k + "Box").hidden = !l;
     if (!l) continue;
     const mode = val(k + "_mode", l.mode), color = val(k + "_color", l.color);
-    pressSeg(k + "Seg", mode);
+    pressSeg(k + "Seg", LIGHT_MODES.indexOf(mode));
+    const lfx = val(k + "_fx", l.effect);
+    $(k + "Fx").hidden = mode !== 4; $(k + "Speed").hidden = mode !== 4 || lfx >= 12;
+    [...$(k + "Fx").children].forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.n === lfx)));
+    setFader(k + "Sp", k + "SpV", "", val(k + "_sp", l.speed), 1, 9);
     if (changed(k + "Sw", S.swatches)) $(k + "Sw").innerHTML = S.swatches.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Colour ${c}"></button>`).join("");
     [...$(k + "Sw").children].forEach(b => b.setAttribute("aria-pressed", String(b.dataset.c === color)));
-    $(k + "Sw").hidden = mode !== 2;
-    $(k + "Fader").hidden = mode !== 1 && mode !== 2;
+    $(k + "Sw").hidden = mode !== 2 && !(mode === 4 && [0, 1, 3, 4, 5, 13].includes(lfx));
+    $(k + "Fader").hidden = ![1, 2, 4].includes(mode);
     setFader(k + "Br", k + "BrV", "%", val(k + "_br", l.brightness), 5, 100);
   }
 }

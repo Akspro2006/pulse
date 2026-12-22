@@ -48,6 +48,11 @@ Closing the window leaves Pulse in the tray and frees everything the window used
 | **Custom** | You set the CPU and GPU fan, 0 to 100 % |
 | **Curve** | Each fan follows a curve you draw: five points of temperature against speed, dragged with the mouse (or a finger on the phone). Fans speed up at once and slow down gently |
 
+- **Learn the curve** (Curve): choose a temperature from 65° to 85°, and Pulse finds the quietest curve that keeps both chips under it.
+  - It watches how warm each chip runs. Steady and cool for a while: the curve comes down a little at that temperature. Too warm: it goes up. That takes a few hours of normal use, and goes on slowly after.
+  - Over the target the fans speed up at once, before anything is learned. The curve never falls below a floor that rises with the temperature, and is always 100 % at 90°.
+  - Your own curve is kept apart. **Keep as mine** turns the learned one into yours, to change by hand; **Start again** forgets what was learned.
+  - A laptop at full load can be hotter than the target even with the fans at full speed. Then they simply run at full speed.
 - **Safety guard** (Custom and Curve): if the CPU or GPU reaches 90°, both fans go to full until it's back below 75°.
 - Live CPU and GPU fan speed in rpm, and the case temperature.
 - The mode and speeds are read back from the laptop at start, and re-applied after sleep.
@@ -102,6 +107,14 @@ Each effect is drawn in two ways: as four zones on most laptops (described in th
 | **Daylight** | Follows the clock: bright cool white at midday, warm amber in the evening, a dim ember glow at night | |
 | **Typing** | Each key press lights its part of the keyboard and spreads to the next zones in new colours, like a chain reaction. Pulse only notes which quarter of the keyboard was pressed, never which key, and keeps nothing | Rainbow or one colour; speed |
 
+#### Effects you make
+**My effects**, in the same list, holds effects of your own; four are there to start from.
+
+- **Make an effect**: one to four colours, a shape (Flow, Breathe, Chase, Rings, Twinkle, Blocks), a direction, the size, the speed, and soft or hard edges. The keyboard in the sheet shows it as you change it, in four zones or key by key like your own keyboard.
+- **Share** saves an effect as a small `.pulsefx` file to send to someone, and **Open a file** adds one you got. The file holds only the effect's name, colours and numbers. Pulse checks every value, so a damaged or odd file can't do harm.
+- Presets keep the effect they were saved with. The phone can choose between your effects.
+- On Linux the file window comes from `zenity` or `kdialog`, whichever is installed.
+
 #### On per-key keyboards
 Pulse works out a colour for every single key, 20 times a second:
 
@@ -114,6 +127,17 @@ Pulse works out a colour for every single key, 20 times a second:
 - **Daylight**: a soft sun crosses the keys from morning to evening, and a few keys glimmer at night.
 - **Thermal**, **Album art** and **App colours**: smooth colour from key to key, with a slight slant.
 
+Six more effects are only offered there, under **Single keys**:
+
+| Effect | What it does | Options |
+|---|---|---|
+| **Code rain** | Drops of light fall down the keys, each column at its own pace | Colour, speed |
+| **Fireworks** | Rockets climb from the bottom row and burst | Speed |
+| **Lava lamp** | Slow blobs drift, meet and part | Aurora's palettes; speed |
+| **Starlight** | Single keys flare up like stars and fade | Colour, speed |
+| **Snake** | A snake hunts for its food by itself, and grows until it starts again | Speed |
+| **Vortex** | Every colour, winding into the middle | Speed |
+
 The window's keyboard shows the same colours, key by key. None of this has been seen on a real per-key laptop yet.
 
 ![Screen glow](pulse-glow.png)
@@ -122,7 +146,16 @@ The window's keyboard shows the same colours, key by key. None of this has been 
 Small signals on top of the lighting (the **Layers** button on the Lighting tab). They show over Static and every effect Pulse draws; the keyboard's own effects run without them.
 - **Microphone muted**: the right of the keyboard glows red while the default microphone is muted (on by default). On per-key keyboards only the eight keys at the top right.
 - **Caps Lock**: the left of the keyboard turns white while Caps Lock is on. On per-key keyboards only the Caps Lock key.
+- **Game keys** (off by default): while a game profile is on, the keys that game is played with light up in a colour you choose and the rest dims.
+  - Kinds: Shooter (WASD, R, G, E, Q, Space, Shift, Ctrl, 1 to 5), MOBA (QWER, D, F, B, Space, Tab, 1 to 6), Racing (WASD, arrows, Space, Shift, C) and Adventure (WASD, E, F, Space, Shift, Tab, M, I).
+  - **Auto** goes by the game's name or the folder it's installed in, and leaves other apps alone. The Automate tab sets the kind for each game.
+  - Pulse can't read the keys you set inside a game; these are the usual ones. On four zones it lights the quarters where the main keys are.
 - **Battery low**: two amber pulses at 20 % and three at 10 % on battery, with any effect (on by default).
+
+### Night lighting
+The **Night** button on the Lighting tab. Between two times you choose (21:00 to 07:00 to begin with), the keyboard, light bar and logo get no brighter than a limit. The lighting stays the same, or becomes a warm glow or one of your presets. By day your usual lighting is back.
+
+If you change the lighting by hand at night, yours stays until the next evening. A game profile's effect counts over it, at the night's brightness; a preset in a game profile brings its own.
 
 ### Also
 - **Fn + keyboard light keys** (Fn+F9 / F10 on the AN515-58) move Pulse's brightness too, in steps of 20 %, so the app always shows what the keyboard does. If your laptop's keys aren't recognised, teach Pulse the two keys in Settings > Laptop options.
@@ -132,7 +165,11 @@ Small signals on top of the lighting (the **Layers** button on the Lighting tab)
 - **Backlight timeout**: the keyboard light goes off after 30 seconds without input and comes back with any key or mouse move.
 - **One-colour keyboards** (white, red or blue) get Static and Breathing with brightness, and the drawn keyboard lights in that colour. 
 - **Per-key keyboards** (Predator Helios 16 / 18, Triton 17 X): every effect runs smoothly across the keys, and with Static you can **paint single keys**: pick a colour and click or drag over the keyboard picture; a click on a key that has the colour clears it. Presets keep painted keys.
-- **Light bar and lid logo** (Predators that have them): leave each as it is, let it follow the keyboard, give it its own colour and brightness, or switch it off.
+- **Light bar and lid logo** (Predators that have them): leave each as it is, let it follow the keyboard, give it its own colour, an effect of its own, or switch it off. The sheet shows a laptop with both lights as they shine at that moment; click either to choose it. The front edge of the window's laptop shows the bar too.
+  - Effects for both: Breathing, Heartbeat, Rainbow, Fire, Aurora, Temperature, Load, Battery, Power mode, Music and Beat. The bar also has Scanner, Comet and Ripple, which travel along it. Speed, brightness and, where it makes sense, colour.
+  - **Music** and **Beat** follow the sound playing, whatever the keyboard shows: Music has the bass in the middle and the treble at the ends, Beat flashes in your colour. Pulse listens only while one of them is on, and keeps nothing.
+  - A bar or logo that sits behind the laptop's firmware (PH16-71) changes twice a second at most, so calm effects look best there.
+- **Predator demo** (Settings): opens a second Pulse window that shows every light and mode a Predator can have, with made-up readings. It touches no hardware and saves nothing. The same from a terminal: `pulse --demo`.
 
 ## History and insights
 

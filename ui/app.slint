@@ -14,7 +14,10 @@ export struct Rule {
     fan: int,
     effect: int,
     preset: string,
+    keys: int,
 }
+
+export struct MyFx { name: string, on: bool, colors: [color] }
 
 export struct AppItem {
     exe: string,
@@ -115,11 +118,17 @@ export global S {
     in property <[float]> curve-gpu: [25, 35, 55, 75, 100];
     callback curve-set(int, int, float);   // fan (0 cpu, 1 gpu), point, percent
     callback curve-done();
+    // a curve that learns: the quietest that stays under a temperature
+    in-out property <bool> learn-on;
+    in-out property <int> learn-target: 75;
+    callback learn-changed(bool, int);
+    callback learn-again();
+    callback learn-keep();
     // automation
     in property <[Rule]> rules;
     in property <[AppItem]> recent-apps;
     in property <string> active-rule;
-    callback rule-cycle(int, int);         // rule, field (0 power, 1 fans, 2 lights)
+    callback rule-cycle(int, int);         // rule, field (0 power, 1 fans, 2 lights, 3 game keys)
     callback rule-remove(int);
     callback rule-add(string);
     in-out property <bool> alert-on: true;
@@ -171,7 +180,47 @@ export global S {
     out property <int> color-target: effect == 0 ? (painting && key-lights ? 5 : sel-zone) : -1;
     out property <color> color-now: color-target < 0 ? fx-color : color-target == 5 ? paint-color : zone-colors[sel-zone];
 
-    // ---- light bar and lid logo: 0 left to the laptop, 1 like the keyboard, 2 own colour, 3 off
+    // ---- effects the person made
+    in property <[MyFx]> my-effects;
+    callback fx-use(int);
+    callback fx-delete(int);
+    callback fx-share(int);
+    callback fx-open-file();
+    in-out property <bool> maker-open;
+    in-out property <int> maker-index: -1;     // -1 a new one
+    in-out property <string> maker-name;
+    in-out property <int> maker-shape;         // 0 flow, 1 breathe, 2 chase, 3 waves, 4 twinkle, 5 blocks
+    in-out property <[color]> maker-colors;
+    in-out property <int> maker-direction;     // 0 right, 1 left, 2 up, 3 down, 4 slanted
+    in-out property <float> maker-size: 5;
+    in-out property <float> maker-speed: 5;
+    in-out property <bool> maker-soft: true;
+    in property <[color]> maker-keys;          // the preview, in the order of `keys`
+    callback maker-begin(int);
+    callback maker-save();
+    callback maker-drop-color(int);
+
+    // ---- night lighting (times in minutes after midnight)
+    in-out property <bool> night-open;
+    in-out property <bool> night-on;
+    in-out property <int> night-from: 1260;
+    in-out property <int> night-to: 420;
+    in-out property <string> night-look;       // "" the same but dimmer, "*warm", else a preset
+    in-out property <float> night-max: 30;
+    in property <int> night-now;               // 1 on now, 2 set aside for tonight
+    callback night-changed();
+    public pure function clock(m: int) -> string {
+        return (m < 600 ? "0" : "") + Math.floor(m / 60) + ":" + (Math.mod(m, 60) < 10 ? "0" : "") + Math.mod(m, 60);
+    }
+
+    // ---- a game's keys stand out while its profile is on
+    in-out property <bool> game-keys;
+    in-out property <color> game-color: #ff2828;
+    public pure function keys-name(k: int) -> string {
+        return ["Off", "Auto", "Shooter", "MOBA", "Racing", "Adventure"][k + 1];
+    }
+
+    // ---- light bar and lid logo: 0 left to the laptop, 1 like the keyboard, 2 own colour, 3 off, 4 effect
     in property <bool> has-bar;
     in property <bool> has-logo;
     in-out property <int> bar-mode;
@@ -180,6 +229,19 @@ export global S {
     in-out property <color> logo-color: #00c8ff;
     in-out property <float> bar-brightness: 100;
     in-out property <float> logo-brightness: 100;
+    in-out property <int> bar-fx: 2;
+    in-out property <int> logo-fx: 2;
+    in-out property <float> bar-speed: 5;
+    in-out property <float> logo-speed: 5;
+    in property <bool> lights-slow;           // the firmware takes two changes a second
+    in-out property <int> lights-tab;         // the sheet shows 0 the bar, 1 the logo
+    // what they show now, lamp by lamp
+    in property <[color]> live-bar;
+    in property <color> live-logo;
+    callback open-demo();
+    public pure function light-fx(e: int) -> string {
+        return ["Breathing", "Heartbeat", "Rainbow", "Scanner", "Comet", "Ripple", "Fire", "Aurora", "Temperature", "Load", "Battery", "Power mode", "Music", "Beat"][e];
+    }
     in-out property <bool> lights-open;
     callback lights-changed();
 
@@ -221,7 +283,7 @@ export global S {
 
     // ---- colour picker
     in-out property <bool> picker-open;
-    in-out property <int> picker-target;       // -1 effect colour, 0..3 zone, 5 painted keys, 6 light bar, 7 logo
+    in-out property <int> picker-target;       // -1 effect colour, 0..3 zone, 5 painted keys, 6 light bar, 7 logo, 10.. effect maker
     in-out property <float> ph;
     in-out property <float> ps: 1;
     in-out property <float> pv: 1;
@@ -323,7 +385,8 @@ export global S {
     }
     public pure function effect-name(e: int) -> string {
         return ["Static", "Breathing", "Neon", "Wave", "Shifting", "Zoom", "Screen glow", "Thermal", "Audio", "Album art",
-            "App colours", "Load meter", "Battery", "Aurora", "Fire", "Airflow", "Power mode", "Daylight", "Typing"][e];
+            "App colours", "Load meter", "Battery", "Aurora", "Fire", "Airflow", "Power mode", "Daylight", "Typing",
+            "Code rain", "Fireworks", "Lava lamp", "Starlight", "Snake", "Vortex", "My effects"][e];
     }
     // each power mode has its own colour: calm blue, the Pulse cyan, ember red, magma, leaf green
     public pure function mode-col(p: int) -> color {
@@ -951,7 +1014,12 @@ component XRay inherits Rectangle {
             background: root.mc.transparentize(1 - parent.lvl);
             drop-shadow-blur: 10px; drop-shadow-color: root.mc.transparentize(1 - parent.lvl);
         }
-        if root.drive >= 2 && !S.reduce-motion : Rectangle {
+        // a laptop with a light bar that Pulse runs: what it shows now
+        if S.has-bar && S.bar-mode != 0 : Rectangle {
+            border-radius: 2px; background: #0a1120; clip: true;
+            for c[i] in S.live-bar : Rectangle { x: i * parent.width / S.live-bar.length; width: parent.width / S.live-bar.length + 0.5px; background: c; }
+        }
+        if root.drive >= 2 && !S.reduce-motion && !(S.has-bar && S.bar-mode != 0) : Rectangle {
             x: Math.mod(S.t * (root.drive == 3 ? 2.6 : 1.6), 1) * (parent.width - 30px); width: 30px; border-radius: 2px;
             background: @linear-gradient(90deg, #ffffff00 0%, #ffffffcc 50%, #ffffff00 100%);
         }
@@ -1084,8 +1152,9 @@ component CurveEditor inherits Rectangle {
             width: pa.pressed || pa.has-hover ? 14px : 11px; height: self.width; border-radius: self.width / 2;
             background: S.night; border-width: 2.5px; border-color: root.ink;
         }
-        if pa.pressed : Text { y: -18px; text: "\{Math.round(root.cur[i])}%"; color: S.frost; font-size: 12px; }
+        if pa.pressed && !S.learn-on : Text { y: -18px; text: "\{Math.round(root.cur[i])}%"; color: S.frost; font-size: 12px; }
         pa := TouchArea {
+            enabled: !S.learn-on;
             mouse-cursor: ns-resize;
             moved => {
                 if (self.pressed) {
@@ -1115,8 +1184,18 @@ component CoolingPanel inherits Rectangle {
             : ["The laptop sets fan speed from temperature: quiet at idle, fast under load.",
                "Both fans run at full speed. Loud, but the coolest the laptop can be.",
                "You choose each fan's speed. The safety guard steps in at 90°.",
-               "Each fan follows its own temperature curve. Drag the points to shape it."][S.fan-mode];
+               S.learn-on ? "Pulse is learning the quietest curve that keeps both chips under \{S.deg(S.learn-target)}, a little at a time." : "Each fan follows its own temperature curve. Drag the points to shape it."][S.fan-mode];
         color: S.guard-active ? #ffc24b : S.haze; font-size: 13.5px;
+    }
+    if S.fan-mode == 3 && S.has-fan-control : Rectangle {
+        x: 0px; y: 124px; width: 380px; height: 96px;
+        Text { x: 0px; y: 6px; text: "Learn the curve"; color: S.frost; font-size: 15px; }
+        Toggle { x: parent.width - self.width; y: 2px; checked: S.learn-on; manual: true; toggled(v) => { S.learn-changed(v, S.learn-target); } }
+        if S.learn-on : Text { x: 0px; y: 39px; text: "Stay under"; color: S.haze; font-size: 13.5px; }
+        if S.learn-on : Stepper { x: 76px; y: 33px; value <=> S.learn-target; lo: 65; hi: 85; changed => { S.learn-changed(true, S.learn-target); } }
+        if S.learn-on : Pill { x: 196px; y: 35px; text: "Start again"; clicked => { S.learn-again(); } }
+        if S.learn-on : Pill { x: parent.width - self.width; y: 35px; text: "Keep as mine"; clicked => { S.learn-keep(); } }
+        if !S.learn-on : Text { x: 0px; y: 32px; width: 300px; wrap: word-wrap; text: "Pulse finds the quietest curve that stays under a temperature you choose."; color: S.haze; font-size: 12.5px; }
     }
     if S.fan-mode == 3 : Rectangle {
         x: 430px; y: 0px; width: 380px; height: 206px;
@@ -1149,7 +1228,7 @@ component CoolingPanel inherits Rectangle {
         x: 860px; y: 0px; width: 252px; height: 200px;
         Text { x: 0px; y: 0px; text: "Safety guard"; color: S.frost; font-size: 14px; }
         Toggle { x: parent.width - self.width; y: -2px; checked <=> S.fan-guard; toggled => { S.fan-guard-changed(); } }
-        Text { x: 0px; y: 30px; width: parent.width; wrap: word-wrap; text: "In Custom mode, fans go to full at 90° and return to your speeds below 75°."; color: S.haze; font-size: 12.5px; }
+        Text { x: 0px; y: 30px; width: parent.width; wrap: word-wrap; text: "In Custom and Curve, fans go to full at 90° and return to your speeds below 75°."; color: S.haze; font-size: 12.5px; }
         Reading { x: 0px; y: 96px; value: S.deg(S.sys-temp); unit: ""; label: "Inside the case"; size: 34px; }
     }
 }
@@ -1215,6 +1294,13 @@ component EffectRow inherits Rectangle {
         if (fx == 16) { return S.mode-col(S.profile); }
         if (fx == 17) { return #ffd9a0; }
         if (fx == 18) { return hsv(Math.mod(z * 47 + Math.floor(S.t * 1.5) * 83, 360), 0.9, 1).mix(#000, Math.max(0.15, 1 - Math.abs(Math.mod(S.t * 3, 6) - 1 - z) / 1.5)); }
+        if (fx == 19) { return #00ff5a.mix(#06281a, Math.max(0.1, 1 - Math.mod(S.t * 1.6 + z * 1.3, 3) / 2)); }
+        if (fx == 20) { return [#ffd23c, #ff3bc4, #3c8cff, #ffffff][z].mix(#0d1a2c, Math.max(0.08, 1 - Math.mod(S.t * 1.4 + z * 0.8, 2.4))); }
+        if (fx == 21) { return #ff4646.mix(#5a1e96, 0.5 + 0.5 * Math.sin(S.t * 40deg + z * 80deg)); }
+        if (fx == 22) { return S.fx-color.mix(#0d1a2c, Math.max(0.1, Math.sin(S.t * (60 + z * 23) * 1deg + z * 2rad))); }
+        if (fx == 23) { return Math.abs(z - Math.mod(S.t * 1.5, 5) + 0.6) < 1.1 ? #2bd94b : #0d1a2c; }
+        if (fx == 24) { return hsv(Math.mod(S.t * 90 + Math.abs(z - 1.5) * 80, 360), 0.9, 1); }
+        if (fx == 25) { return hsv(Math.mod(340 + z * 55 - S.t * 40 + 36000, 360), 0.8, 1); }
         return S.heat(45 + z * 14);
     }
     Rectangle {
@@ -1237,11 +1323,12 @@ component EffectRow inherits Rectangle {
 }
 
 component LightingPanel inherits Rectangle {
-    // which group of effects the list shows: 0 built into the keyboard, 1 drawn by Pulse
+    // which group of effects the list shows: 0 built into the keyboard, 1 drawn by Pulse, 2 only for
+    // per-key keyboards
     property <int> group;
-    init => { group = S.effect >= 6 ? 1 : 0; }
+    init => { group = S.effect >= 19 && S.effect <= 24 && S.key-lights ? 2 : S.effect >= 6 ? 1 : 0; }
     // effects whose speed can be set
-    property <bool> has-speed: (S.effect >= 1 && S.effect <= 5) || S.effect == 13 || S.effect == 14 || S.effect == 15 || S.effect == 18;
+    property <bool> has-speed: (S.effect >= 1 && S.effect <= 5) || S.effect == 13 || S.effect == 14 || S.effect == 15 || (S.effect >= 18 && S.effect <= 24);
     if S.kb-kind == 2 : Text {
         x: 0px; y: 0px; width: 600px; wrap: word-wrap; color: S.haze; font-size: 14px;
         text: !S.on-windows ? "Pulse can't reach the keyboard light here: on Linux it needs Pulse's own driver (see docs/linux.md). The Fn shortcut still sets the backlight."
@@ -1253,7 +1340,7 @@ component LightingPanel inherits Rectangle {
     if S.kb-kind == 1 : Text { x: 0px; y: 70px; width: 320px; wrap: word-wrap; text: "This keyboard has one colour, so Pulse sets its brightness and effect."; color: S.haze; font-size: 12.5px; }
     if S.zoned : SlideSwitch {
         x: 0px; y: 0px; width: 330px; height: 36px;
-        options: [S.on-windows ? "Built into the keyboard" : "Built-in effects", "Drawn by Pulse"];
+        options: S.key-lights ? ["Classic", "Pulse", "Single keys"] : [S.on-windows ? "Built into the keyboard" : "Built-in effects", "Drawn by Pulse"];
         index <=> root.group;
     }
     if S.zoned && root.group == 0 : Text {
@@ -1261,8 +1348,10 @@ component LightingPanel inherits Rectangle {
         text: S.key-lights ? "Drawn key by key across the whole keyboard" : S.kb-kind == 3 ? "The keyboard runs these itself (per-key, set as 4 zones)" : "The keyboard runs these itself, with no CPU use";
     }
     for e in (S.zoned && root.group == 0 ? 6 : 0) : EffectRow { x: e < 3 ? 0px : 160px; y: 70px + Math.mod(e, 3) * 34px; width: 156px; fx: e; }
-    for e in (S.zoned && root.group == 1 ? 13 : 0) : EffectRow {
-        x: Math.mod(e, 3) * 113px; y: 46px + Math.floor(e / 3) * 31px; width: 111px; fx: e + 6; compact: true;
+    if S.zoned && root.group == 2 : Text { x: 0px; y: 46px; color: S.haze; font-size: 12.5px; text: "Made for keyboards with a light under every key"; }
+    for e in (S.zoned && root.group == 2 ? 6 : 0) : EffectRow { x: e < 3 ? 0px : 160px; y: 70px + Math.mod(e, 3) * 34px; width: 156px; fx: e + 19; }
+    for e in (S.zoned && root.group == 1 ? 14 : 0) : EffectRow {
+        x: Math.mod(e, 3) * 113px; y: 46px + Math.floor(e / 3) * 31px; width: 111px; fx: e == 13 ? 25 : e + 6; compact: true;
     }
 
     Rectangle { x: 346px; y: 0px; width: 1px; height: 206px; background: S.wire; visible: S.kb-kind != 2; }
@@ -1309,7 +1398,7 @@ component LightingPanel inherits Rectangle {
             if self.keys && S.painted-keys > 0 : TextButton { x: parent.width - self.width; y: 0px; label: "Clear \{S.painted-keys}"; clicked => { S.paint-clear(); } }
         }
 
-        if S.zoned && (S.effect == 0 || S.effect == 1 || S.effect == 4 || S.effect == 5 || S.effect == 15 || (S.effect == 18 && S.typing-style == 1)) : Rectangle {
+        if S.zoned && (S.effect == 0 || S.effect == 1 || S.effect == 4 || S.effect == 5 || S.effect == 15 || S.effect == 19 || S.effect == 22 || (S.effect == 18 && S.typing-style == 1)) : Rectangle {
             x: 0px; y: 80px; width: 732px; height: 130px;
             for i in 9 : Swatch {
                 x: 4px + i * 38px; y: 4px; c: S.swatch(i);
@@ -1415,6 +1504,21 @@ component LightingPanel inherits Rectangle {
             Text { x: 0px; y: 122px; text: "Palette"; color: S.haze; font-size: 12.5px; }
             SlideSwitch { x: 0px; y: 142px; width: 420px; height: 36px; options: ["Northern", "Sunset", "Ocean", "Synthwave"]; index <=> S.aurora-palette; selected => { S.glow-changed(); } }
         }
+        if S.effect == 20 || S.effect == 21 || S.effect == 23 || S.effect == 24 : Text {
+            x: 0px; y: 72px; width: 420px; wrap: word-wrap; color: S.haze; font-size: 13px;
+            text: S.effect == 20 ? "Rockets climb from the bottom row and burst."
+                : S.effect == 21 ? "Slow blobs of light drift, meet and part."
+                : S.effect == 23 ? "A snake hunts for its food across the keys, and grows until it starts again." : "Every colour, winding into the middle of the keyboard.";
+        }
+        if S.effect == 21 : Rectangle {
+            x: 0px; y: 122px; width: 732px; height: 60px;
+            Text { x: 0px; y: 0px; text: "Palette"; color: S.haze; font-size: 12.5px; }
+            SlideSwitch { x: 0px; y: 20px; width: 420px; height: 36px; options: ["Northern", "Sunset", "Ocean", "Synthwave"]; index <=> S.aurora-palette; selected => { S.glow-changed(); } }
+        }
+        if S.effect == 19 || S.effect == 22 : Text {
+            x: 550px; y: 6px; width: 182px; wrap: word-wrap; color: S.haze; font-size: 12.5px;
+            text: S.effect == 19 ? "Drops of light fall down the keys." : "Keys flare up like stars and fade.";
+        }
         if S.effect == 14 : Rectangle {
             x: 0px; y: 0px; width: 732px; height: 210px;
             Text { x: 0px; y: 66px; width: 310px; wrap: word-wrap; text: S.key-lights ? "Flames rise from the bottom row, gold to red." : "Embers flicker across the keys, red to gold."; color: S.haze; font-size: 12.5px; }
@@ -1443,6 +1547,34 @@ component LightingPanel inherits Rectangle {
                 x: 340px + i * 96px; y: 0px; width: 88px; height: 56px;
                 Rectangle { x: 0px; y: 6px; width: 88px; height: 18px; border-radius: 9px; background: h.c.mix(#000, i == 0 ? 0.35 : 1); }
                 Text { x: 0px; y: 32px; text: h.t; color: S.haze; font-size: 12.5px; }
+            }
+        }
+        if S.effect == 25 : Rectangle {
+            x: 0px; y: 0px; width: 732px; height: 210px;
+            Text { x: 0px; y: 66px; width: 310px; wrap: word-wrap; text: "Your own effects. Share one as a small file, or open a file someone sent you."; color: S.haze; font-size: 12.5px; }
+            TextButton { x: 0px; y: 116px; label: "Make an effect"; primary: true; clicked => { S.maker-begin(-1); } }
+            TextButton { x: 150px; y: 116px; label: "Open a file"; clicked => { S.fx-open-file(); } }
+            if S.my-effects.length == 0 : Text { x: 340px; y: 6px; text: "No effects yet. Make your first one."; color: S.haze; font-size: 13px; }
+            Flickable {
+                x: 340px; y: 0px; width: 392px; height: 206px;
+                content-height: S.my-effects.length * 36px;
+                for f[i] in S.my-effects : Rectangle {
+                    y: i * 36px; height: 34px; width: 392px; border-radius: 8px;
+                    background: f.on ? S.glacier.transparentize(0.88) : fa.has-hover ? #ffffff08 : transparent;
+                    fa := TouchArea { mouse-cursor: pointer; clicked => { S.fx-use(i); } }
+                    for c[k] in f.colors : Rectangle { x: 10px + k * 11px; y: 12px; width: 9px; height: 10px; border-radius: 2px; background: c; }
+                    Text { x: 62px; width: 150px; overflow: elide; text: f.name; color: f.on ? S.frost : S.haze; font-size: 14px; font-weight: f.on ? 600 : 400; }
+                    HorizontalLayout {
+                        x: parent.width - self.preferred-width - 6px; y: 4px; height: 26px; spacing: 6px;
+                        Pill { text: "Change"; clicked => { S.maker-begin(i); } }
+                        Pill { text: "Share"; clicked => { S.fx-share(i); } }
+                        Rectangle {
+                            width: 26px; border-radius: 13px; background: xa.has-hover ? #ff5a3c33 : transparent;
+                            Text { text: "×"; color: xa.has-hover ? #ff8a70 : S.haze; font-size: 18px; }
+                            xa := TouchArea { mouse-cursor: pointer; clicked => { S.fx-delete(i); } }
+                        }
+                    }
+                }
             }
         }
         if S.effect == 18 : Rectangle {
@@ -1511,12 +1643,12 @@ component AutomatePanel inherits Rectangle {
             Rectangle { y: parent.height - 1px; height: 1px; background: S.wire.transparentize(0.5); }
             AppIcon { x: 0px; y: 5px; size: 22px; icon: r.icon; name: r.name; }
             Text {
-                x: 30px; width: 138px; height: parent.height; vertical-alignment: center; text: r.name; overflow: elide;
+                x: 30px; width: S.game-keys ? 112px : 138px; height: parent.height; vertical-alignment: center; text: r.name; overflow: elide;
                 color: S.active-rule == r.exe ? S.glacier : S.frost; font-size: 14px;
                 font-weight: S.active-rule == r.exe ? 600 : 400;
             }
             HorizontalLayout {
-                x: 176px; spacing: 8px; alignment: start;
+                x: S.game-keys ? 146px : 176px; spacing: S.game-keys ? 6px : 8px; alignment: start;
                 padding-top: 3px; padding-bottom: 3px;
                 Pill {
                     text: r.profile < 0 ? "Power: keep" : S.profile-name(r.profile);
@@ -1532,6 +1664,11 @@ component AutomatePanel inherits Rectangle {
                     text: r.preset != "" ? r.preset : r.effect < 0 ? "Lights: keep" : S.effect-name(r.effect);
                     on: r.effect >= 0 || r.preset != ""; tint: #ff9620;
                     clicked => { S.rule-cycle(i, 2); }
+                }
+                if S.game-keys && S.zoned : Pill {
+                    text: "Keys: " + S.keys-name(r.keys);
+                    on: r.keys >= 0; tint: S.game-color;
+                    clicked => { S.rule-cycle(i, 3); }
                 }
             }
             Rectangle {
@@ -1640,7 +1777,7 @@ component Picker inherits Rectangle {
         border-width: 1px; border-color: S.wire;
         drop-shadow-blur: 40px; drop-shadow-color: #000000b0;
         TouchArea {}
-        Text { x: 22px; y: 18px; text: S.picker-target < 0 ? "Mix the effect colour" : S.picker-target == 5 ? "Mix a colour for single keys" : S.picker-target == 6 ? "Mix a colour for the light bar" : S.picker-target == 7 ? "Mix a colour for the logo" : "Mix a colour for zone \{S.picker-target + 1}"; color: S.frost; font-size: 15px; }
+        Text { x: 22px; y: 18px; text: S.picker-target < 0 ? "Mix the effect colour" : S.picker-target == 5 ? "Mix a colour for single keys" : S.picker-target == 6 ? "Mix a colour for the light bar" : S.picker-target == 7 ? "Mix a colour for the logo" : S.picker-target >= 10 ? "Mix a colour for your effect" : "Mix a colour for zone \{S.picker-target + 1}"; color: S.frost; font-size: 15px; }
         Rectangle {
             x: 22px; y: 50px; width: parent.width - 44px; height: 190px;
             border-radius: 12px; clip: true;
@@ -1728,7 +1865,7 @@ component PresetSheet inherits Sheet {
 }
 
 component LayersSheet inherits Sheet {
-    w: 540px; h: 372px;
+    w: 540px; h: 436px;
     dismiss => { S.layers-open = false; }
     Text { x: 26px; y: 22px; text: "Lighting layers"; color: S.frost; font-size: 19px; font-weight: 600; }
     Text { x: 26px; y: 52px; width: 488px; wrap: word-wrap; color: S.haze; font-size: 13px;
@@ -1741,8 +1878,155 @@ component LayersSheet inherits Sheet {
             Toggle { x: parent.width - self.width; y: 16px; checked <=> S.layer-caps; toggled => { S.extras-changed(); } } }
         Setting { label: "Battery low"; note: "Amber pulses at 20% and 10%, with any effect";
             Toggle { x: parent.width - self.width; y: 16px; checked <=> S.layer-battery; toggled => { S.extras-changed(); } } }
+        Setting { label: "Game keys"; note: S.game-keys ? "WASD and more stand out while a game profile is on" : "Light up a game's keys, dim the rest, while its profile is on";
+            Toggle { x: parent.width - self.width; y: 16px; checked <=> S.game-keys; toggled => { S.extras-changed(); } }
+            if S.game-keys : HorizontalLayout {
+                x: parent.width - 200px; y: 20px; height: 18px; spacing: 8px;
+                for c in [#ff2828, #ff9620, #00ff78, #00c8ff, #ffffff] : Rectangle {
+                    width: 18px; border-radius: 9px; background: c;
+                    Rectangle { width: 24px; height: 24px; border-radius: 12px; border-width: 1.5px; border-color: S.game-color == c ? S.frost : transparent; }
+                    TouchArea { mouse-cursor: pointer; clicked => { S.game-color = c; S.extras-changed(); } }
+                }
+            }
+        }
     }
     TextButton { x: root.w - self.width - 26px; y: root.h - 58px; label: "Done"; primary: true; clicked => { S.layers-open = false; } }
+}
+
+component FxChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    callback clicked();
+    height: 28px; border-radius: 14px;
+    background: on ? S.glacier.transparentize(0.86) : transparent;
+    border-width: 1px; border-color: on ? S.glacier : ta.has-hover ? S.haze : S.wire;
+    Text { text: root.label; color: root.on ? S.frost : S.haze; font-size: 13px; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// a time of day, half an hour at a time
+component TimeStepper inherits Rectangle {
+    in property <string> label;
+    in-out property <int> value;
+    callback changed();
+    width: 220px; height: 34px;
+    Text { x: 0px; text: root.label; color: S.frost; font-size: 14px; }
+    Text { x: 82px; width: 26px; horizontal-alignment: center; text: "−"; color: ma.has-hover ? S.frost : S.haze; font-size: 18px; }
+    ma := TouchArea { x: 80px; width: 30px; mouse-cursor: pointer; clicked => { root.value = Math.mod(root.value + 1410, 1440); root.changed(); } }
+    Text { x: 110px; width: 60px; horizontal-alignment: center; text: S.clock(root.value); color: S.frost; font-size: 16px; }
+    Text { x: 172px; width: 26px; horizontal-alignment: center; text: "+"; color: pa.has-hover ? S.frost : S.haze; font-size: 18px; }
+    pa := TouchArea { x: 170px; width: 30px; mouse-cursor: pointer; clicked => { root.value = Math.mod(root.value + 30, 1440); root.changed(); } }
+}
+
+component NightSheet inherits Sheet {
+    w: 560px; h: 436px;
+    dismiss => { S.night-open = false; }
+    Text { x: 26px; y: 22px; text: "Night lighting"; color: S.frost; font-size: 19px; font-weight: 600; }
+    Toggle { x: root.w - self.width - 26px; y: 22px; checked <=> S.night-on; toggled => { S.night-changed(); } }
+    Text {
+        x: 26px; y: 52px; width: 440px; wrap: word-wrap; font-size: 13px;
+        color: S.night-on && S.night-now == 1 ? S.glacier : S.haze;
+        text: !S.night-on ? "Calm lights in the evening, your usual ones by day. Game profiles still use their own."
+            : S.night-now == 1 ? "On now. Change the lighting by hand and yours stays until the next evening."
+            : S.night-now == 2 ? "Set aside for tonight, as you changed the lighting by hand." : "Starts at \{S.clock(S.night-from)}. By day the lights are your usual ones.";
+    }
+    Rectangle {
+        x: 26px; y: 104px; width: root.w - 52px; height: 260px;
+        opacity: S.night-on ? 1 : 0.4;
+        // the day as a bar, the night part of it lit
+        Rectangle {
+            x: 0px; y: 0px; width: parent.width; height: 16px; border-radius: 8px; background: #0a1120; clip: true;
+            property <float> a: S.night-from / 1440;
+            property <float> b: S.night-to / 1440;
+            Rectangle { x: self.parent-a * parent.width; width: (self.parent-a <= self.parent-b ? self.parent-b - self.parent-a : 1 - self.parent-a) * parent.width; background: #ff9620; property <float> parent-a: parent.a; property <float> parent-b: parent.b; }
+            if self.a > self.b : Rectangle { x: 0px; width: parent.b * parent.width; background: #ff9620; }
+        }
+        for h in 5 : Text { x: h * (parent.width - 30px) / 4; y: 20px; width: 30px; horizontal-alignment: h == 0 ? left : h == 4 ? right : center; text: h * 6; color: S.haze; font-size: 11px; }
+        TimeStepper { x: 0px; y: 46px; label: "From"; value <=> S.night-from; changed => { S.night-changed(); } }
+        TimeStepper { x: 270px; y: 46px; label: "Until"; value <=> S.night-to; changed => { S.night-changed(); } }
+        Text { x: 0px; y: 94px; text: "Lighting"; color: S.frost; font-size: 14px; }
+        Flickable {
+            x: 0px; y: 118px; width: parent.width; height: 30px; content-width: looks.preferred-width; content-height: 30px;
+            looks := HorizontalLayout {
+                spacing: 8px; alignment: start; height: 26px;
+                Pill { text: "The same, dimmer"; on: S.night-look == ""; clicked => { S.night-look = ""; S.night-changed(); } }
+                Pill { text: "Warm glow"; tint: #ff9620; on: S.night-look == "*warm"; clicked => { S.night-look = "*warm"; S.night-changed(); } }
+                for p in S.presets : Pill { text: p; on: S.night-look == p; clicked => { S.night-look = p; S.night-changed(); } }
+            }
+        }
+        Text { x: 0px; y: 152px; text: "Your lighting presets can be used here too."; color: S.haze; font-size: 12px; }
+        Text { x: 0px; y: 188px; text: "No brighter than"; color: S.frost; font-size: 14px; }
+        Text { x: 300px - self.width; y: 188px; text: "\{Math.round(S.night-max)}%"; color: S.frost; font-size: 14px; }
+        Fader { x: 0px; y: 208px; width: 300px; step: 5; value <=> S.night-max; committed => { S.night-changed(); } }
+    }
+    TextButton { x: root.w - self.width - 26px; y: root.h - 58px; label: "Done"; primary: true; clicked => { S.night-open = false; } }
+}
+
+component MakerSheet inherits Sheet {
+    w: 720px; h: 624px;
+    dismiss => { }
+    Text { x: 26px; y: 20px; text: S.maker-index < 0 ? "Make an effect" : "Change an effect"; color: S.frost; font-size: 19px; font-weight: 600; }
+    // the keyboard, as it will look
+    Rectangle {
+        x: 26px; y: 56px; width: 668px; height: 212px; border-radius: 14px; background: #070b15;
+        for k[i] in S.keys : Rectangle {
+            x: 14px + k.x * 33.2px; y: 9px + k.y * 33.2px; width: k.w * 33.2px - 3px; height: k.h * 33.2px - 3px;
+            border-radius: 4px; background: S.maker-keys[i];
+        }
+    }
+    Text { x: 26px; y: 284px; text: "Name"; color: S.haze; font-size: 12.5px; }
+    Rectangle {
+        x: 26px; y: 304px; width: 280px; height: 36px; border-radius: 10px; background: #0a1120; border-width: 1px;
+        border-color: mname.has-focus ? S.glacier : S.wire;
+        mname := TextInput { x: 12px; width: parent.width - 24px; height: parent.height; vertical-alignment: center; color: S.frost; font-size: 14px; single-line: true; text <=> S.maker-name; }
+        if mname.text == "" : Text { x: 12px; text: "e.g. Midnight wave"; color: S.haze; font-size: 14px; }
+    }
+    Text { x: 346px; y: 284px; text: S.maker-colors.length > 1 ? "Colours: click to change, × to remove" : "Colours: click to change"; color: S.haze; font-size: 12.5px; }
+    for c[i] in S.maker-colors : Rectangle {
+        x: 346px + i * 62px; y: 304px; width: 58px; height: 36px;
+        Rectangle {
+            x: 0px; width: 36px; height: 36px; border-radius: 18px; background: c; border-width: 1.5px; border-color: ca.has-hover ? S.frost : S.wire;
+            ca := TouchArea { mouse-cursor: pointer; clicked => { S.picker-target = 10 + i; S.ph = c.to-hsv().hue; S.ps = c.to-hsv().saturation; S.pv = c.to-hsv().value; S.picker-open = true; } }
+        }
+        if S.maker-colors.length > 1 : Rectangle {
+            x: 37px; y: 0px; width: 18px; height: 18px; border-radius: 9px; background: cx.has-hover ? #ff5a3c33 : transparent;
+            Text { text: "×"; color: cx.has-hover ? #ff8a70 : S.haze; font-size: 15px; }
+            cx := TouchArea { mouse-cursor: pointer; clicked => { S.maker-drop-color(i); } }
+        }
+    }
+    if S.maker-colors.length < 4 : Rectangle {
+        x: 346px + S.maker-colors.length * 62px; y: 304px; width: 36px; height: 36px; border-radius: 18px; border-width: 1.5px; border-color: aa.has-hover ? S.frost : S.wire;
+        Text { text: "+"; color: aa.has-hover ? S.frost : S.haze; font-size: 20px; }
+        aa := TouchArea { mouse-cursor: pointer; clicked => { S.picker-target = 10 + S.maker-colors.length; S.ps = 1; S.pv = 1; S.picker-open = true; } }
+    }
+    Text { x: 26px; y: 356px; text: "Shape"; color: S.haze; font-size: 12.5px; }
+    for n[i] in ["Flow", "Breathe", "Chase", "Rings", "Twinkle", "Blocks"] : FxChip {
+        x: 26px + i * 112px; y: 376px; width: 108px; label: n; on: S.maker-shape == i; clicked => { S.maker-shape = i; }
+    }
+    property <bool> moves: S.maker-shape != 1 && S.maker-shape != 4;
+    if root.moves : Text { x: 26px; y: 418px; text: "Direction"; color: S.haze; font-size: 12.5px; }
+    if S.maker-shape == 3 : FxChip { x: 26px; y: 438px; width: 108px; label: "Outwards"; on: S.maker-direction != 1 && S.maker-direction != 2; clicked => { S.maker-direction = 0; } }
+    if S.maker-shape == 3 : FxChip { x: 138px; y: 438px; width: 108px; label: "Inwards"; on: S.maker-direction == 1 || S.maker-direction == 2; clicked => { S.maker-direction = 1; } }
+    for n[i] in (root.moves && S.maker-shape != 3 ? ["Right", "Left", "Up", "Down", "Slanted"] : []) : FxChip {
+        x: 26px + i * 112px; y: 438px; width: 108px; label: n; on: S.maker-direction == i; clicked => { S.maker-direction = i; }
+    }
+    if !S.key-lights && root.moves && S.maker-shape != 3 && S.maker-direction >= 2 : Text { x: 594px; y: 432px; width: 100px; wrap: word-wrap; text: "Four zones show no up or down"; color: S.haze; font-size: 11.5px; }
+    if root.moves : Rectangle {
+        x: 26px; y: 484px; width: 200px; height: 50px;
+        Text { x: 0px; y: 0px; text: "Size"; color: S.frost; font-size: 14px; }
+        Text { x: parent.width - self.width; y: 0px; text: Math.round(S.maker-size); color: S.frost; font-size: 14px; }
+        Fader { x: 0px; y: 18px; width: parent.width; minimum: 1; maximum: 9; step: 1; value <=> S.maker-size; }
+    }
+    Rectangle {
+        x: root.moves ? 260px : 26px; y: 484px; width: 200px; height: 50px;
+        Text { x: 0px; y: 0px; text: "Speed"; color: S.frost; font-size: 14px; }
+        Text { x: parent.width - self.width; y: 0px; text: Math.round(S.maker-speed); color: S.frost; font-size: 14px; }
+        Fader { x: 0px; y: 18px; width: parent.width; minimum: 1; maximum: 9; step: 1; value <=> S.maker-speed; }
+    }
+    Text { x: 494px; y: 495px; text: "Soft edges"; color: S.frost; font-size: 14px; }
+    Toggle { x: root.w - self.width - 26px; y: 492px; checked <=> S.maker-soft; }
+    TextButton { x: root.w - 26px - msave.width - 10px - self.width; y: root.h - 56px; label: "Cancel"; clicked => { S.maker-open = false; } }
+    msave := TextButton { x: root.w - self.width - 26px; y: root.h - 56px; label: "Save and use"; primary: true; clicked => { S.maker-save(); } }
 }
 
 component OverlaySheet inherits Sheet {
@@ -1821,21 +2105,88 @@ component ShortcutsSheet inherits Sheet {
     TextButton { x: root.w - self.width - 26px; y: root.h - 58px; label: "Done"; primary: true; clicked => { S.shortcuts-open = false; } }
 }
 
+// one of the light bar's or logo's own effects, in a list
+// The light bar and the logo as they shine now: the laptop from behind with its lid up, the bar
+// along the back edge. A click on either chooses it. A drawing, not any one model.
+component LightStage inherits Rectangle {
+    property <bool> bar-on: S.has-bar && S.bar-mode != 0;
+    property <bool> logo-on: S.has-logo && S.logo-mode != 0;
+    property <length> lid-w: 330px;
+    property <length> lid-x: (root.width - root.lid-w) / 2;
+    border-radius: 14px; background: #070b15; clip: true;
+    // the logo's light on the lid
+    if root.logo-on : Rectangle {
+        x: parent.width / 2 - 130px; y: -48px; width: 260px; height: 220px;
+        background: @radial-gradient(circle, S.live-logo.transparentize(0.62) 0%, #00000000 62%);
+    }
+    // the bar's light on the desk and up the lid
+    if root.bar-on : Rectangle {
+        for i in 7 : Rectangle {
+            x: root.lid-x - 40px + i * (root.lid-w - 40px) / 6; y: 88px; width: 120px; height: 150px;
+            background: @radial-gradient(circle, S.live-bar[i * 4 + 1].transparentize(0.6) 0%, #00000000 64%);
+        }
+    }
+    // the lid
+    Rectangle {
+        x: root.lid-x; y: 14px; width: root.lid-w; height: 134px; border-radius: 12px;
+        background: @linear-gradient(180deg, #18233acc 0%, #0f1829cc 100%);
+        border-width: 1px; border-color: S.lights-tab == 1 && S.has-logo ? S.haze : S.wire;
+        for side in 2 : Rectangle { x: side == 0 ? 34px : parent.width - 35px; y: 14px; width: 1px; height: parent.height - 34px; background: #ffffff0c; }
+        if S.has-logo : Path {
+            x: parent.width / 2 - 36px; y: 40px; width: 72px; height: 48px;
+            viewbox-width: 72; viewbox-height: 48;
+            commands: "M 2 26 L 18 26 L 27 6 L 43 42 L 52 26 L 70 26";
+            stroke: root.logo-on ? S.live-logo.mix(#1b2540, 0.88) : #2a3a5c; stroke-width: 6px;
+        }
+        TouchArea { enabled: S.has-logo; mouse-cursor: pointer; clicked => { S.lights-tab = 1; } }
+    }
+    // the hinge edge, with the bar in it
+    Rectangle {
+        x: root.lid-x - 18px; y: 152px; width: root.lid-w + 36px; height: 20px; border-radius: 6px;
+        background: #121b2e; border-width: 1px; border-color: S.lights-tab == 0 && S.has-bar ? S.haze : S.wire;
+        if S.has-bar : Rectangle {
+            x: 8px; y: 6px; width: parent.width - 16px; height: 8px; border-radius: 4px; background: #0a1120; clip: true;
+            for c[i] in S.live-bar : Rectangle {
+                x: i * parent.width / S.live-bar.length; width: parent.width / S.live-bar.length + 0.5px;
+                background: root.bar-on ? c : #1c2944;
+            }
+        }
+        TouchArea { enabled: S.has-bar; mouse-cursor: pointer; clicked => { S.lights-tab = 0; } }
+    }
+}
+
 // the light bar or the logo: what it shows
 component LightRow inherits Rectangle {
-    in property <string> label;
-    in property <int> target;            // the picker's number for this light
+    in property <int> target;            // the picker's number for this light: 6 bar, 7 logo
     in property <color> c;
     in-out property <int> mode;
     in-out property <float> level;
-    height: 150px;
-    Text { x: 0px; y: 0px; text: root.label; color: S.frost; font-size: 15px; }
-    SlideSwitch { x: 0px; y: 26px; width: 508px; height: 36px; options: ["Leave as is", "Like the keys", "Own colour", "Off"]; index <=> root.mode; selected => { S.lights-changed(); } }
-    if root.mode == 2 : Rectangle {
-        x: 0px; y: 74px; width: 330px; height: 34px;
-        for i in 6 : Swatch { x: 4px + i * 36px; y: 4px; c: S.swatch([0, 1, 3, 5, 6, 8][i]); selected: root.c == self.c; clicked => { S.pick-color(root.target, self.c); } }
+    in-out property <int> fx;
+    in-out property <float> speed;
+    property <bool> colour: root.mode == 2 || (root.mode == 4 && (root.fx <= 1 || (root.fx >= 3 && root.fx <= 5) || root.fx == 13));
+    // the logo is one light: Scanner, Comet and Ripple travel along the bar only
+    property <[int]> list: root.target == 6 ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] : [0, 1, 2, 6, 7, 8, 9, 10, 11, 12, 13];
+    height: 244px;
+    SlideSwitch {
+        x: 0px; y: 0px; width: parent.width; height: 36px; options: ["Leave as is", "Like the keys", "Own colour", "Effect", "Off"];
+        index: root.mode == 4 ? 3 : root.mode == 3 ? 4 : root.mode; manual: true;
+        selected(i) => { root.mode = i == 3 ? 4 : i == 4 ? 3 : i; S.lights-changed(); }
+    }
+    if root.mode == 4 : Rectangle {
+        x: 0px; y: 48px; width: parent.width; height: 100px;
+        for e[i] in root.list : FxChip {
+            property <int> cols: root.target == 6 ? 5 : 4;
+            property <length> w: (parent.width + 8px) / self.cols;
+            x: Math.mod(i, self.cols) * self.w; y: Math.floor(i / self.cols) * 34px; width: self.w - 8px;
+            label: S.light-fx(e); on: root.fx == e;
+            clicked => { root.fx = e; S.lights-changed(); }
+        }
+    }
+    if root.colour : Rectangle {
+        x: 0px; y: root.mode == 4 ? 156px : 52px; width: 420px; height: 34px;
+        for i in 9 : Swatch { x: 4px + i * 36px; y: 4px; c: S.swatch(i); selected: root.c == self.c; clicked => { S.pick-color(root.target, self.c); } }
         TextButton {
-            x: 226px; y: 0px; label: "Mix";
+            x: 336px; y: 0px; label: "Mix";
             clicked => {
                 S.picker-target = root.target;
                 S.ph = root.c.to-hsv().hue; S.ps = root.c.to-hsv().saturation; S.pv = root.c.to-hsv().value;
@@ -1843,19 +2194,47 @@ component LightRow inherits Rectangle {
             }
         }
     }
-    if root.mode == 0 : Text { x: 0px; y: 80px; text: "Pulse doesn't touch it."; color: S.haze; font-size: 12.5px; }
-    if root.mode == 1 : Text { x: 0px; y: 80px; text: "Follows the keyboard's colours and effects."; color: S.haze; font-size: 12.5px; }
-    if root.mode == 1 || root.mode == 2 : Fader { x: 344px; y: 76px; width: 120px; minimum: 5; step: 5; value <=> root.level; committed => { S.lights-changed(); } }
-    if root.mode == 1 || root.mode == 2 : Text { x: 508px - self.width; y: 82px; text: "\{Math.round(root.level)}%"; color: S.frost; font-size: 13px; }
+    if !root.colour : Text {
+        x: 0px; y: root.mode == 4 ? 163px : 58px; width: parent.width; wrap: word-wrap; color: S.haze; font-size: 12.5px;
+        text: root.mode == 0 ? "Pulse doesn't touch it, so the picture can't show what it does."
+            : root.mode == 1 ? "Follows the keyboard's colours and effects."
+            : root.mode == 3 ? "Dark, until you choose something else."
+            : root.fx == 8 ? "The hotter chip's temperature: blue when cool, red when hot, quicker above 80°."
+            : root.fx == 9 ? (root.target == 6 ? "Fills from left to right with the busier chip's load." : "Glows brighter as the busier chip works harder.")
+            : root.fx == 10 ? "The charge: green when full, red when low. Light runs along while it charges."
+            : root.fx == 11 ? "The power mode's own colour."
+            : root.fx == 12 ? (root.target == 6 ? "Follows the sound playing, whatever the keyboard shows: bass in the middle, treble at the ends." : "Follows the sound playing, whatever the keyboard shows.") : "Runs through its own colours.";
+    }
+    if root.mode == 1 || root.mode == 2 || root.mode == 4 : Rectangle {
+        x: 0px; y: root.mode == 4 ? 200px : 98px; width: parent.width; height: 42px;
+        Text { x: 0px; y: 0px; text: "Brightness"; color: S.frost; font-size: 13.5px; }
+        Text { x: 270px - self.width; y: 0px; text: "\{Math.round(root.level)}%"; color: S.frost; font-size: 13.5px; }
+        Fader { x: 0px; y: 16px; width: 270px; minimum: 5; step: 5; value <=> root.level; committed => { S.lights-changed(); } }
+        if root.mode == 4 && root.fx < 12 : Rectangle {
+            x: parent.width - 270px; y: 0px; width: 270px; height: 42px;
+            Text { x: 0px; y: 0px; text: "Speed"; color: S.frost; font-size: 13.5px; }
+            Text { x: 270px - self.width; y: 0px; text: "\{Math.round(root.speed)}"; color: S.frost; font-size: 13.5px; }
+            Fader { x: 0px; y: 16px; width: 270px; minimum: 1; maximum: 9; step: 1; value <=> root.speed; committed => { S.lights-changed(); } }
+        }
+    }
 }
 
 component LightsSheet inherits Sheet {
-    w: 560px; h: 146px + (S.has-bar ? 140px : 0px) + (S.has-logo ? 140px : 0px);
+    property <bool> both: S.has-bar && S.has-logo;
+    property <bool> logo: !S.has-bar || (S.has-logo && S.lights-tab == 1);
+    property <length> y-row: root.both ? 308px : 260px;
+    w: 640px; h: root.y-row + 244px + 74px;
     dismiss => { S.lights-open = false; }
-    Text { x: 26px; y: 22px; text: S.has-bar && S.has-logo ? "Light bar and logo" : S.has-bar ? "Light bar" : "Logo"; color: S.frost; font-size: 19px; font-weight: 600; }
-    if S.has-bar : LightRow { x: 26px; y: 70px; width: 508px; label: "Light bar"; target: 6; c: S.bar-color; mode <=> S.bar-mode; level <=> S.bar-brightness; }
-    if S.has-logo : LightRow { x: 26px; y: S.has-bar ? 210px : 70px; width: 508px; label: "Lid logo"; target: 7; c: S.logo-color; mode <=> S.logo-mode; level <=> S.logo-brightness; }
-    TextButton { x: root.w - self.width - 26px; y: root.h - 58px; label: "Done"; primary: true; clicked => { S.lights-open = false; } }
+    Text { x: 26px; y: 22px; text: root.both ? "Light bar and logo" : S.has-bar ? "Light bar" : "Logo"; color: S.frost; font-size: 19px; font-weight: 600; }
+    LightStage { x: 26px; y: 58px; width: 588px; height: 190px; }
+    if root.both : SlideSwitch { x: 26px; y: 260px; width: 260px; height: 36px; options: ["Light bar", "Lid logo"]; index <=> S.lights-tab; }
+    if S.lights-slow : Text {
+        x: root.both ? 300px : 26px; y: root.both ? 262px : root.h - 52px; width: root.both ? 314px : 460px; wrap: word-wrap; color: S.haze; font-size: 12px;
+        text: "This laptop's own light changes twice a second at most, so calm effects look best on it.";
+    }
+    if !root.logo : LightRow { x: 26px; y: root.y-row; width: 588px; target: 6; c: S.bar-color; mode <=> S.bar-mode; level <=> S.bar-brightness; fx <=> S.bar-fx; speed <=> S.bar-speed; }
+    if root.logo : LightRow { x: 26px; y: root.y-row; width: 588px; target: 7; c: S.logo-color; mode <=> S.logo-mode; level <=> S.logo-brightness; fx <=> S.logo-fx; speed <=> S.logo-speed; }
+    TextButton { x: root.w - self.width - 26px; y: root.h - 56px; label: "Done"; primary: true; clicked => { S.lights-open = false; } }
 }
 
 component GraphicsSheet inherits Sheet {
@@ -2114,6 +2493,7 @@ export component AppWindow inherits Window {
         if S.page == 2 : HorizontalLayout {
             x: parent.width - self.preferred-width; y: 6px; spacing: 10px;
             if S.has-bar || S.has-logo : TextButton { label: S.has-bar && S.has-logo ? "Light bar and logo" : S.has-bar ? "Light bar" : "Logo"; clicked => { S.lights-open = true; } }
+            if S.zoned || S.has-bar || S.has-logo : TextButton { label: "Night"; clicked => { S.night-open = true; } }
             TextButton { label: "Layers"; clicked => { S.layers-open = true; } }
             TextButton { label: "Lighting presets"; clicked => { S.presets-open = true; } }
         }
@@ -2125,6 +2505,7 @@ export component AppWindow inherits Window {
         if S.page == 5 : HorizontalLayout {
             x: parent.width - self.preferred-width; y: 6px; spacing: 10px;
             if S.usb-charging >= 0 || S.boot-sound >= 0 || S.has-light-keys : TextButton { label: "Laptop options"; clicked => { S.laptop-open = true; } }
+            TextButton { label: "Predator demo"; clicked => { S.open-demo(); } }
             TextButton { label: "Shortcuts and tray"; clicked => { S.shortcuts-open = true; } }
         }
         property <bool> graphics: S.page == 1 && (S.gpu-mode >= 0 || S.has-clocks);
@@ -2165,6 +2546,8 @@ export component AppWindow inherits Window {
     if S.overlay-open : OverlaySheet { width: parent.width; height: parent.height; }
     if S.shortcuts-open : ShortcutsSheet { width: parent.width; height: parent.height; }
     if S.lights-open : LightsSheet { width: parent.width; height: parent.height; }
+    if S.night-open : NightSheet { width: parent.width; height: parent.height; }
+    if S.maker-open : MakerSheet { width: parent.width; height: parent.height; }
     if S.graphics-open : GraphicsSheet { width: parent.width; height: parent.height; }
     if S.laptop-open : LaptopSheet { width: parent.width; height: parent.height; }
     if S.picker-open : Picker { width: parent.width; height: parent.height; }

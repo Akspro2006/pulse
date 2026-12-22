@@ -60,12 +60,21 @@ fn round1(q: &std::collections::VecDeque<f32>) -> Vec<f32> {
 /// What only some laptops have; -1 or null where this one doesn't.
 fn laptop_json(a: &App, st: &crate::settings::Settings) -> Value {
     let (x, have) = (a.extras, crate::lights::have());
-    let light = |there: bool, l: &LightCfg| if there { json!({ "mode": l.mode, "color": hex(l.color), "brightness": l.brightness }) } else { Value::Null };
+    let light = |there: bool, l: &LightCfg| if there { json!({ "mode": l.mode, "color": hex(l.color), "brightness": l.brightness, "effect": l.effect, "speed": l.speed }) } else { Value::Null };
     let (now, bad) = crate::extras::clocks_text(a);
     json!({
         "gpu_mode": x.gpu, "gpu_restart": x.gpu_restart, "usb": x.usb, "boot_sound": x.boot_sound,
         "clocks": if x.clocks { json!({ "when": st.oc_when, "core": st.oc_core, "mem": st.oc_mem, "now": now, "bad": bad }) } else { Value::Null },
         "bar": light(have.bar, &st.bar), "logo": light(have.logo, &st.logo),
+    })
+}
+
+/// The person's own effects, the night lighting and the keys of games.
+fn own_json(a: &App, st: &crate::settings::Settings) -> Value {
+    json!({
+        "fx": st.my_effects.iter().map(|f| json!({ "name": f.name, "colors": f.colors.iter().map(|c| hex(*c)).collect::<Vec<_>>(), "on": *f == st.lighting.custom })).collect::<Vec<_>>(),
+        "night": { "on": st.night_on, "from": st.night_from, "to": st.night_to, "look": st.night_look, "max": st.night_max, "now": a.last.night },
+        "game_color": hex(st.game_color),
     })
 }
 
@@ -77,7 +86,7 @@ fn state_json(a: &App) -> String {
     let l = &st.lighting;
     let g = &l.glow;
     let h = a.insights.health();
-    let rules: Vec<Value> = st.app_rules.iter().map(|r| json!({ "exe": r.exe, "profile": r.profile, "fan": r.fan, "effect": r.effect, "preset": r.preset })).collect();
+    let rules: Vec<Value> = st.app_rules.iter().map(|r| json!({ "exe": r.exe, "profile": r.profile, "fan": r.fan, "effect": r.effect, "preset": r.preset, "keys": r.keys })).collect();
     // display names ("VALORANT", not "valorant.exe"); icons come from /api/icon/<exe>
     let app_names: serde_json::Map<String, Value> = st
         .app_rules
@@ -89,10 +98,12 @@ fn state_json(a: &App) -> String {
     let m = crate::media::now();
     json!({
         "name": crate::model::get().name,
-        "kb": crate::model::get().keyboard.ui(),
+        "kb": crate::model::get().keyboard.ui(), "key_lights": crate::extras::key_lights(),
         "has_profiles": crate::model::get().profiles,
         "modes": crate::model::modes().iter().map(|p| p.index()).collect::<Vec<_>>(),
         "laptop": laptop_json(a, &st),
+        "own": own_json(a, &st),
+        "game_keys": st.game_keys,
         "os": std::env::consts::OS,
         "acer_app": crate::model::get().acer_app,
         "fahrenheit": st.fahrenheit,
@@ -109,7 +120,7 @@ fn state_json(a: &App) -> String {
         "guard": t.guard_active,
         "fan": {
             "mode": fan_ui(&st), "cpu": st.fan_cpu, "gpu": st.fan_gpu, "guard": st.fan_guard,
-            "curve_cpu": st.curve_cpu, "curve_gpu": st.curve_gpu, "curve_t": CURVE_T,
+            "curve_cpu": st.curves().0, "curve_gpu": st.curves().1, "curve_t": CURVE_T, "learn": st.learn_on, "target": st.learn_target,
         },
         "light": {
             "effect": l.effect.index(), "brightness": l.brightness, "speed": l.speed, "direction": l.direction,
@@ -222,7 +233,17 @@ fn handle(a: &mut App, v: Value) {
     if let Some(on) = flag(&v, "fan_guard") {
         a.edit(|st| st.fan_guard = on);
     }
-    if let Some(c) = v.get("curve") {
+    if v.get("learn").is_some() || v.get("learn_target").is_some() {
+        let st = a.settings();
+        crate::maker::learn_changed(a, flag(&v, "learn").unwrap_or(st.learn_on), int(&v, "learn_target").unwrap_or(st.learn_target as i32));
+    }
+    if flag(&v, "learn_again") == Some(true) {
+        crate::maker::learn_again(a);
+    }
+    if flag(&v, "learn_keep") == Some(true) {
+        crate::maker::learn_keep(a);
+    }
+    if let Some(c) = v.get("curve").filter(|_| !a.settings().learn_on) {
         let fan = int(c, "fan").unwrap_or(0);
         if let Some(p) = c.get("points").and_then(Value::as_array).filter(|p| p.len() == 5) {
             let mut pts = [0u8; 5];
@@ -258,9 +279,11 @@ fn handle(a: &mut App, v: Value) {
         let read = |k: &str, was: LightCfg| {
             let Some(l) = v.get(k) else { return was };
             LightCfg {
-                mode: int(l, "mode").map_or(was.mode, |x| x.clamp(0, 3) as u8),
+                mode: int(l, "mode").map_or(was.mode, |x| x.clamp(0, 4) as u8),
                 color: color(l, "color").unwrap_or(was.color),
                 brightness: int(l, "brightness").map_or(was.brightness, |x| x.clamp(0, 100) as u8),
+                effect: int(l, "effect").map_or(was.effect, |x| x.clamp(0, crate::barart::Fx::ALL.len() as i32 - 1) as u8),
+                speed: int(l, "speed").map_or(was.speed, |x| x.clamp(1, 9) as u8),
             }
         };
         crate::extras::set_lights(a, read("bar", st.bar), read("logo", st.logo));
@@ -269,6 +292,32 @@ fn handle(a: &mut App, v: Value) {
     // ---- lighting
     if let Some(i) = int(&v, "effect") {
         set_effect(a, i.clamp(0, Effect::ALL.len() as i32 - 1));
+    }
+    if let Some(n) = v.get("my_fx").and_then(Value::as_str) {
+        if let Some(i) = a.settings().my_effects.iter().position(|f| f.name == n) {
+            crate::maker::use_effect(a, i);
+        }
+    }
+    if let Some(n) = v.get("night") {
+        let st = a.settings();
+        // a look that exists: the same, the warm glow, or a preset
+        let look = n.get("look").and_then(Value::as_str).filter(|l| l.is_empty() || *l == crate::settings::NIGHT_WARM || st.presets.iter().any(|p| p.name == *l));
+        crate::maker::set_night(
+            a,
+            flag(n, "on").unwrap_or(st.night_on),
+            int(n, "from").unwrap_or(st.night_from as i32),
+            int(n, "to").unwrap_or(st.night_to as i32),
+            look.map_or(st.night_look.clone(), str::to_string),
+            int(n, "max").unwrap_or(st.night_max as i32),
+        );
+    }
+    if let Some(on) = flag(&v, "game_keys") {
+        a.edit(|st| st.game_keys = on);
+        lighting = true;
+    }
+    if let Some(c) = color(&v, "game_color") {
+        a.edit(|st| st.game_color = c);
+        lighting = true;
     }
     if let Some(b) = int(&v, "brightness") {
         a.edit(|st| st.lighting.brightness = b.clamp(0, 100) as u8);
@@ -429,6 +478,7 @@ fn handle(a: &mut App, v: Value) {
         a.edit(|st| {
             let Some(rule) = st.app_rules.get_mut(i.max(0) as usize).filter(|_| i >= 0) else { return };
             if let Some(x) = int(r, "profile") { rule.profile = x.clamp(-1, Profile::ALL.len() as i32 - 1) as i8; }
+            if let Some(x) = int(r, "keys") { rule.keys = x.clamp(-1, crate::gamekeys::KINDS.len() as i32) as i8; }
             if let Some(x) = int(r, "fan") { rule.fan = x.clamp(-1, 3) as i8; }
             if let Some(x) = int(r, "effect") { rule.effect = x.clamp(-1, Effect::ALL.len() as i32 - 1) as i8; rule.preset.clear(); }
             if let Some(x) = r.get("preset").and_then(Value::as_str) {

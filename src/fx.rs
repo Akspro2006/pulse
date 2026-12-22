@@ -30,6 +30,9 @@ pub fn send_keys(mut f: keyart::Frame, bright: f32) {
     for c in &mut f {
         *c = scale(*c, bright);
     }
+    if let Some(l) = crate::gamekeys::now() {
+        l.on_keys(&mut f);
+    }
     for (i, c) in key_layers() {
         f[i] = c;
     }
@@ -233,6 +236,10 @@ static LAYER_T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 /// microphone glows red on zone 4.
 pub fn layers(mut zones: [[f32; 3]; 4]) -> [[f32; 3]; 4] {
     let t = LAYER_T0.get_or_init(Instant::now).elapsed().as_secs_f32();
+    // a per-key keyboard shows a game's keys themselves; its zones are for the light bar
+    if let Some(l) = crate::gamekeys::now().filter(|_| !crate::lights::has_keyboard()) {
+        l.on_zones(&mut zones);
+    }
     if CAPS_ON.load(Ordering::Relaxed) {
         zones[0] = mix(zones[0], [235.0, 240.0, 255.0], 0.75);
     }
@@ -245,7 +252,7 @@ pub fn layers(mut zones: [[f32; 3]; 4]) -> [[f32; 3]; 4] {
 
 /// True while a layer is showing, so Static gets redrawn with it.
 pub fn layers_active() -> bool {
-    CAPS_ON.load(Ordering::Relaxed) || MIC_MUTED.load(Ordering::Relaxed)
+    CAPS_ON.load(Ordering::Relaxed) || MIC_MUTED.load(Ordering::Relaxed) || crate::gamekeys::now().is_some()
 }
 
 pub fn mix(a: [f32; 3], b: [f32; 3], f: f32) -> [f32; 3] {
@@ -303,7 +310,7 @@ const DAY: [(f32, [f32; 3], f32); 9] = [
     (24.0, [255.0, 80.0, 20.0], 0.22),
 ];
 
-fn local_hour() -> f32 {
+pub fn local_hour() -> f32 {
     #[cfg(windows)]
     let (h, m, s) = {
         let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
@@ -354,6 +361,8 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
     let mut flame_goal = [0.6f32; 4];
     let mut flame_next = 0f32;
     let mut burn = 0f32;
+    // the effects that need every key
+    let mut show = effect.per_key_only().then(|| crate::keyshow::Show::new(0x2545_F491));
     // Typing
     let mut sparks: Vec<Spark> = Vec::new();
     let mut hits_seen: [u32; 4] = std::array::from_fn(|z| KEY_HITS[z].load(Ordering::Relaxed));
@@ -615,7 +624,18 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
                     keyart::rings(g.mirror, &r, rest, spread * 0.7)
                 });
             }
+            E::Custom => {
+                // the middle of each quarter; an average would mix neighbouring colours to mud
+                zones = std::array::from_fn(|z| g.custom.colour(clock, (z as f32 + 0.5) / 4.0, 0.5));
+                keys = per_key.then(|| keyart::draw(g.mirror, |x, y| g.custom.colour(clock, x, y)));
+            }
             _ => {}
+        }
+        if let Some(show) = &mut show {
+            let f = show.step(effect, g.mirror && per_key, dt * speed, user, &AURORA[(g.aurora_palette as usize).min(3)]);
+            // four-zone keyboards, the light bar and the logo get each quarter's average
+            zones = keyart::quarters(&f);
+            keys = per_key.then_some(f);
         }
         let bright = g.brightness as f32 / 100.0;
         let mut zones = zones.map(|c| scale(c, bright));

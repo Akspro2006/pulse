@@ -199,8 +199,10 @@ pub fn push(a: &App) {
     let have = lights::have();
     s.set_modes(modes());
     s.set_key_lights(key_lights());
+    crate::maker::push(a);
     s.set_has_bar(have.bar);
     s.set_has_logo(have.logo);
+    s.set_lights_slow(have.slow);
     s.set_gpu_mode(x.gpu);
     s.set_gpu_restart(x.gpu_restart);
     s.set_has_clocks(x.clocks);
@@ -258,7 +260,17 @@ pub fn set_lights(a: &mut App, bar: lights::LightCfg, logo: lights::LightCfg) {
         st.bar = bar;
         st.logo = logo;
     });
+    if demo() {
+        lights::set_extras(bar, logo);
+    }
     let _ = a.tx.send(Cmd::ApplyExtras);
+}
+
+/// A second Pulse window with made-up readings, on a pretended Predator with every light.
+pub fn open_demo() {
+    if let Ok(me) = std::env::current_exe() {
+        let _ = std::process::Command::new(me).arg("--demo").spawn();
+    }
 }
 
 
@@ -322,14 +334,33 @@ pub fn show_live(a: &App) {
     use slint::Model;
     thread_local!(static ODD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
     let Some(ui) = &a.ui else { return };
-    let effect = ui.global::<S>().get_effect();
-    if effect == 0 || !key_lights() || ODD.replace(!ODD.get()) {
+    let (s, have) = (ui.global::<S>(), lights::have());
+    if ODD.replace(!ODD.get()) {
         return;
     }
-    if demo() {
+    crate::maker::preview(a);
+    let effect = s.get_effect();
+    if demo() && (key_lights() || have.bar) {
         demo_effect(a, effect);
     }
-    for (i, c) in lights::keys_now().into_iter().enumerate() {
+    if have.bar || have.logo {
+        let (bar, logo) = lights::extras_now();
+        for (i, c) in bar.unwrap_or_default().into_iter().enumerate() {
+            let c = crate::rgb(c);
+            if a.live_bar.row_data(i) != Some(c) {
+                a.live_bar.set_row_data(i, c);
+            }
+        }
+        s.set_live_logo(crate::rgb(logo.unwrap_or_default()));
+    }
+    if effect == 0 || !key_lights() {
+        return;
+    }
+    let keys = lights::keys_now();
+    // the glow around the keys follows them
+    let zones = crate::keyart::quarters(&keys.map(|c| c.map(f32::from)));
+    s.set_live_zones(ModelRc::new(VecModel::from(zones.map(|c| crate::rgb(c.map(|v| v as u8))).to_vec())));
+    for (i, c) in keys.into_iter().enumerate() {
         let c = crate::rgb(c);
         if a.live_keys.row_data(i) != Some(c) {
             a.live_keys.set_row_data(i, c);
@@ -337,31 +368,61 @@ pub fn show_live(a: &App) {
     }
 }
 
+/// The demo's made-up readings.
+fn demo_live(a: &App) -> crate::fx::Live {
+    let t = &a.last;
+    let (cl, gl) = t.stats.as_ref().map_or((40.0, 50.0), |s| (s.cpu_load, s.gpu_load));
+    crate::fx::Live {
+        cpu_t: t.sensors.cpu_temp, gpu_t: t.sensors.gpu_temp, cpu_l: cl, gpu_l: gl, cpu_rpm: 3200.0, gpu_rpm: 3400.0, battery: 72, on_ac: true, charging: true,
+        profile: a.settings().profile, app_palette: None,
+    }
+}
+
 /// The demo has no core, so it runs the shown effect itself, with made-up readings.
 fn demo_effect(a: &App, effect: i32) {
     use crate::settings::Effect;
     use std::sync::{Arc, Mutex, atomic::AtomicBool};
-    thread_local!(static RUNNING: std::cell::RefCell<(i32, Arc<AtomicBool>)> = std::cell::RefCell::new((-1, Arc::default())));
+    type Running = (i32, Arc<AtomicBool>, Arc<Mutex<crate::glow::Zones>>, Arc<Mutex<settings::GlowCfg>>);
+    thread_local!(static RUNNING: std::cell::RefCell<Running> = std::cell::RefCell::new((-1, Arc::default(), Arc::default(), Arc::default())));
+    let live = demo_live(a);
+    lights::readings(&live);
     RUNNING.with_borrow_mut(|r| {
+        // the zones an effect sets reach the light bar and logo through the firmware calls,
+        // which the demo hasn't got
+        if effect >= 6 {
+            for (z, c) in r.2.lock().unwrap().into_iter().enumerate() {
+                lights::keyboard_zone(z, c);
+            }
+        }
+        let l = a.settings().lighting;
+        let mut g = l.glow.clone();
+        (g.brightness, g.color, g.speed, g.custom) = (l.brightness, l.color, l.speed, l.custom.clone());
         if r.0 == effect {
+            *r.3.lock().unwrap() = g; // its options may have changed
             return;
         }
         r.1.store(true, Ordering::Relaxed);
         let stop = Arc::new(AtomicBool::new(false));
-        *r = (effect, stop.clone());
-        lights::pretend_keyboard();
-        let (l, t) = (a.settings().lighting, &a.last);
+        let shown = Arc::new(Mutex::new([[0u8; 3]; 4]));
+        let cfg = Arc::new(Mutex::new(g));
+        *r = (effect, stop.clone(), shown.clone(), cfg.clone());
+        if key_lights() {
+            lights::pretend_keyboard();
+        }
+        if effect == 0 {
+            lights::keyboard_effect(0, 5, l.brightness, 1, l.color);
+            for (z, c) in l.zone_colors.into_iter().enumerate() {
+                lights::keyboard_zone(z, c);
+            }
+            return;
+        }
         let e = Effect::ALL[(effect as usize).min(Effect::ALL.len() - 1)];
         if let Some(m) = e.hw_mode() {
             lights::keyboard_effect(m, l.speed, l.brightness, l.direction, l.color);
             return;
         }
-        let mut g = l.glow.clone();
-        (g.brightness, g.color, g.speed) = (l.brightness, l.color, l.speed);
-        let (cfg, acer, shown, paused) = (Arc::new(Mutex::new(g)), Arc::default(), Arc::default(), Arc::default());
-        let (cl, gl) = t.stats.as_ref().map_or((40.0, 50.0), |s| (s.cpu_load, s.gpu_load));
-        let (ct, gt) = (t.sensors.cpu_temp, t.sensors.gpu_temp);
-        let live = crate::fx::Live { cpu_t: ct, gpu_t: gt, cpu_l: cl, gpu_l: gl, cpu_rpm: 3200.0, gpu_rpm: 3400.0, battery: 72, on_ac: true, charging: true, profile: t.effective_profile, app_palette: None };
+        let (acer, paused) = (Arc::default(), Arc::default());
+        let (cl, gl, ct, gt) = (live.cpu_l, live.gpu_l, live.cpu_t, live.gpu_t);
         std::thread::spawn(move || match e {
             Effect::ScreenGlow => crate::glow::run(acer, cfg, stop, shown, paused),
             Effect::Audio => crate::audio::run(acer, cfg, stop, shown, paused),
@@ -455,9 +516,12 @@ pub fn pretend(a: &mut App) {
             st.oc_when = 1;
             st.oc_core = 100;
             st.oc_mem = 300;
-            st.bar.mode = 1;
-            st.logo.mode = 2;
+            st.bar.mode = 4;
+            st.logo.mode = 4;
+            st.logo.effect = 1;
         });
+        lights::pretend_on();
+        lights::set_extras(a.settings().bar, a.settings().logo);
         a.last.clocks = (100, 300);
     }
     if let Some(ui) = &a.ui {
