@@ -142,6 +142,60 @@ fn backlight_key(scan: u32, extended: bool, both: &AtomicBool) -> Option<bool> {
 #[cfg(windows)]
 static BACKLIGHT_KEYS: AtomicBool = AtomicBool::new(false);
 
+/// When the hook last saw a keyboard light key (GetTickCount64).
+#[cfg(windows)]
+static BACKLIGHT_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Sends a keyboard light key on, and its release: like the NitroSense key it never reports
+/// one, and Windows would hold back the next press while Pulse is in front.
+#[cfg(windows)]
+fn send_backlight(up: bool, vk: u32, scan: u32) {
+    if let Some(tx) = TX.get() {
+        let _ = tx.send(KeyEvent::Backlight(up));
+        let _ = tx.send(KeyEvent::Release(vk, scan, true));
+    }
+}
+
+/// What a special key that reached Pulse's own window is.
+#[derive(Debug, PartialEq)]
+#[cfg(any(windows, test))]
+enum WindowKey {
+    Launch,
+    Backlight(bool),
+    Other,
+}
+
+/// The keyboard light keys and the NitroSense key share one key code (0xFF on the AN515-58),
+/// so the scan code has to match too.
+#[cfg(any(windows, test))]
+fn window_key_kind(vk: u32, scan: u32, extended: bool, launch: (u32, u32), seen: &AtomicBool) -> WindowKey {
+    if !ordinary_key(vk) {
+        if let Some(up) = backlight_key(scan, extended, seen) {
+            return WindowKey::Backlight(up);
+        }
+    }
+    if launch.0 != 0 && vk == launch.0 && (launch.1 == 0 || launch.1 == scan) { WindowKey::Launch } else { WindowKey::Other }
+}
+
+/// A special key pressed while Pulse's window has the focus: these can reach the window
+/// without passing the hook. True when it is the NitroSense key.
+#[cfg(windows)]
+pub fn window_key(vk: u32, scan: u32, extended: bool) -> bool {
+    let launch = (LAUNCH_VK.load(Ordering::Relaxed), LAUNCH_SCAN.load(Ordering::Relaxed));
+    match window_key_kind(vk, scan, extended, launch, &BACKLIGHT_KEYS) {
+        WindowKey::Launch => true,
+        WindowKey::Backlight(up) => {
+            // the hook, which runs first, may have handled this very press
+            let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+            if now.saturating_sub(BACKLIGHT_AT.load(Ordering::Relaxed)) > 100 {
+                send_backlight(up, vk, scan);
+            }
+            false
+        }
+        WindowKey::Other => false,
+    }
+}
+
 #[cfg(windows)]
 unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code >= 0 {
@@ -163,9 +217,9 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         if k.flags.0 & LLKHF_INJECTED_FLAG == 0 && !ordinary_key(k.vkCode) {
             if let Some(up) = backlight_key(k.scanCode, k.flags.0 & 1 != 0, &BACKLIGHT_KEYS) {
                 if down {
-                    if let Some(tx) = TX.get() {
-                        let _ = tx.send(KeyEvent::Backlight(up));
-                    }
+                    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+                    BACKLIGHT_AT.store(now, Ordering::Relaxed);
+                    send_backlight(up, k.vkCode, k.scanCode);
                 }
                 return unsafe { CallNextHookEx(None, code, wp, lp) };
             }
@@ -254,8 +308,22 @@ pub fn start(tx: Sender<KeyEvent>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{backlight_key, zone_of};
+    use super::{WindowKey, backlight_key, window_key_kind, zone_of};
     use std::sync::atomic::AtomicBool;
+
+    /// AN515-58: all three keys come as key code 0xFF; only the NitroSense key opens and closes Pulse.
+    #[test]
+    fn keys_in_pulses_window() {
+        let seen = AtomicBool::new(true);
+        let nitro = (0xFF, 0x75);
+        assert_eq!(window_key_kind(0xFF, 0x75, true, nitro, &seen), WindowKey::Launch);
+        assert_eq!(window_key_kind(0xFF, 0x70, true, nitro, &seen), WindowKey::Backlight(false));
+        assert_eq!(window_key_kind(0xFF, 0x6F, true, nitro, &seen), WindowKey::Backlight(true));
+        assert_eq!(window_key_kind(0xFF, 0x33, true, nitro, &seen), WindowKey::Other);
+        // known by its key code only: still never a keyboard light key
+        assert_eq!(window_key_kind(0xFF, 0x75, true, (0xFF, 0), &seen), WindowKey::Launch);
+        assert_eq!(window_key_kind(0xFF, 0x70, true, (0xFF, 0), &seen), WindowKey::Backlight(false));
+    }
 
     #[test]
     fn keyboard_light_keys() {

@@ -1147,7 +1147,8 @@ unsafe extern "system" fn frame_proc(
             // the NitroSense key reaching Pulse's own window instead of the keyboard hook
             WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP if wp.0 == 0xFF || ((lp.0 as usize >> 16) & 0xFF) as u32 == crate::keys::LAUNCH_SCAN.load(std::sync::atomic::Ordering::Relaxed) => {
                 let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-                if down && wp.0 as u32 == crate::keys::LAUNCH_VK.load(std::sync::atomic::Ordering::Relaxed) {
+                let scan = ((lp.0 as usize >> 16) & 0xFF) as u32;
+                if down && crate::keys::window_key(wp.0 as u32, scan, lp.0 as usize & (1 << 24) != 0) {
                     let _ = slint::invoke_from_event_loop(launch_pressed);
                 }
                 LRESULT(0)
