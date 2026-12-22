@@ -3,7 +3,7 @@
 **Fans, power modes and keyboard lighting for Acer Nitro, Predator and ALG gaming laptops.**
 
 Pulse replaces NitroSense, PredatorSense and AcerSense with one small, fast app for Windows and Linux. It opens
-with the laptop's NitroSense key, runs as administrator without a permission prompt every time,
+with the laptop's NitroSense key, never shows a permission prompt after the install,
 and opens in under a tenth of a second (NitroSense takes 6 to 12). On top of what Acer's apps do,
 it adds fan curves, keyboard lighting that follows your screen, music or temperatures, game
 profiles with an fps overlay, and a phone remote.
@@ -55,12 +55,13 @@ profiles with an fps overlay, and a phone remote.
 | **Always answers the key** | Starts at sign-in, restarts itself if it ever stops, re-arms the key after sleep |
 | **Reversible** | Acer's app is switched off, not removed; uninstalling Pulse puts it back exactly as it was |
 | **Fan curves** | Draw a temperature-to-speed curve per fan, with a safety guard |
-| **Lighting Acer doesn't have** | Screen glow, Audio, Thermal, Album art, notification flash, presets |
-| **Games** | Per-game profiles, fps and 1 % low (DirectX, Vulkan, OpenGL), in-game overlay, game boost, session reports |
-| **Phone remote** | Everything from your phone on the same Wi-Fi, plus an Android app with notifications |
+| **Lighting Acer doesn't have** | 13 effects drawn by Pulse (Screen glow, Audio, Thermal, Typing, Aurora, Fire and more), layers, notification flash, presets |
+| **Games** | Per-game profiles, fps and 1 % low (DirectX, Vulkan, OpenGL), in-game overlay, game boost, session reports, throttle detector |
+| **Phone remote** | Everything from your phone on the same Wi-Fi, plus an Android app with notifications, a widget and a quick-settings tile |
 | **Fast** | Window on screen in 0.08 s (NitroSense: 6.5 s, 11.7 s the first time) |
 | **Light** | 76 MB with the window open (NitroSense: 184 MB), 0.4 % CPU (NitroSense: 4.4 %) |
 | **One file** | `Pulse-Setup.exe` is the installer and the app; no runtimes to install |
+| **Windows and Linux** | The same features on both; Linux installs with [one command](#linux) and updates itself |
 
 <table>
 <tr>
@@ -106,6 +107,8 @@ ground on their laptops.
 | One-colour keyboards (brightness, Static, Breathing) | ✅ | ✅ |
 | Per-key keyboards | ✅ (PredatorSense) | As 4 zones for now ([roadmap](#roadmap)) |
 | Screen glow, Audio, Thermal, Album art | ❌ | ✅ |
+| Typing, Aurora, Fire, App colours and five more | ❌ | ✅ |
+| Layers: microphone muted, Caps Lock, battery low | ❌ | ✅ |
 | Lighting presets, notification flash | ❌ | ✅ |
 | Backlight off after 30 s idle | ✅ | ✅ |
 | **Settings** | | |
@@ -133,6 +136,8 @@ Measured on a Nitro 5 AN515-58; see [Performance](#performance).
 | **Audio lighting** | Spectrum or pulse with beat detection, or album colours |
 | **Thermal lighting** | Ice blue to magma with temperature, breathing faster under load |
 | **Album art lighting** | Colours from the cover of what's playing |
+| **Typing and eight more effects** | Key presses that ripple across the keys, App colours, Load meter, Battery, Aurora, Fire, Airflow, Power mode, Daylight |
+| **Layers** | Microphone muted, Caps Lock and low battery shown on top of the lighting |
 | **Lighting presets** | Save and apply lighting by name; game profiles can use them |
 | **Notification flash** | Keys pulse on chat and Windows notifications |
 | **Game profiles** | Power, fans and lighting switch while a game is in front, shown with the game's own name and icon |
@@ -140,16 +145,20 @@ Measured on a Nitro 5 AN515-58; see [Performance](#performance).
 | **In-game overlay** | Click-through, never steals focus: mode, fps, temperatures, loads, fans |
 | **Game boost** | Closes background apps you pick, the polite way, and reports the memory freed |
 | **Session reports and weekly summary** | Length, peak and average temperatures, fps, time above 85° |
+| **Throttle detector** | Session reports say when the CPU or GPU slowed itself down from heat, for how long and by how much |
 | **Cooling health** | Notices when the fans need cleaning |
 | **Temperature alert** | Keyboard flashes red, the overlay shows why |
 | **Windows power mode sync** | Windows' own power mode follows the Acer mode |
 | **Phone remote and Android app** | Everything from the phone, plus media keys, lock, sleep, shut down, a second-screen view and alerts |
+| **Quick panel and shortcuts** | Temperatures, mode, fans and lighting in one click on the tray icon, or from the keyboard |
 | **Teach the key** | Use another key to open Pulse |
 | **Reversible install** | Acer's app switched off, and restored exactly on uninstall |
 
 ---
 
 ## Install
+
+This is the Windows install. On Linux it's [one command](#linux).
 
 **Requirements:** an Acer Nitro, Predator or ALG gaming laptop ([list](docs/models.md#model-list)),
 Windows 10 or 11 (64-bit), an administrator account for the one-time install.
@@ -175,7 +184,7 @@ Windows 10 or 11 (64-bit), an administrator account for the one-time install.
 
 **Code signing:** Pulse isn't code-signed yet. It applied to the [SignPath Foundation](https://signpath.org/),
 which signs open-source projects for free, but the application was turned down for now because the
-project isn't well known enough yet. Every release is still built by GitHub Actions from this
+project isn't well known enough yet. Since 1.8.0, GitHub Actions builds every release from this
 repository, and `SHA256SUMS.txt` in each release lets you check the download. See the
 [code signing policy](CODE_SIGNING_POLICY.md).
 
@@ -247,9 +256,12 @@ It:
 
 | To | Do |
 |---|---|
-| Open Pulse | Press the **NitroSense key** (Predator: PredatorSense key), or open it from the Start menu, or click the tray icon |
+| Open Pulse | Press the **NitroSense key** (Predator: PredatorSense key), or open it from the Start menu, or double-click the tray icon |
 | Switch power mode | The switch at the top of the window, the tray menu, a game profile, or the phone |
+| See temperatures and switch modes quickly | Click the tray icon for the **quick panel**; double-click opens the window |
 | Show or hide the in-game overlay | `Ctrl` + `Alt` + `O` |
+| Next power mode, next effect, lights off / on | `Ctrl` + `Alt` + `P`, `E` or `K` |
+| Change the keyboard brightness | The slider on the Lighting tab, or the keyboard's own Fn keys (Fn+F9 / F10 on the AN515-58) |
 | Close the window | The ✕ button; Pulse keeps running in the tray and frees the window's memory |
 | Quit completely | Tray icon > **Quit Pulse** |
 | Use the phone | Phone button in the title bar > Phone remote on > scan the code |
@@ -300,6 +312,9 @@ Full details, with every option: **[docs/features.md](docs/features.md)**.
 
 **Layers** go over the lighting: red on the right while the microphone is muted, white on the
 left with Caps Lock, amber pulses when the battery runs low.
+
+**The keyboard's own brightness keys** (Fn+F9 / F10 on the AN515-58) move the brightness in Pulse
+too, in steps of 20 %, so the app always matches the keyboard.
 
 Plus nine recent colours, a colour mixer, named **presets**, **notification flash** (keys pulse on
 chat and Windows notifications) and a **backlight timeout**. One-colour keyboards get the
@@ -477,19 +492,20 @@ administrators, and so do Windows' graphics events used for fps.
 
 **Does it work on Windows 10?** It should (Windows 10 1809 or newer); it's developed on Windows 11.
 
-**Does it use the internet?** No. See [Privacy and safety](#privacy-and-safety).
+**Does it use the internet?** Not on Windows. On Linux only its updater does, once a day, and you can switch it off. See [Privacy and safety](#privacy-and-safety).
 
 ---
 
 ## Privacy and safety
 
-- Pulse never connects to the internet. No accounts, no telemetry, no updates in the background.
+- No accounts and no telemetry. On Windows, Pulse never connects to the internet, not even to check for updates.
+- On Linux, a separate updater asks GitHub for a newer release once a day. Settings > "Auto-update" switches it off, and installing with `--no-updates` leaves it out.
 - The phone remote answers only devices on your local network that know the 128-bit pairing key.
   The setup adds its firewall rules, so Windows never asks: the local subnet is allowed on Private networks only, Public networks are blocked, and uninstalling removes both.
 - Screen glow reads a tiny shrunk copy of the screen on the graphics card to pick colours. Nothing is saved or sent.
 - The NitroSense key, the shortcuts and "Teach the key" compare key codes only. Typed keys are never recorded.
   The Typing effect only counts which quarter of the keyboard a press was in, in memory, to light it; which key is never kept, logged or sent.
-- Everything Pulse keeps is in `%APPDATA%\Pulse` (settings, history, log) and `C:\ProgramData\Pulse` (the backup of Acer's app).
+- On Windows, everything Pulse keeps is in `%APPDATA%\Pulse` (settings, history, log) and `C:\ProgramData\Pulse` (the backup of Acer's app).
 
 ---
 
@@ -505,11 +521,14 @@ Planned or wanted, roughly in order. Details of each, with what's known about th
 - [ ] CPU / GPU overclocking profiles on Predators
 - [ ] GPU mode (MUX switch)
 - [ ] USB charging when off, boot sound
+- [ ] The keyboard's own brightness keys on more models (tested on the AN515-58)
 - [ ] Code-signed releases, so there's no "Unknown publisher" (SignPath turned down the first application; Pulse will apply again once it's better known. See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md))
 
 ---
 
 ## Build from source
+
+These steps are for Windows; for Linux see [docs/linux.md](docs/linux.md).
 
 Requirements: Windows 10 or 11, [Rust](https://rustup.rs) (stable, MSVC toolchain, with the Visual Studio C++ build tools).
 

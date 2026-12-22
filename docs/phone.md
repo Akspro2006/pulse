@@ -72,7 +72,7 @@ notifications, vibration. Source: `android/`.
   switched on. The QR code carries it in the link's `#k=` part, which browsers never send over the
   network; the page keeps it on the phone and sends it in a request header. Requests without the
   right key are refused.
-- Pulse never connects to the internet; the phone talks to the laptop directly.
+- The phone talks to the laptop directly; nothing goes through the internet.
 
 ## For developers
 

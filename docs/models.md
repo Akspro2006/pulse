@@ -84,7 +84,7 @@ Columns:
 | One-colour keyboard: brightness, effects | Expected | Expected ⁴ | n/a | Expected | n/a | n/a | n/a | n/a | n/a | Untested ⁹ |
 | Screen glow, Audio, Thermal, Album art lighting | n/a | **Tested** | Expected | Partial ⁴ | Expected | Expected | Partial ⁵ | Expected | Expected | Untested ⁹ ¹² |
 | Rear light bar, lid logo LEDs | n/a | n/a | n/a | n/a | Not yet ⁶ | Not yet ⁶ | Not yet ⁶ | Not yet ⁶ | n/a | Not yet |
-| NitroSense / PredatorSense key opens Pulse | Expected | Expected ⁷ | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Untested ¹³ |
+| NitroSense / PredatorSense key opens Pulse | Expected | **Tested** ⁷ | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Untested ¹³ |
 | Switch off Acer's app, restore on uninstall | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | n/a |
 | CPU / GPU overclocking profiles | n/a | n/a | n/a | n/a | Not yet | Not yet | Not yet | Not yet | n/a | Not yet |
 | GPU mode / MUX switch | n/a | n/a | Not yet | n/a | n/a | Not yet | Not yet | n/a | n/a | Not yet |
@@ -97,7 +97,7 @@ Columns:
 4. Most Nitro V and Nitro Lite keyboards have one colour (white or blue); a few Nitro V 16 / 17 SKUs have 4 zones. Some Nitro 5 SKUs are red-only. Pulse picks per laptop.
 5. Per-key keyboards are driven as 4 zones (each zone a quarter of the keyboard, left to right). Per-key colours need the keyboard's own USB protocol.
 6. Predator light bars and logos use the firmware's LED methods (`SetGamingLED`, `SetGamingLEDBehavior`, `SetGamingLEDColor`); not wired up yet.
-7. The key works through a firmware event that Pulse switches on (as Acer's service did). On the AN515-58 the event and the switch are in place; confirming it end to end is in progress.
+7. The key works through a firmware event that Pulse switches on (as Acer's service did). Tested on the AN515-58.
 8. Everything that doesn't depend on the model: game profiles, in-game overlay, frame rate (DirectX, Vulkan, OpenGL), game boost, session reports, weekly summary, cooling health, temperature alerts, notification flash, phone remote and Android app, Windows / Menu key lock, sticky keys, Windows power mode sync.
 9. **Linux column**: Pulse on Linux, any family. The same firmware calls as on Windows, through Pulse's own kernel driver; **nobody has run it on a laptop yet**. See [linux.md](linux.md).
 10. Through the kernel's platform profile (Linux 6.8+ on the first Predators, 6.14+ on the AN515-58, or any model with the `acer_wmi.predator_v4=1` option), else through Pulse's driver.

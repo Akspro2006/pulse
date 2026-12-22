@@ -31,8 +31,9 @@ All team members use multi-factor authentication for GitHub and SignPath.
 
 ## Privacy
 
-Pulse does not send any information to any networked system unless you ask it to. It never
-connects to the internet: no accounts, no telemetry, no update checks. The optional phone remote
+Pulse does not send any information about you to any networked system unless you ask it to: no
+accounts, no telemetry. On Windows it never connects to the internet. On Linux, a separate updater
+asks GitHub for a newer release once a day, which you can switch off. The optional phone remote
 answers only devices on your local network that know its pairing key. See
 [Privacy and safety](README.md#privacy-and-safety).
 
