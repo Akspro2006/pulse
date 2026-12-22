@@ -3365,7 +3365,7 @@ fn snapshot_mode(dir: std::path::PathBuf) {
         let n = step.get();
         if demo {
             step.set(n + 1);
-            let limit = std::env::var("PULSE_DEMO_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
+            let limit: u32 = std::env::var("PULSE_DEMO_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
             if n > limit { let _ = slint::quit_event_loop(); }
             return;
         }
