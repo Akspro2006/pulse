@@ -801,7 +801,7 @@ function build() {
   seg("usbSeg", ["Off", "To 30%", "To 20%", "To 10%"], i => send({ usb: USB[i] }, { usb: USB[i] }));
   $("bootSound").onclick = () => { const on = $("bootSound").getAttribute("aria-checked") !== "true"; send({ boot_sound: on }, { boot_sound: on ? 1 : 0 }); };
   for (const k of ["bar", "logo"]) {
-    seg(k + "Seg", ["Leave as is", "Like the keys", "Own colour", "Off"], i => send({ [k]: { mode: i } }, { [k + "_mode"]: i }));
+    seg(k + "Seg", ["Leave as is", "Like keys", "Own colour", "Off"], i => send({ [k]: { mode: i } }, { [k + "_mode"]: i }));
     $(k + "Sw").onclick = e => { const b = e.target.closest("button"); if (b) send({ [k]: { mode: 2, color: b.dataset.c } }, { [k + "_mode"]: 2, [k + "_color"]: b.dataset.c }); };
     fader(k + "Br", k + "BrV", "%", v => send({ [k]: { brightness: v } }, { [k + "_br"]: v }), 5, 100);
   }
