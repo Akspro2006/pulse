@@ -33,15 +33,4 @@ bus.register_object("/org/freedesktop/Notifications", Gio.DBusNodeInfo.new_for_x
 Gio.bus_own_name_on_connection(bus, "org.mpris.MediaPlayer2.test", 0, None, None)
 Gio.bus_own_name_on_connection(bus, "org.freedesktop.Notifications", 0, None, None)
 
-
-def notify():
-    other = Gio.DBusConnection.new_for_address_sync(
-        Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION),
-        Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION)
-    args = GLib.Variant("(susssasa{sv}i)", ("test", 0, "", "Hello", "There", [], {}, 1000))
-    other.call("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", args, None, 0, 1000, None, None)
-    return True
-
-
-GLib.timeout_add(2000, notify)
 GLib.MainLoop().run()
