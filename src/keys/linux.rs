@@ -15,7 +15,7 @@
 //! Without the helper (no systemd, or a Pulse that isn't installed) the same code runs
 //! inside Pulse if this account may read the input devices anyway.
 
-use super::{BLOCK_WIN, KeyEvent, LAUNCH_BLOCK, LAUNCH_VK, LEARN_LIGHT, LEARNING, LIGHT_KEYS, SHORTCUTS, Shortcut, zone_of};
+use super::{BLOCK_WIN, KeyEvent, LAUNCH_BLOCK, LAUNCH_VK, LEARN_LIGHT, LEARNING, LIGHT_KEYS, LOCK_POPUP, SHORTCUTS, Shortcut, zone_of};
 use std::collections::HashSet;
 use std::ffi::CString;
 use std::io::{Read, Write};
@@ -58,14 +58,50 @@ pub fn idle_ms() -> Option<u32> {
     LAST_INPUT.lock().unwrap().map(|t| t.elapsed().as_millis().min(u32::MAX as u128) as u32)
 }
 
-/// Caps Lock, from the keyboard's own light (readable by everyone, no key events needed).
+/// The files behind the keyboards' Caps, Num and Scroll Lock lights (readable by everyone, no
+/// key events needed).
+fn lock_lights() -> [Vec<std::path::PathBuf>; 3] {
+    let all: Vec<_> = std::fs::read_dir("/sys/class/leds").into_iter().flatten().flatten().map(|e| e.path()).collect();
+    ["::capslock", "::numlock", "::scrolllock"].map(|n| all.iter().filter(|p| p.to_string_lossy().ends_with(n)).map(|p| p.join("brightness")).collect())
+}
+
+fn lit(files: &[std::path::PathBuf]) -> bool {
+    files.iter().any(|f| std::fs::read_to_string(f).is_ok_and(|v| v.trim() != "0"))
+}
+
 pub fn caps_on() -> bool {
-    std::fs::read_dir("/sys/class/leds")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().ends_with("::capslock"))
-        .any(|e| std::fs::read_to_string(e.path().join("brightness")).is_ok_and(|v| v.trim() != "0"))
+    lit(&lock_lights()[0])
+}
+
+/// Reports the lock keys for the pop-up, while it is wanted.
+fn watch_locks(tx: Sender<KeyEvent>) {
+    let mut files = lock_lights();
+    let mut was: Option<[bool; 3]> = None;
+    let mut turn = 0u32;
+    loop {
+        if !LOCK_POPUP.load(Ordering::Relaxed) {
+            was = None;
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        }
+        // keyboards come and go
+        turn += 1;
+        if turn % 25 == 0 {
+            let new = lock_lights();
+            if new != files {
+                files = new;
+                was = None;
+            }
+        }
+        let now: [bool; 3] = std::array::from_fn(|i| lit(&files[i]));
+        for i in 0..3 {
+            if was.is_some_and(|w| w[i] != now[i]) && tx.send(KeyEvent::Lock(i as u8, now[i])).is_err() {
+                return;
+            }
+        }
+        was = Some(now);
+        std::thread::sleep(Duration::from_millis(150));
+    }
 }
 
 /// Whether this account can read a keyboard's event device by itself.
@@ -74,6 +110,8 @@ fn may_read_devices() -> bool {
 }
 
 pub fn start(tx: Sender<KeyEvent>) {
+    let locks = tx.clone();
+    let _ = std::thread::Builder::new().name("locks".into()).spawn(move || watch_locks(locks));
     let _ = std::thread::Builder::new().name("keys".into()).spawn(move || {
         let mut told = false;
         loop {

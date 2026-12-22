@@ -55,7 +55,7 @@ profiles with an fps overlay, and a phone remote.
 | **Always answers the key** | Starts at sign-in, restarts itself if it ever stops, re-arms the key after sleep |
 | **Reversible** | Acer's app is switched off, not removed; uninstalling Pulse puts it back exactly as it was |
 | **Fan curves** | Draw a temperature-to-speed curve per fan, with a safety guard |
-| **Lighting Acer doesn't have** | 13 effects drawn by Pulse (Screen glow, Audio, Thermal, Typing, Aurora, Fire and more), effects you make and share yourself, night lighting, a game's keys lit up, layers, notification flash, presets |
+| **Lighting Acer doesn't have** | 13 effects drawn by Pulse (Screen glow, Audio, Thermal, Typing, Aurora, Fire and more), effects you make and share yourself, a different effect on each quarter, night lighting, a game's keys lit up, layers, notification flash, presets |
 | **Games** | Per-game profiles, fps and 1 % low (DirectX, Vulkan, OpenGL), in-game overlay, game boost, session reports, throttle detector |
 | **Phone remote** | Everything from your phone on the same Wi-Fi, plus an Android app with notifications, a widget and a quick-settings tile |
 | **Fast** | Window on screen in 0.08 s (NitroSense: 6.5 s, 11.7 s the first time) |
@@ -300,6 +300,7 @@ Full details, with every option: **[docs/features.md](docs/features.md)**.
 - **Quiet**, **Balanced**, **Performance**: the laptop's own power modes. The switch shows the mode actually running (on battery the firmware may hold Performance back).
 - Windows' own power mode follows (can be switched off).
 - CPU and GPU clocks and loads, battery, memory.
+- **Battery health**: how worn it is, its charge cycles, and which apps drain it most.
 
 ### Keyboard lighting
 
@@ -313,6 +314,7 @@ Full details, with every option: **[docs/features.md](docs/features.md)**.
 | | **Load meter**, **Battery**: the keys fill with the load or the charge |
 | | **Aurora** (4 palettes), **Fire**, **Daylight** (follows the clock) |
 | | **Airflow**: light runs at the fans' speed; **Power mode**: the mode's colour |
+| | **Mix**: a different effect on each quarter of the keyboard |
 | | **Typing**: key presses ripple across the keyboard in new colours, like a chain reaction |
 
 **Layers** go over the lighting: red on the right while the microphone is muted, white on the
@@ -348,6 +350,8 @@ Acer's service did. **Teach the key** in Settings lets you pick another key inst
 - **Temperature alert**: the keyboard flashes red and the overlay shows why.
 - **Windows and Menu keys off** while gaming; **Sticky Keys shortcut** off.
 - **Tray icon** in the keyboard's live colours, with power, fan and lighting menus.
+- **Lock key pop-up**: shows for a moment when Caps, Num or Scroll Lock changes.
+- **Charging sounds**: six sets for plugging in and unplugging, in place of the system's.
 - **°C or °F** everywhere.
 
 ---
@@ -510,8 +514,9 @@ administrators, and so do Windows' graphics events used for fps.
   The setup adds its firewall rules, so Windows never asks: the local subnet is allowed on Private networks only, Public networks are blocked, and uninstalling removes both.
 - Screen glow reads a tiny shrunk copy of the screen on the graphics card to pick colours. Nothing is saved or sent.
 - The NitroSense key, the shortcuts and "Teach the key" compare key codes only. Typed keys are never recorded.
+  The lock key pop-up looks at Caps, Num and Scroll Lock only.
   The Typing effect only counts which quarter of the keyboard a press was in, in memory, to light it; which key is never kept, logged or sent.
-- On Windows, everything Pulse keeps is in `%APPDATA%\Pulse` (settings, history, log) and `C:\ProgramData\Pulse` (the backup of Acer's app).
+- On Windows, everything Pulse keeps is in `%APPDATA%\Pulse` (settings, history, which apps drained the battery, log) and `C:\ProgramData\Pulse` (the backup of Acer's app).
 
 ---
 
@@ -562,6 +567,9 @@ APKs are signed with a debug key.
 | `src/model.rs` | Works out the laptop's keyboard, fans, power modes and Acer app |
 | `src/core.rs` | Background loop: sensors, fan curves, safety guard, lighting, profiles |
 | `src/glow.rs`, `audio.rs`, `fx.rs`, `media.rs` | Screen glow, Audio, Thermal and Album art lighting |
+| `src/mixer.rs` | The effect mixer |
+| `src/battery.rs`, `src/sounds.rs` | Battery wear and drain; the charging sounds |
+| `src/popups.rs` | The lock key pop-up, and the window's side of those |
 | `src/fps.rs` | Frame rate: Windows' DirectX and graphics-kernel events, or the X server's Present events on Linux |
 | `src/insights.rs` | Session reports, weekly summary, cooling health |
 | `src/keys.rs` | Key hook (NitroSense key, Windows key lock, shortcuts); on Linux a separate key helper (`keys/linux.rs`) |

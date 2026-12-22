@@ -19,6 +19,9 @@ export struct Rule {
 
 export struct MyFx { name: string, on: bool, colors: [color] }
 
+// what used the battery: an app, or (not app) the laptop itself
+export struct DrainApp { name: string, icon: image, app: bool, share: float, wh: float }
+
 export struct AppItem {
     exe: string,
     name: string,
@@ -177,7 +180,7 @@ export global S {
     callback paint(float, float, bool);        // place in key widths; true where a stroke starts
     callback paint-clear();
     // what a colour picked in the Lighting tab is for: -1 effect, 0..3 zone, 5 painted keys
-    out property <int> color-target: effect == 0 ? (painting && key-lights ? 5 : sel-zone) : -1;
+    out property <int> color-target: effect == 0 ? (painting && key-lights ? 5 : sel-zone) : effect == 26 ? sel-zone : -1;
     out property <color> color-now: color-target < 0 ? fx-color : color-target == 5 ? paint-color : zone-colors[sel-zone];
 
     // ---- effects the person made
@@ -199,6 +202,35 @@ export global S {
     callback maker-begin(int);
     callback maker-save();
     callback maker-drop-color(int);
+
+    // ---- the effect mixer: the effect on each quarter of the keyboard
+    in property <[int]> mix: [7, 11, 13, 8];
+    callback mix-set(int, int);                // quarter, effect
+
+    // ---- lock-key pop-up and charging sounds
+    in-out property <bool> sounds-open;
+    in-out property <bool> lock-popup;
+    in-out property <bool> charge-sounds;
+    in-out property <int> charge-in;
+    in-out property <int> charge-out;
+    in-out property <float> charge-volume: 70;
+    out property <[string]> charge-names: ["Glass", "Power up", "Marimba", "Arcade", "Reactor", "Soft", "No sound"];
+    callback popups-changed(int);              // 1, 2: also play the plug-in or unplug sound
+    callback lock-try();
+
+    // ---- battery health
+    in-out property <bool> bat-open;
+    in property <bool> bat-there;
+    in property <float> bat-health: -1;        // % of when it was new, -1 unknown
+    in property <string> bat-verdict;
+    in property <float> bat-design;            // Wh
+    in property <float> bat-full;
+    in property <int> bat-cycles: -1;
+    in property <string> bat-now;
+    in property <string> bat-span;
+    in property <[DrainApp]> bat-apps;
+    callback bat-show();
+    callback bat-forget();
 
     // ---- night lighting (times in minutes after midnight)
     in-out property <bool> night-open;
@@ -386,7 +418,7 @@ export global S {
     public pure function effect-name(e: int) -> string {
         return ["Static", "Breathing", "Neon", "Wave", "Shifting", "Zoom", "Screen glow", "Thermal", "Audio", "Album art",
             "App colours", "Load meter", "Battery", "Aurora", "Fire", "Airflow", "Power mode", "Daylight", "Typing",
-            "Code rain", "Fireworks", "Lava lamp", "Starlight", "Snake", "Vortex", "My effects"][e];
+            "Code rain", "Fireworks", "Lava lamp", "Starlight", "Snake", "Vortex", "My effects", "Mix"][e];
     }
     // each power mode has its own colour: calm blue, the Pulse cyan, ember red, magma, leaf green
     public pure function mode-col(p: int) -> color {
@@ -803,14 +835,14 @@ component Keyboard inherits Rectangle {
         Rectangle { x: 3px; y: 1px; width: parent.width - 6px; height: 1px; background: #ffffff14; }
     }
     // painting: drag over the keys
-    if root.pickable && S.painting && S.key-lights : TouchArea {
+    if root.pickable && S.effect == 0 && S.painting && S.key-lights : TouchArea {
         mouse-cursor: crosshair;
         pointer-event(e) => {
             if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) { S.paint(self.mouse-x / 1px / root.ux, self.mouse-y / 1px / root.uy, true); }
         }
         moved => { if (self.pressed) { S.paint(self.mouse-x / 1px / root.ux, self.mouse-y / 1px / root.uy, false); } }
     }
-    if root.pickable && !(S.painting && S.key-lights) : Rectangle {
+    if root.pickable && (S.effect != 0 || !(S.painting && S.key-lights)) : Rectangle {
         for zz in 4 : Rectangle {
             x: (zz < 3 ? zz * 5 : 15.25) * root.ux * 1px - 3px;
             width: (zz < 3 ? 5 : 4) * root.ux * 1px + 6px;
@@ -969,7 +1001,7 @@ component XRay inherits Rectangle {
         x: 216px; y: 180px; width: 680px; height: 160px;
         lit: root.boot;
         opacity: root.f-keys;
-        pickable: S.page == 2 && S.effect == 0;
+        pickable: S.page == 2 && (S.effect == 0 || S.effect == 26);
     }
 
     // palm rest x-ray: battery pack under it, speakers at the corners, touchpad on top
@@ -1270,6 +1302,17 @@ component PowerPanel inherits Rectangle {
     }
 }
 
+component FxChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    callback clicked();
+    height: 28px; border-radius: 14px;
+    background: on ? S.glacier.transparentize(0.86) : transparent;
+    border-width: 1px; border-color: on ? S.glacier : ta.has-hover ? S.haze : S.wire;
+    Text { text: root.label; color: root.on ? S.frost : S.haze; font-size: 13px; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 // one row in the effect list, with a tiny live preview of the effect
 component EffectRow inherits Rectangle {
     in property <int> fx;
@@ -1300,6 +1343,7 @@ component EffectRow inherits Rectangle {
         if (fx == 22) { return S.fx-color.mix(#0d1a2c, Math.max(0.1, Math.sin(S.t * (60 + z * 23) * 1deg + z * 2rad))); }
         if (fx == 23) { return Math.abs(z - Math.mod(S.t * 1.5, 5) + 0.6) < 1.1 ? #2bd94b : #0d1a2c; }
         if (fx == 24) { return hsv(Math.mod(S.t * 90 + Math.abs(z - 1.5) * 80, 360), 0.9, 1); }
+        if (fx == 26) { return [#3fd0ff, #2bd94b, #ff9620, #ff3bc4][z].mix(#000, 0.75 + 0.25 * Math.sin(S.t * 80deg + z * 90deg)); }
         if (fx == 25) { return hsv(Math.mod(340 + z * 55 - S.t * 40 + 36000, 360), 0.8, 1); }
         return S.heat(45 + z * 14);
     }
@@ -1328,7 +1372,7 @@ component LightingPanel inherits Rectangle {
     property <int> group;
     init => { group = S.effect >= 19 && S.effect <= 24 && S.key-lights ? 2 : S.effect >= 6 ? 1 : 0; }
     // effects whose speed can be set
-    property <bool> has-speed: (S.effect >= 1 && S.effect <= 5) || S.effect == 13 || S.effect == 14 || S.effect == 15 || (S.effect >= 18 && S.effect <= 24);
+    property <bool> has-speed: (S.effect >= 1 && S.effect <= 5) || S.effect == 13 || S.effect == 14 || S.effect == 15 || (S.effect >= 18 && S.effect <= 24) || S.effect == 26;
     if S.kb-kind == 2 : Text {
         x: 0px; y: 0px; width: 600px; wrap: word-wrap; color: S.haze; font-size: 14px;
         text: !S.on-windows ? "Pulse can't reach the keyboard light here: on Linux it needs Pulse's own driver (see docs/linux.md). The Fn shortcut still sets the backlight."
@@ -1350,8 +1394,8 @@ component LightingPanel inherits Rectangle {
     for e in (S.zoned && root.group == 0 ? 6 : 0) : EffectRow { x: e < 3 ? 0px : 160px; y: 70px + Math.mod(e, 3) * 34px; width: 156px; fx: e; }
     if S.zoned && root.group == 2 : Text { x: 0px; y: 46px; color: S.haze; font-size: 12.5px; text: "Made for keyboards with a light under every key"; }
     for e in (S.zoned && root.group == 2 ? 6 : 0) : EffectRow { x: e < 3 ? 0px : 160px; y: 70px + Math.mod(e, 3) * 34px; width: 156px; fx: e + 19; }
-    for e in (S.zoned && root.group == 1 ? 14 : 0) : EffectRow {
-        x: Math.mod(e, 3) * 113px; y: 46px + Math.floor(e / 3) * 31px; width: 111px; fx: e == 13 ? 25 : e + 6; compact: true;
+    for e in (S.zoned && root.group == 1 ? 15 : 0) : EffectRow {
+        x: Math.mod(e, 3) * 113px; y: 46px + Math.floor(e / 3) * 31px; width: 111px; fx: e >= 13 ? e + 12 : e + 6; compact: true;
     }
 
     Rectangle { x: 346px; y: 0px; width: 1px; height: 206px; background: S.wire; visible: S.kb-kind != 2; }
@@ -1547,6 +1591,34 @@ component LightingPanel inherits Rectangle {
                 x: 340px + i * 96px; y: 0px; width: 88px; height: 56px;
                 Rectangle { x: 0px; y: 6px; width: 88px; height: 18px; border-radius: 9px; background: h.c.mix(#000, i == 0 ? 0.35 : 1); }
                 Text { x: 0px; y: 32px; text: h.t; color: S.haze; font-size: 12.5px; }
+            }
+        }
+        if S.effect == 26 : Rectangle {
+            x: 0px; y: 0px; width: 732px; height: 210px;
+            Text { x: 546px; y: 0px; width: 186px; wrap: word-wrap; text: "Each effect keeps the options you set on its own page."; color: S.haze; font-size: 12px; }
+            for q in 4 : Rectangle {
+                property <bool> sel: S.sel-zone == q;
+                x: q * 185px; y: 50px; width: 177px; height: 44px; border-radius: 10px;
+                background: self.sel ? S.glacier.transparentize(0.88) : transparent;
+                border-width: 1px; border-color: self.sel ? S.glacier : qta.has-hover ? S.haze : S.wire;
+                Text { x: 12px; y: 5px; text: ["Left", "Centre left", "Centre right", "Right"][q]; color: S.haze; font-size: 11.5px; }
+                Text { x: 12px; y: 20px; text: S.mix[q] == 0 ? "One colour" : S.effect-name(S.mix[q]); color: S.frost; font-size: 14px; }
+                qta := TouchArea { mouse-cursor: pointer; clicked => { S.sel-zone = q; } }
+                if S.mix[q] == 0 : Rectangle {
+                    x: parent.width - 38px; width: 26px; height: 26px; border-radius: 13px; background: S.zone-colors[q];
+                    border-width: 1.5px; border-color: cta.has-hover ? S.frost : S.wire;
+                    cta := TouchArea { mouse-cursor: pointer; clicked => {
+                        S.sel-zone = q; S.picker-target = q;
+                        S.ph = S.zone-colors[q].to-hsv().hue; S.ps = S.zone-colors[q].to-hsv().saturation; S.pv = S.zone-colors[q].to-hsv().value;
+                        S.picker-open = true;
+                    } }
+                }
+            }
+            for e in (S.key-lights ? 21 : 15) : FxChip {
+                property <int> fx: e == 0 ? 0 : e < 14 ? e + 5 : e == 14 ? 25 : e + 4;
+                x: Math.mod(e, 7) * 105px; y: 106px + Math.floor(e / 7) * 34px; width: 101px;
+                label: self.fx == 0 ? "One colour" : S.effect-name(self.fx); on: S.mix[S.sel-zone] == self.fx;
+                clicked => { S.mix-set(S.sel-zone, self.fx); }
             }
         }
         if S.effect == 25 : Rectangle {
@@ -1893,17 +1965,6 @@ component LayersSheet inherits Sheet {
     TextButton { x: root.w - self.width - 26px; y: root.h - 58px; label: "Done"; primary: true; clicked => { S.layers-open = false; } }
 }
 
-component FxChip inherits Rectangle {
-    in property <string> label;
-    in property <bool> on;
-    callback clicked();
-    height: 28px; border-radius: 14px;
-    background: on ? S.glacier.transparentize(0.86) : transparent;
-    border-width: 1px; border-color: on ? S.glacier : ta.has-hover ? S.haze : S.wire;
-    Text { text: root.label; color: root.on ? S.frost : S.haze; font-size: 13px; }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-}
-
 // a time of day, half an hour at a time
 component TimeStepper inherits Rectangle {
     in property <string> label;
@@ -1960,6 +2021,91 @@ component NightSheet inherits Sheet {
         Fader { x: 0px; y: 208px; width: 300px; step: 5; value <=> S.night-max; committed => { S.night-changed(); } }
     }
     TextButton { x: root.w - self.width - 26px; y: root.h - 58px; label: "Done"; primary: true; clicked => { S.night-open = false; } }
+}
+
+component SoundRow inherits Rectangle {
+    in property <string> label;
+    in-out property <int> value;
+    callback picked();
+    height: 58px;
+    Text { x: 0px; y: 0px; text: root.label; color: S.frost; font-size: 14px; }
+    for n[i] in S.charge-names : FxChip {
+        x: i * 95px; y: 24px; width: 89px; label: n; on: root.value == i;
+        clicked => { root.value = i; root.picked(); }
+    }
+}
+
+component SoundsSheet inherits Sheet {
+    w: 716px; h: 470px;
+    dismiss => { S.sounds-open = false; }
+    Text { x: 26px; y: 22px; text: "Pop-ups and sounds"; color: S.frost; font-size: 19px; font-weight: 600; }
+    Setting {
+        x: 26px; y: 62px; width: root.w - 52px;
+        label: "Lock key pop-up"; note: "Shows for a moment when Caps, Num or Scroll Lock goes on or off";
+        Toggle { x: parent.width - self.width; y: 16px; checked <=> S.lock-popup; toggled => { S.popups-changed(0); } }
+        TextButton { x: parent.width - self.width - 70px; y: 12px; label: "Show it"; clicked => { S.lock-try(); } }
+    }
+    Rectangle { x: 26px; y: 130px; width: root.w - 52px; height: 1px; background: S.wire; }
+    Setting {
+        x: 26px; y: 140px; width: root.w - 52px;
+        label: "Charging sounds"; note: "Pulse's own, in place of the system's, when the charger goes in or out";
+        Toggle { x: parent.width - self.width; y: 16px; checked <=> S.charge-sounds; toggled => { S.popups-changed(0); } }
+    }
+    Rectangle {
+        x: 26px; y: 208px; width: root.w - 52px; height: 200px;
+        opacity: S.charge-sounds ? 1 : 0.4;
+        SoundRow { x: 0px; y: 0px; width: parent.width; label: "Plugging in"; value <=> S.charge-in; picked => { S.popups-changed(1); } }
+        SoundRow { x: 0px; y: 68px; width: parent.width; label: "Unplugging"; value <=> S.charge-out; picked => { S.popups-changed(2); } }
+        Text { x: 0px; y: 140px; text: "Volume"; color: S.frost; font-size: 14px; }
+        Text { x: 300px - self.width; y: 140px; text: "\{Math.round(S.charge-volume)}%"; color: S.frost; font-size: 14px; }
+        Fader { x: 0px; y: 160px; width: 300px; step: 5; value <=> S.charge-volume; committed => { S.popups-changed(1); } }
+        Text { x: 340px; y: 148px; width: 324px; wrap: word-wrap; text: "Click a sound to hear it. If your laptop still beeps, that one comes from its hardware, which Pulse can't change."; color: S.haze; font-size: 12px; }
+    }
+    TextButton { x: root.w - self.width - 26px; y: root.h - 52px; label: "Done"; primary: true; clicked => { S.sounds-open = false; } }
+}
+
+component BatterySheet inherits Sheet {
+    w: 760px; h: 500px;
+    dismiss => { S.bat-open = false; }
+    property <color> tint: S.bat-health < 0 ? S.haze : S.bat-health >= 75 ? #5ff0b8 : S.bat-health >= 55 ? #ffc24b : #ff6a3d;
+    Text { x: 26px; y: 22px; text: "Battery"; color: S.frost; font-size: 19px; font-weight: 600; }
+    Text { x: 26px; y: 50px; text: S.bat-now; color: S.haze; font-size: 13px; }
+    // how much it still holds, as a battery
+    Rectangle {
+        x: 26px; y: 88px; width: 250px; height: 96px;
+        Rectangle { x: 0px; y: 0px; width: 238px; height: 96px; border-radius: 14px; border-width: 1.5px; border-color: S.wire; }
+        Rectangle { x: 240px; y: 32px; width: 7px; height: 32px; border-radius: 3px; background: S.wire; }
+        if S.bat-health >= 0 : Rectangle { x: 5px; y: 5px; width: Math.max(18px, 228px * S.bat-health / 100); height: 86px; border-radius: 10px; background: root.tint.transparentize(0.78); }
+        Text { x: 0px; width: 238px; y: 20px; horizontal-alignment: center; text: S.bat-health < 0 ? "--" : "\{Math.round(S.bat-health)}%"; color: S.frost; font-size: 34px; font-weight: 300; }
+        Text { x: 0px; width: 238px; y: 62px; horizontal-alignment: center; text: "of what it held when new"; color: S.haze; font-size: 12px; }
+    }
+    Text { x: 26px; y: 200px; width: 250px; wrap: word-wrap; text: S.bat-verdict; color: S.frost; font-size: 13.5px; }
+    for r[i] in [
+        { k: "Holds now", v: S.bat-full > 0 ? "\{Math.round(S.bat-full * 10) / 10} Wh" : "Not reported" },
+        { k: "Held when new", v: S.bat-design > 0 ? "\{Math.round(S.bat-design * 10) / 10} Wh" : "Not reported" },
+        { k: "Charge cycles", v: S.bat-cycles >= 0 ? "\{S.bat-cycles}" : "Not reported" },
+    ] : Rectangle {
+        x: 26px; y: 266px + i * 34px; width: 250px; height: 34px;
+        Rectangle { y: parent.height - 1px; height: 1px; background: S.wire.transparentize(0.5); }
+        Text { x: 0px; text: r.k; color: S.haze; font-size: 13px; }
+        Text { x: parent.width - self.width; text: r.v; color: S.frost; font-size: 13.5px; }
+    }
+    Rectangle { x: 306px; y: 24px; width: 1px; height: root.h - 90px; background: S.wire; }
+    Text { x: 336px; y: 24px; text: "What uses it most"; color: S.frost; font-size: 15px; }
+    Text { x: 336px; y: 48px; width: 398px; wrap: word-wrap; text: S.bat-span; color: S.haze; font-size: 12.5px; }
+    for a[i] in S.bat-apps : Rectangle {
+        x: 336px; y: 78px + i * 40px; width: 398px; height: 38px;
+        if a.app : AppIcon { x: 0px; y: 5px; width: 24px; height: 24px; icon: a.icon; name: a.name; }
+        if !a.app : Rectangle { x: 0px; y: 5px; width: 24px; height: 24px; border-radius: 7px; background: S.wire; }
+        Text { x: 36px; y: 2px; width: 270px; overflow: elide; text: a.name; color: S.frost; font-size: 13.5px; }
+        Text { x: parent.width - 60px - self.width; y: 2px; text: "\{Math.round(a.share)}%"; color: S.frost; font-size: 12.5px; }
+        Text { x: parent.width - self.width; y: 2px; text: "\{Math.round(a.wh * 10) / 10} Wh"; color: S.haze; font-size: 12.5px; }
+        Rectangle { x: 36px; y: 24px; width: 362px; height: 5px; border-radius: 2.5px; background: S.wire.transparentize(0.5);
+            Rectangle { x: 0px; width: Math.max(3px, parent.width * a.share / 100); border-radius: 2.5px; background: a.app ? S.glacier : S.haze; } }
+    }
+    Text { x: 26px; y: root.h - 50px; width: 500px; wrap: word-wrap; text: "An estimate from each app's use of the processor" + (S.on-windows ? " and graphics" : "") + " while on battery. It stays on this laptop."; color: S.haze; font-size: 12px; }
+    TextButton { x: root.w - 116px - self.width; y: root.h - 52px; label: "Start over"; clicked => { S.bat-forget(); } }
+    TextButton { x: root.w - self.width - 26px; y: root.h - 52px; label: "Done"; primary: true; clicked => { S.bat-open = false; } }
 }
 
 component MakerSheet inherits Sheet {
@@ -2506,11 +2652,16 @@ export component AppWindow inherits Window {
             x: parent.width - self.preferred-width; y: 6px; spacing: 10px;
             if S.usb-charging >= 0 || S.boot-sound >= 0 || S.has-light-keys : TextButton { label: "Laptop options"; clicked => { S.laptop-open = true; } }
             TextButton { label: "Predator demo"; clicked => { S.open-demo(); } }
-            TextButton { label: "Shortcuts and tray"; clicked => { S.shortcuts-open = true; } }
+            TextButton { label: "Pop-ups and sounds"; clicked => { S.sounds-open = true; } }
+            TextButton { label: "Shortcuts"; clicked => { S.shortcuts-open = true; } }
         }
         property <bool> graphics: S.page == 1 && (S.gpu-mode >= 0 || S.has-clocks);
-        if self.graphics : TextButton { x: parent.width - self.width; y: 6px; label: "Graphics"; clicked => { S.graphics-open = true; } }
-        if !self.graphics && S.page != 2 && S.page != 4 && S.page != 5 : Text {
+        if S.page == 1 && (self.graphics || S.bat-there) : HorizontalLayout {
+            x: parent.width - self.preferred-width; y: 6px; spacing: 10px;
+            if S.bat-there : TextButton { label: "Battery"; clicked => { S.bat-open = true; S.bat-show(); } }
+            if S.gpu-mode >= 0 || S.has-clocks : TextButton { label: "Graphics"; clicked => { S.graphics-open = true; } }
+        }
+        if !self.graphics && !(S.page == 1 && S.bat-there) && S.page != 2 && S.page != 4 && S.page != 5 : Text {
             x: parent.width - self.width; y: 14px;
             text: S.active-rule != "" ? "Game profile on for " + S.active-rule
                 : S.profile-name(S.effective-profile) + " power, " + S.fan-name(S.fan-mode) + " fans, " + S.effect-name(S.effect) + " lighting";
@@ -2547,6 +2698,8 @@ export component AppWindow inherits Window {
     if S.shortcuts-open : ShortcutsSheet { width: parent.width; height: parent.height; }
     if S.lights-open : LightsSheet { width: parent.width; height: parent.height; }
     if S.night-open : NightSheet { width: parent.width; height: parent.height; }
+    if S.sounds-open : SoundsSheet { width: parent.width; height: parent.height; }
+    if S.bat-open : BatterySheet { width: parent.width; height: parent.height; }
     if S.maker-open : MakerSheet { width: parent.width; height: parent.height; }
     if S.graphics-open : GraphicsSheet { width: parent.width; height: parent.height; }
     if S.laptop-open : LaptopSheet { width: parent.width; height: parent.height; }
@@ -2609,6 +2762,7 @@ export component Tray inherits SystemTrayIcon {
             MenuItem { title: (root.effect == 16 ? "✓  " : "     ") + "Power mode"; activated => { root.set-effect(16); } }
             MenuItem { title: (root.effect == 17 ? "✓  " : "     ") + "Daylight"; activated => { root.set-effect(17); } }
             MenuItem { title: (root.effect == 18 ? "✓  " : "     ") + "Typing"; activated => { root.set-effect(18); } }
+            MenuItem { title: (root.effect == 26 ? "✓  " : "     ") + "Mix"; activated => { root.set-effect(26); } }
             MenuSeparator {}
             MenuItem { title: (root.effect == 0 ? "✓  " : "     ") + "Static"; activated => { root.set-effect(0); } }
             MenuItem { title: (root.effect == 1 ? "✓  " : "     ") + "Breathing"; activated => { root.set-effect(1); } }
@@ -2685,6 +2839,34 @@ export component Overlay inherits Window {
         }
         // row 3: fans
         if root.show-fans : Text { x: 12px * root.k; y: root.y-fans; text: "Fans \{root.cpu-rpm} · \{root.gpu-rpm} rpm"; color: S.haze; font-size: 11.5px * root.k; }
+    }
+}
+
+// ======================================================================= lock-key pop-up
+// "Caps Lock on" for a moment, low in the middle of the screen; clicks go through it.
+export component LockPopup inherits Window {
+    in property <int> which;           // 0 Caps, 1 Num, 2 Scroll
+    in property <bool> on;
+    in property <bool> shown;
+    title: "Pulse lock keys";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: 224px; height: 60px;
+    default-font-family: "Bahnschrift";
+    Rectangle {
+        x: 0px; y: root.shown ? 0px : 10px; width: parent.width; height: 50px;
+        opacity: root.shown ? 1 : 0;
+        animate opacity, y { duration: S.reduce-motion ? 0ms : 140ms; easing: ease-out; }
+        border-radius: 14px; background: #0c1322f4; border-width: 1px; border-color: root.on ? S.glacier.transparentize(0.35) : #ffffff24;
+        // the key, with its light
+        Rectangle {
+            x: 10px; y: 10px; width: 30px; height: 30px; border-radius: 7px;
+            background: root.on ? S.glacier.transparentize(0.75) : #1a2540; border-width: 1px; border-color: root.on ? S.glacier : S.wire;
+            Text { text: ["A", "1", "↕"][root.which]; color: root.on ? S.frost : S.haze; font-size: 16px; font-weight: 600; }
+        }
+        Text { x: 52px; text: ["Caps Lock", "Num Lock", "Scroll Lock"][root.which]; color: S.frost; font-size: 16px; }
+        Text { x: parent.width - self.width - 16px; text: root.on ? "On" : "Off"; color: root.on ? S.glacier : S.haze; font-size: 16px; font-weight: 600; }
     }
 }
 

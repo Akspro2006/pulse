@@ -24,11 +24,25 @@ pub fn heat(t: f32, lo: f32, hi: f32) -> [f32; 3] {
     std::array::from_fn(|k| HEAT[i][k] + (HEAT[i + 1][k] - HEAT[i][k]) * f)
 }
 
+thread_local! {
+    /// Set on the threads of the effect mixer's parts (mixer.rs): their frames go here instead
+    /// of to the keyboard, and the layers come on once all parts are together.
+    pub static KEYS_TO: std::cell::RefCell<Option<Arc<Mutex<keyart::Frame>>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn is_part() -> bool {
+    KEYS_TO.with_borrow(|k| k.is_some())
+}
+
 /// Shows a frame drawn key by key, with the layers on top. Only on per-key keyboards, where
 /// the zones sent beside it go to the light bar, the tray icon and the phone.
 pub fn send_keys(mut f: keyart::Frame, bright: f32) {
     for c in &mut f {
         *c = scale(*c, bright);
+    }
+    let part = KEYS_TO.with_borrow(|k| k.as_ref().map(|k| *k.lock().unwrap() = f).is_some());
+    if part {
+        return;
     }
     if let Some(l) = crate::gamekeys::now() {
         l.on_keys(&mut f);
@@ -46,7 +60,7 @@ pub fn key_layers() -> Vec<(usize, [f32; 3])> {
     keyart::layers(CAPS_ON.load(Ordering::Relaxed), MIC_MUTED.load(Ordering::Relaxed).then_some([255.0 * b, 20.0 * b, 30.0 * b]))
 }
 
-fn send(acer: &Mutex<Option<Acer>>, shown: &Mutex<Zones>, zones: [[f32; 3]; 4], sent: &mut [[f32; 3]; 4]) {
+pub fn send(acer: &Mutex<Option<Acer>>, shown: &Mutex<Zones>, zones: [[f32; 3]; 4], sent: &mut [[f32; 3]; 4]) {
     let zones = layers(zones);
     let mut changed = false;
     for z in 0..4 {
@@ -235,6 +249,9 @@ static LAYER_T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 /// Puts the layers on top of a frame: Caps Lock tints zone 1 (where the key is), a muted
 /// microphone glows red on zone 4.
 pub fn layers(mut zones: [[f32; 3]; 4]) -> [[f32; 3]; 4] {
+    if is_part() {
+        return zones;
+    }
     let t = LAYER_T0.get_or_init(Instant::now).elapsed().as_secs_f32();
     // a per-key keyboard shows a game's keys themselves; its zones are for the light bar
     if let Some(l) = crate::gamekeys::now().filter(|_| !crate::lights::has_keyboard()) {

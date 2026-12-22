@@ -34,6 +34,8 @@ pub enum KeyEvent {
     Backlight(bool),
     /// The key taught as brighter (true) or dimmer, and its code
     LearnedLight(bool, u32),
+    /// Caps (0), Num (1) or Scroll Lock (2) went on or off
+    Lock(u8, bool),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -46,8 +48,11 @@ pub enum Shortcut {
 pub static SHORTCUTS: AtomicBool = AtomicBool::new(true);
 #[cfg(windows)]
 static CAPS: AtomicBool = AtomicBool::new(false);
+/// Caps, Num and Scroll Lock being held down
 #[cfg(windows)]
-static CAPS_HELD: AtomicBool = AtomicBool::new(false);
+static LOCK_HELD: [AtomicBool; 3] = [AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)];
+/// Tell the window when Caps, Num or Scroll Lock changes, for the pop-up.
+pub static LOCK_POPUP: AtomicBool = AtomicBool::new(false);
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -246,12 +251,21 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         let k = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
         let down = wp.0 as u32 == WM_KEYDOWN || wp.0 as u32 == WM_SYSKEYDOWN;
         let launch_scan = LAUNCH_SCAN.load(Ordering::Relaxed);
-        if k.vkCode == 0x14 {
-            // Caps Lock flips on each press (not on auto-repeat while held)
-            if down && !CAPS_HELD.swap(true, Ordering::Relaxed) {
-                CAPS.fetch_xor(true, Ordering::Relaxed);
+        if let Some(which) = [0x14, 0x90, 0x91].iter().position(|v| *v == k.vkCode) {
+            // each press flips it (not the auto-repeat while held); Windows does so after the
+            // hook, so what it says now is how it was
+            if down && !LOCK_HELD[which].swap(true, Ordering::Relaxed) {
+                let on = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(k.vkCode as i32) } & 1 == 0;
+                if which == 0 {
+                    CAPS.store(on, Ordering::Relaxed);
+                }
+                if LOCK_POPUP.load(Ordering::Relaxed) {
+                    if let Some(tx) = TX.get() {
+                        let _ = tx.send(KeyEvent::Lock(which as u8, on));
+                    }
+                }
             } else if !down {
-                CAPS_HELD.store(false, Ordering::Relaxed);
+                LOCK_HELD[which].store(false, Ordering::Relaxed);
             }
         }
         if down && k.flags.0 & LLKHF_INJECTED_FLAG == 0 && crate::fx::TYPING_ON.load(Ordering::Relaxed) {

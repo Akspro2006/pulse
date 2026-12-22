@@ -395,8 +395,7 @@ fn demo_effect(a: &App, effect: i32) {
             }
         }
         let l = a.settings().lighting;
-        let mut g = l.glow.clone();
-        (g.brightness, g.color, g.speed, g.custom) = (l.brightness, l.color, l.speed, l.custom.clone());
+        let g = l.for_effects();
         if r.0 == effect {
             *r.3.lock().unwrap() = g; // its options may have changed
             return;
@@ -428,6 +427,7 @@ fn demo_effect(a: &App, effect: i32) {
             Effect::Audio => crate::audio::run(acer, cfg, stop, shown, paused),
             Effect::Thermal => crate::fx::thermal(acer, cfg, stop, shown, paused, Arc::new(Mutex::new([ct, gt, cl, gl]))),
             Effect::AlbumArt => crate::fx::album(acer, cfg, stop, shown, paused),
+            Effect::Mix => crate::mixer::run(acer, cfg, stop, shown, paused, Arc::new(Mutex::new([ct, gt, cl, gl])), Arc::new(Mutex::new(live))),
             _ => crate::fx::run(e, acer, cfg, stop, shown, paused, Arc::new(Mutex::new(live))),
         });
     });

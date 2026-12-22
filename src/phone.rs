@@ -78,6 +78,19 @@ fn own_json(a: &App, st: &crate::settings::Settings) -> Value {
     })
 }
 
+/// The battery's wear and what drains it.
+fn battery_json(a: &App) -> Value {
+    let b = crate::battery::state();
+    let Some(c) = b.cell else { return Value::Null };
+    json!({
+        "health": c.health().map(f32::round), "verdict": crate::popups::verdict(c.health()),
+        "full": c.full, "design": c.design, "cycles": c.cycles,
+        "now": crate::popups::now_text(&b, a.last.power.on_ac, a.last.power.charging),
+        "span": crate::popups::span_text(&b.drain),
+        "apps": crate::popups::rows(&b.drain, 6).into_iter().map(|(name, exe, share, wh)| json!({ "name": name, "app": !exe.is_empty(), "share": share.round(), "wh": (wh as f64 * 10.0).round() / 10.0 })).collect::<Vec<_>>(),
+    })
+}
+
 /// Everything the phone shows, as JSON.
 fn state_json(a: &App) -> String {
     let st = a.settings();
@@ -113,6 +126,8 @@ fn state_json(a: &App) -> String {
         "ram": [stats.ram_used_gb, stats.ram_total_gb],
         "battery": t.power.battery_pct,
         "charging": t.power.charging,
+        "bat": battery_json(a),
+        "sounds": crate::sounds::NAMES,
         "on_ac": t.power.on_ac,
         "profile": st.profile.index(),
         "running": t.effective_profile.index(),
@@ -128,6 +143,7 @@ fn state_json(a: &App) -> String {
             "zones": l.zone_colors.iter().map(|c| hex(*c)).collect::<Vec<_>>(),
             "zone_on": l.zone_on,
             "live": t.zones.iter().map(|c| hex(*c)).collect::<Vec<_>>(),
+            "mix": g.mix.iter().map(|e| e.index()).collect::<Vec<_>>(),
             "recent": l.recent.iter().map(|c| hex(*c)).collect::<Vec<_>>(),
             "glow": { "single": g.single, "reaction": g.reaction, "punch": g.punch, "keep_lit": g.keep_lit, "mirror": g.mirror,
                 "audio_style": g.audio_style, "audio_sens": g.audio_sens, "audio_idle": g.audio_idle,
@@ -165,6 +181,8 @@ fn state_json(a: &App) -> String {
             "nitro_state": a.nitro_state,
             "launch_key": launch_desc(&st),
             "learning": a.learn_until.is_some(),
+            "lock_popup": st.lock_popup,
+            "charge_sounds": st.charge_sounds, "charge_in": st.charge_in, "charge_out": st.charge_out, "charge_volume": st.charge_volume,
         },
     })
     .to_string()
@@ -292,6 +310,26 @@ fn handle(a: &mut App, v: Value) {
     // ---- lighting
     if let Some(i) = int(&v, "effect") {
         set_effect(a, i.clamp(0, Effect::ALL.len() as i32 - 1));
+    }
+    if let Some(m) = v.get("mix") {
+        if let (Some(z), Some(e)) = (int(m, "zone"), int(m, "effect")) {
+            crate::popups::mix(a, z, e.clamp(0, Effect::ALL.len() as i32 - 1));
+        }
+    }
+    if ["lock_popup", "charge_sounds", "charge_in", "charge_out", "charge_volume"].iter().any(|k| v.get(k).is_some()) {
+        crate::popups::set(a, |st| {
+            st.lock_popup = flag(&v, "lock_popup").unwrap_or(st.lock_popup);
+            st.charge_sounds = flag(&v, "charge_sounds").unwrap_or(st.charge_sounds);
+            st.charge_in = int(&v, "charge_in").map_or(st.charge_in, crate::popups::sound);
+            st.charge_out = int(&v, "charge_out").map_or(st.charge_out, crate::popups::sound);
+            st.charge_volume = int(&v, "charge_volume").map_or(st.charge_volume, |x| x.clamp(0, 100) as u8);
+        });
+    }
+    if let Some(plug) = flag(&v, "charge_try") {
+        crate::popups::try_out(a, plug);
+    }
+    if flag(&v, "battery_forget") == Some(true) {
+        crate::battery::forget();
     }
     if let Some(n) = v.get("my_fx").and_then(Value::as_str) {
         if let Some(i) = a.settings().my_effects.iter().position(|f| f.name == n) {

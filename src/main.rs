@@ -6,6 +6,7 @@ mod appinfo;
 mod actions;
 mod audio;
 mod barart;
+mod battery;
 mod core;
 mod custom;
 mod gamekeys;
@@ -31,13 +32,16 @@ mod linux_app;
 #[cfg(target_os = "linux")]
 mod linux_check;
 mod media;
+mod mixer;
 mod model;
 mod notify;
 mod phone;
+mod popups;
 mod remote;
 mod settings;
 #[cfg(windows)]
 mod setup;
+mod sounds;
 mod stats;
 mod sys;
 #[cfg(windows)]
@@ -146,7 +150,7 @@ fn accent_for(s: &Settings, zones: &glow::Zones) -> [f32; 3] {
     let src: Vec<[u8; 3]> = match l.effect {
         Effect::Static => (0..4).filter(|z| l.zone_on[*z]).map(|z| l.zone_colors[z]).collect(),
         Effect::Breathing | Effect::Shifting | Effect::Zoom => vec![l.color],
-        Effect::ScreenGlow | Effect::Thermal | Effect::Audio | Effect::AlbumArt => zones.iter().copied().filter(|c| c.iter().any(|v| *v > 24)).collect(),
+        Effect::ScreenGlow | Effect::Thermal | Effect::Audio | Effect::AlbumArt | Effect::Mix => zones.iter().copied().filter(|c| c.iter().any(|v| *v > 24)).collect(),
         _ => vec![],
     };
     if src.is_empty() {
@@ -302,6 +306,9 @@ struct App {
     quick_shown: Instant,
     quick_closed: Instant,
     tray_click: Instant,
+    /// the lock-key pop-up, while it shows
+    lock: Option<LockPopup>,
+    lock_timer: Timer,
 }
 
 thread_local! {
@@ -640,6 +647,7 @@ fn on_telemetry(t: Telemetry) {
             s.set_clocks_bad(bad);
             s.set_night_now(a.last.night as i32);
             maker::follow_curves(a);
+            popups::push_battery(a);
         }
     });
 }
@@ -727,6 +735,7 @@ fn fill_settings(ui: &AppWindow, st: &Settings) {
     s.set_oc_when(st.oc_when as i32);
     s.set_oc_core(st.oc_core as f32);
     s.set_oc_mem(st.oc_mem as f32);
+    popups::fill(&s, st);
 }
 
 fn rules_model(st: &Settings) -> ModelRc<Rule> {
@@ -815,7 +824,7 @@ fn overlay_layout(a: &App) {
     let w = o.as_weak();
     Timer::single_shot(Duration::from_millis(60), move || {
         if let Some(o) = w.upgrade() {
-            style_overlay(&o);
+            place_overlay(&o);
         }
     });
 }
@@ -1015,7 +1024,7 @@ fn show_overlay(a: &mut App) {
         let w = o.as_weak();
         Timer::single_shot(Duration::from_millis(ms), move || {
             if let Some(o) = w.upgrade() {
-                style_overlay(&o);
+                place_overlay(&o);
             }
         });
     }
@@ -1031,14 +1040,19 @@ fn hide_overlay(a: &mut App) {
     }
 }
 
-/// Click-through, no focus, top-right corner of the screen the app in front is on.
+fn place_overlay(o: &Overlay) {
+    use std::sync::atomic::Ordering::Relaxed;
+    style_overlay(o.window(), OVERLAY_CORNER.load(Relaxed), OVERLAY_ALPHA.load(Relaxed));
+}
+
+/// Click-through, no focus, in a corner (4: bottom centre) of the screen the app in front is on.
 #[cfg(windows)]
-fn style_overlay(o: &Overlay) {
+fn style_overlay(window: &slint::Window, corner: u8, alpha: u8) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::{COLORREF, HWND};
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
     use windows::Win32::UI::WindowsAndMessaging::*;
-    let Some(hwnd) = o.window().with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+    let Some(hwnd) = window.with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as *mut _)),
         _ => None,
     }).flatten() else {
@@ -1050,27 +1064,25 @@ fn style_overlay(o: &Overlay) {
         if ex != want {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
         }
-        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), OVERLAY_ALPHA.load(std::sync::atomic::Ordering::Relaxed), LWA_ALPHA);
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA);
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         let fg = GetForegroundWindow();
         let mon = MonitorFromWindow(if fg.is_invalid() { hwnd } else { fg }, MONITOR_DEFAULTTOPRIMARY);
         if GetMonitorInfoW(mon, &mut mi).as_bool() {
-            let sz = o.window().size();
-            let m = (18.0 * o.window().scale_factor()) as i32;
-            let corner = OVERLAY_CORNER.load(std::sync::atomic::Ordering::Relaxed);
-            let x = if corner % 2 == 1 { mi.rcMonitor.left + m } else { mi.rcMonitor.right - sz.width as i32 - m };
-            let y = if corner >= 2 { mi.rcMonitor.bottom - sz.height as i32 - m } else { mi.rcMonitor.top + m };
+            let sz = window.size();
+            let m = (18.0 * window.scale_factor()) as i32;
+            let x = if corner == 4 { (mi.rcMonitor.left + mi.rcMonitor.right - sz.width as i32) / 2 } else if corner % 2 == 1 { mi.rcMonitor.left + m } else { mi.rcMonitor.right - sz.width as i32 - m };
+            let y = if corner == 4 { mi.rcMonitor.bottom - sz.height as i32 - m * 6 } else if corner >= 2 { mi.rcMonitor.bottom - sz.height as i32 - m } else { mi.rcMonitor.top + m };
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
     }
 }
 
 #[cfg(target_os = "linux")]
-fn style_overlay(o: &Overlay) {
-    use std::sync::atomic::Ordering::Relaxed;
-    let Some(id) = x11_id(o.window()) else { return };
-    let (sz, m) = (o.window().size(), (18.0 * o.window().scale_factor()) as i32);
-    desktop::x11::style_overlay(id, (sz.width, sz.height), m, OVERLAY_CORNER.load(Relaxed), OVERLAY_ALPHA.load(Relaxed));
+fn style_overlay(window: &slint::Window, corner: u8, alpha: u8) {
+    let Some(id) = x11_id(window) else { return };
+    let (sz, m) = (window.size(), (18.0 * window.scale_factor()) as i32);
+    desktop::x11::style_overlay(id, (sz.width, sz.height), m, corner, alpha);
 }
 
 /// The X11 id of one of Pulse's windows (None on a desktop without an X server).
@@ -1874,7 +1886,7 @@ fn effect_name(e: Effect) -> &'static str {
     [
         "Static", "Breathing", "Neon", "Wave", "Shifting", "Zoom", "Screen glow", "Thermal", "Audio", "Album art",
         "App colours", "Load meter", "Battery", "Aurora", "Fire", "Airflow", "Power mode", "Daylight", "Typing", "Code rain",
-        "Fireworks", "Lava lamp", "Starlight", "Snake", "Vortex", "My effect",
+        "Fireworks", "Lava lamp", "Starlight", "Snake", "Vortex", "My effect", "Mix",
     ][e.index() as usize]
 }
 
@@ -2057,6 +2069,22 @@ fn wire(ui: &AppWindow) {
                 _ => apply_lighting_from_ui(a),
             }
         });
+    });
+    s.on_popups_changed(|hear| {
+        with_app(|a| popups::changed(a, hear));
+    });
+    s.on_lock_try(|| {
+        with_app(|a| popups::lock(a, 0, true));
+    });
+    s.on_mix_set(|z, e| {
+        with_app(|a| popups::mix(a, z, e));
+    });
+    s.on_bat_show(|| {
+        with_app(|a| popups::push_battery(a));
+    });
+    s.on_bat_forget(|| {
+        battery::forget();
+        with_app(|a| popups::push_battery(a));
     });
     s.on_extras_changed(|| {
         with_app(extras_changed);
@@ -2856,6 +2884,7 @@ notification events at: {}
     keys::LAUNCH_BLOCK.store(settings.launch_block, std::sync::atomic::Ordering::Relaxed);
     keys::BLOCK_WIN.store(settings.block_win_keys, std::sync::atomic::Ordering::Relaxed);
     keys::SHORTCUTS.store(settings.shortcuts, std::sync::atomic::Ordering::Relaxed);
+    keys::LOCK_POPUP.store(settings.lock_popup && !dev_snapshot, std::sync::atomic::Ordering::Relaxed);
     keys::set_light_keys(settings.light_keys);
     keys::expect_light_keys(settings.light_keys_seen || machine.family != model::Family::Other);
     let sh = Arc::new(Shared { settings: Mutex::new(settings), acer: Arc::new(Mutex::new(acer)), hw_error });
@@ -2911,6 +2940,9 @@ notification events at: {}
                 }
                 keys::KeyEvent::LearnedLight(brighter, code) => {
                     with_app(|a| extras::taught(a, brighter, code));
+                }
+                keys::KeyEvent::Lock(which, on) => {
+                    with_app(|a| popups::lock(a, which, on));
                 }
                 keys::KeyEvent::Hardware(bytes) => {
                     let hex = bytes.iter().take(8).map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ");
@@ -3061,6 +3093,8 @@ notification events at: {}
         quick_shown: Instant::now(),
         quick_closed: Instant::now() - Duration::from_secs(5),
         tray_click: Instant::now() - Duration::from_secs(5),
+        lock: None,
+        lock_timer: Timer::default(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     with_app(|a| {
@@ -3083,7 +3117,9 @@ notification events at: {}
         settings::NO_SAVE.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     media::start();
+    with_app(|a| sounds::start(sounds::choice(&a.settings()), snapshot.is_none()));
     if snapshot.is_none() {
+        battery::start();
         with_app(|a| phone::sync(a, false));
         with_app(|a| extras::refresh(a));
         fps::start();
@@ -3091,6 +3127,7 @@ notification events at: {}
     if snapshot.is_none() && with_app(|a| a.settings().overlay_on).unwrap_or(false) {
         with_app(show_overlay);
     }
+    let snapshot_none = snapshot.is_none();
     if let Some(dir) = snapshot {
         snapshot_mode(std::path::PathBuf::from(dir));
     } else if !std::env::args().any(|a| a == "--tray") {
@@ -3099,6 +3136,10 @@ notification events at: {}
     let _ = slint::run_event_loop_until_quit();
     let _ = tx.send(Cmd::Quit);
     fps::stop();
+    sounds::stop();
+    if snapshot_none {
+        battery::stop();
+    }
     let _ = core_thread.join();
     lights::stop(light_thread);
     log("Pulse stopped");
@@ -3163,6 +3204,22 @@ fn snapshot_mode(dir: std::path::PathBuf) {
         #[cfg(not(windows))]
         {
             a.recent = vec!["firefox".into(), "steam".into()];
+        }
+        battery::pretend();
+        // "PULSE_LOCK_ONLY=path.bmp": the lock-key pop-up, rendered to an image
+        if let Some(v) = std::env::var_os("PULSE_LOCK_ONLY") {
+            popups::lock(a, std::env::var("PULSE_LOCK").ok().and_then(|n| n.parse().ok()).unwrap_or(0), std::env::var_os("PULSE_LOCK_OFF").is_none());
+            Timer::single_shot(Duration::from_millis(900), move || {
+                with_app(|a| {
+                    if let Some(buf) = a.lock.as_ref().and_then(|w| w.window().take_snapshot().ok()) {
+                        save_bmp(std::path::Path::new(&v), &buf);
+                    }
+                });
+            });
+            Timer::single_shot(Duration::from_secs(4), || {
+                let _ = slint::quit_event_loop();
+            });
+            return;
         }
         if let Some(v) = std::env::var_os("PULSE_OVERLAY_ONLY") {
             show_overlay(a);
@@ -3294,6 +3351,11 @@ fn snapshot_mode(dir: std::path::PathBuf) {
                         a.edit(|st| (st.learn_on, st.learn_cpu, st.learn_gpu) = (true, [15, 22, 38, 74, 100], [15, 20, 31, 62, 100]));
                         s.set_fan_mode(3);
                         maker::show_curves(a);
+                    }
+                    Some("sounds") => s.set_sounds_open(true),
+                    Some("battery") => {
+                        s.set_bat_open(true);
+                        popups::push_battery(a);
                     }
                     Some("gamekeys") => s.set_game_keys(true),
                     Some("overlay") => s.set_overlay_open(true),

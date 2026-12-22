@@ -55,10 +55,12 @@ pub enum Effect {
     Vortex,
     /// One the person made (custom.rs), on any colour keyboard.
     Custom,
+    /// A different effect on each quarter (mixer.rs).
+    Mix,
 }
 
 impl Effect {
-    pub const ALL: [Effect; 26] = [
+    pub const ALL: [Effect; 27] = [
         Effect::Static,
         Effect::Breathing,
         Effect::Neon,
@@ -85,6 +87,7 @@ impl Effect {
         Effect::Snake,
         Effect::Vortex,
         Effect::Custom,
+        Effect::Mix,
     ];
     pub fn index(self) -> i32 {
         Self::ALL.iter().position(|e| *e == self).unwrap() as i32
@@ -150,6 +153,8 @@ pub struct GlowCfg {
     pub fire_load: bool,
     /// Typing: 0 rainbow (each press a new colour), 1 your colour
     pub typing_style: u8,
+    /// Mix: the effect on each quarter; Static is one colour, the zone's
+    pub mix: crate::mixer::Mix,
     /// Filled in from Lighting when the effect starts (not saved here)
     #[serde(skip)]
     pub color: [u8; 3],
@@ -157,6 +162,9 @@ pub struct GlowCfg {
     pub speed: u8,
     #[serde(skip)]
     pub custom: CustomFx,
+    /// The zones' colours, black where they are off
+    #[serde(skip)]
+    pub zones: [[u8; 3]; 4],
 }
 
 impl Default for GlowCfg {
@@ -165,8 +173,8 @@ impl Default for GlowCfg {
             single: false, reaction: 1, punch: 1, keep_lit: false, mirror: false, brightness: 100,
             audio_style: 0, audio_sens: 1, audio_idle: true,
             thermal_mode: 0, thermal_lo: 45, thermal_hi: 90, thermal_breathe: true,
-            meter_src: 2, aurora_palette: 0, fire_load: true, typing_style: 0, color: [255, 0, 40], speed: 5,
-            custom: CustomFx::default(),
+            meter_src: 2, aurora_palette: 0, fire_load: true, typing_style: 0, mix: crate::mixer::START, color: [255, 0, 40], speed: 5,
+            custom: CustomFx::default(), zones: [[255, 0, 40]; 4],
         }
     }
 }
@@ -217,6 +225,18 @@ impl Default for Lighting {
 }
 
 impl Lighting {
+    /// Everything the effects Pulse draws need to know.
+    pub fn for_effects(&self) -> GlowCfg {
+        GlowCfg {
+            brightness: self.brightness,
+            color: self.color,
+            speed: self.speed,
+            custom: self.custom.clone(),
+            zones: std::array::from_fn(|z| if self.zone_on[z] { self.zone_colors[z] } else { [0; 3] }),
+            ..self.glow.clone()
+        }
+    }
+
     pub fn push_recent(&mut self, c: [u8; 3]) {
         self.recent.retain(|x| *x != c);
         self.recent.insert(0, c);
@@ -318,6 +338,13 @@ pub struct Settings {
     pub light_keys: [u32; 2],
     /// This laptop's keyboard light keys were seen working
     pub light_keys_seen: bool,
+    /// A small pop-up when Caps, Num or Scroll Lock changes
+    pub lock_popup: bool,
+    /// Pulse's sounds for the charger, instead of the system's (sounds::NAMES)
+    pub charge_sounds: bool,
+    pub charge_in: u8,
+    pub charge_out: u8,
+    pub charge_volume: u8,
 }
 
 /// Set in demo/snapshot runs so sample changes never reach the real settings file.
@@ -532,6 +559,11 @@ impl Default for Settings {
             gpu_codes_boot: 0,
             light_keys: [0; 2],
             light_keys_seen: false,
+            lock_popup: true,
+            charge_sounds: true,
+            charge_in: 0,
+            charge_out: 0,
+            charge_volume: 70,
         }
     }
 }

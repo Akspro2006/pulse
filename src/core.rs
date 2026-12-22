@@ -558,6 +558,8 @@ impl Core {
                     crate::fx::thermal(acer, cfg, st, shown, paused, rd)
                 } else if e == Effect::AlbumArt {
                     crate::fx::album(acer, cfg, st, shown, paused)
+                } else if e == Effect::Mix {
+                    crate::mixer::run(acer, cfg, st, shown, paused, rd, live)
                 } else {
                     crate::fx::run(e, acer, cfg, st, shown, paused, live)
                 }
@@ -574,13 +576,7 @@ impl Core {
     }
 
     fn sync_glow_cfg(&self) {
-        let l = self.settings().lighting;
-        let mut g = l.glow.clone();
-        g.brightness = l.brightness;
-        g.color = l.color;
-        g.speed = l.speed;
-        g.custom = l.custom;
-        *self.glow_cfg.lock().unwrap() = g;
+        *self.glow_cfg.lock().unwrap() = self.settings().lighting.for_effects();
     }
 
     fn apply_lighting(&mut self) {
@@ -788,8 +784,9 @@ impl Core {
     /// Fills in what the shared effects show. The app-colour palette is worked out once per app.
     fn update_live(&mut self) {
         let r = *self.readings.lock().unwrap();
-        let effect = self.settings().lighting.effect;
-        if effect == Effect::AppColors && self.pal_exe != self.fg_exe {
+        let l = self.settings().lighting;
+        let app_colours = l.effect == Effect::AppColors || l.effect == Effect::Mix && l.glow.mix.contains(&Effect::AppColors);
+        if app_colours && self.pal_exe != self.fg_exe {
             self.pal_exe = self.fg_exe.clone();
             let pal = if crate::sys::is_shell_exe(&self.fg_exe) {
                 None

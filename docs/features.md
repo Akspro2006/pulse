@@ -67,6 +67,12 @@ Closing the window leaves Pulse in the tray and frees everything the window used
 - Live CPU and GPU clock (the GPU shows "--" while it sleeps), CPU and GPU load.
 - Battery level, charging, and memory use.
 
+### Battery
+The **Battery** button:
+- **Wear**: how much the battery holds now, in % and Wh, next to what it held when new, and its charge cycles. Some batteries don't report one of these; then Pulse says so.
+- What it uses now, and about how long it will last.
+- **What uses it most**: apps, the system, and the screen with the laptop itself, over the last seven days on battery. It is an estimate: what the laptop draws beyond its quietest moment is shared out by each program's use of the processor and, on Windows, the graphics. **Start over** clears it. The list is kept in `battery.json` beside the settings, on the laptop only.
+
 ### Graphics
 The **Graphics** button, on laptops that have something there:
 - **GPU mode**: Hybrid (the built-in graphics drive the screen, the NVIDIA chip rests) or NVIDIA only (more frames, shorter battery life). It changes when the laptop restarts, and Pulse says so.
@@ -114,6 +120,14 @@ Each effect is drawn in two ways: as four zones on most laptops (described in th
 - **Share** saves an effect as a small `.pulsefx` file to send to someone, and **Open a file** adds one you got. The file holds only the effect's name, colours and numbers. Pulse checks every value, so a damaged or odd file can't do harm.
 - Presets keep the effect they were saved with. The phone can choose between your effects.
 - On Linux the file window comes from `zenity` or `kdialog`, whichever is installed.
+
+#### Mix
+**Mix** puts a different effect on each quarter of the keyboard, such as the temperature on the left and music on the right. Click a quarter, on the keyboard or in the list, then its effect. "One colour" keeps a quarter still, in a colour you pick.
+
+- Every effect Pulse draws can take a quarter, your own too. The keyboard's built-in effects can't, as they always fill all of it.
+- Each effect keeps the options set on its own page. Brightness and speed count for all of them.
+- The load meter, the battery and the music are squeezed to fit their part, or two or three quarters side by side if you give them the same one.
+- Presets and game profiles keep the mix.
 
 #### On per-key keyboards
 Pulse works out a colour for every single key, 20 times a second:
@@ -211,8 +225,16 @@ If you change the lighting by hand at night, yours stays until the next evening.
 | Keyboard light timeout | Off after 30 s without input |
 | **Laptop options** | USB charging while the laptop is off (never, or until the battery is at 30, 20 or 10 %), the start-up sound, and teaching the keyboard light keys. Shows only what your laptop has |
 | Start with Windows | In the tray at sign-in |
+| **Pop-ups and sounds** | **Lock key pop-up**: "Caps Lock on" for two seconds at the bottom of the screen when Caps, Num or Scroll Lock changes (on by default). It takes no clicks and no focus. **Charging sounds**: see below |
 | Overlay, notification flash, alert temperature | As above |
-| Shortcuts and tray | Keyboard shortcuts on or off; the tray icon opens the quick panel or the window |
+| Shortcuts | Keyboard shortcuts on or off; the tray icon opens the quick panel or the window |
+
+### Charging sounds
+Pulse plays a sound of its own when the charger goes in, and another when it comes out (on by default). There are six sets, Glass, Power up, Marimba, Arcade, Reactor and Soft, plus "No sound". The two moments are chosen separately, with a volume, and a click plays them.
+
+- **In place of the system's**: on Windows, Pulse mutes "System sounds" in the volume mixer for 2.5 seconds as the charger goes in or out, then switches them back on. On Linux it switches off the desktop's plug and unplug sounds for your account while the option is on, the way sound themes provide for it.
+- A beep made by the laptop's own hardware can't be changed by any program.
+- Pulse makes the sounds itself, note by note; there are no recordings in it.
 
 ### Keyboard shortcuts
 Work everywhere, in games too. They need the left Alt key, so AltGr characters (€ and so on) still type.
@@ -240,7 +262,7 @@ The tray icon shows the keyboard's live colours. Clicking it opens the **quick p
 panel like Windows' own quick settings: CPU and GPU temperature, load and fans, power mode,
 fan mode, lighting effect (previous / next) and brightness. It closes when you click elsewhere.
 Double-click the icon (or **Open Pulse**) for the full window. The quick panel can be switched
-off in Settings > Shortcuts and tray; then a click opens the window.
+off in Settings > Shortcuts; then a click opens the window.
 
 The right-click menu switches power mode, fan mode and lighting effect, opens the window, and quits.
 

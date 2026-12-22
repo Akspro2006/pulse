@@ -200,7 +200,7 @@ pub fn nothing_in_front() -> bool {
 }
 
 /// The in-game overlay: clicks go through it, `alpha` (0-255) see-through, in a corner (0 top
-/// right, 1 top left, 2 bottom right, 3 bottom left) of the screen the app in front is on, above
+/// right, 1 top left, 2 bottom right, 3 bottom left, 4 bottom centre) of the screen the app in front is on, above
 /// everything.
 pub fn style_overlay(w: u32, size: (u32, u32), margin: i32, corner: u8, alpha: u8) {
     with(|x| {
@@ -213,8 +213,8 @@ pub fn style_overlay(w: u32, size: (u32, u32), margin: i32, corner: u8, alpha: u
         x.conn.change_property32(PropMode::REPLACE, w, x.atom("_NET_WM_WINDOW_OPACITY"), AtomEnum::CARDINAL, &[opacity]).ok()?;
         let front = x.active().filter(|a| *a != w).and_then(|a| x.rect(a)).map(|r| (r[0] + r[2] / 2, r[1] + r[3] / 2)).unwrap_or((i32::MIN, 0));
         let m = x.monitor_at(front.0, front.1)?;
-        let px = if corner % 2 == 1 { m[0] + margin } else { m[0] + m[2] - size.0 as i32 - margin };
-        let py = if corner >= 2 { m[1] + m[3] - size.1 as i32 - margin } else { m[1] + margin };
+        let px = if corner == 4 { m[0] + (m[2] - size.0 as i32) / 2 } else if corner % 2 == 1 { m[0] + margin } else { m[0] + m[2] - size.0 as i32 - margin };
+        let py = if corner == 4 { m[1] + m[3] - size.1 as i32 - margin * 6 } else if corner >= 2 { m[1] + m[3] - size.1 as i32 - margin } else { m[1] + margin };
         x.conn.configure_window(w, &ConfigureWindowAux::new().x(px).y(py).stack_mode(StackMode::ABOVE)).ok()?;
         x.conn.flush().ok()
     });

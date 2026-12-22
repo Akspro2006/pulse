@@ -14,6 +14,8 @@ WHO=${SUDO_USER:-}
 if [ -n "$WHO" ] && [ "$WHO" != root ]; then
 	# stop and disable the user service, remove the autostart entry
 	su - "$WHO" -c 'systemctl --user disable --now pulse-acer.service 2>/dev/null; rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/pulse-acer.desktop"' || true
+	# give the desktop its own charging sounds back
+	su - "$WHO" -c 'grep -rl --include="power-*.disabled" "Switched off by Pulse" "${XDG_DATA_HOME:-$HOME/.local/share}/sounds" 2>/dev/null | while IFS= read -r f; do rm -f "$f"; done' || true
 fi
 if [ -d /run/systemd/system ]; then
 	systemctl disable -q --now pulse-acer-update.timer pulse-acer-update.path pulse-acer-gpu.path pulse-acer-keys.service 2>/dev/null || true
