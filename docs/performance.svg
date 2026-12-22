@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="808" height="442" viewBox="0 0 808 442" font-family="Segoe UI, system-ui, sans-serif" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" width="808" height="460" viewBox="0 0 808 460" font-family="Segoe UI, system-ui, sans-serif" role="img">
 <style>
 .t1{font-size:15px;font-weight:600;fill:#191919} .t1s{font-size:13.5px;fill:#191919} .t2{font-size:12.5px;fill:#666666} .v{font-size:12.5px;fill:#191919}
 .s0{fill:#00b894} .s1{fill:#f47230} .s2{fill:#257de0} .axis{stroke:#c9c9c9;stroke-width:1} .bg{fill:#ffffff;stroke:#d8dee4}
@@ -6,35 +6,37 @@
 .t1,.t1s,.v{fill:#efefef} .t2{fill:#9c9c9c} .s0{fill:#00a888} .s1{fill:#e76624} .s2{fill:#338ced} .axis{stroke:#444444} .bg{fill:#0d1117;stroke:#30363d}
 }
 </style>
-<rect class="bg" x="0.5" y="0.5" width="807" height="441" rx="10"/>
+<rect class="bg" x="0.5" y="0.5" width="807" height="459" rx="10"/>
 <g transform="translate(24,14)">
-<g transform="translate(0,16)"><rect class="s0" x="0" y="0" width="12" height="12" rx="2"/><text class="t2" x="18" y="11">NitroSense</text><rect class="s1" x="114.0" y="0" width="12" height="12" rx="2"/><text class="t2" x="132.0" y="11">Pulse 1.5</text><rect class="s2" x="220.60000000000002" y="0" width="12" height="12" rx="2"/><text class="t2" x="238.60000000000002" y="11">Pulse 1.6</text></g>
+<g transform="translate(0,16)"><rect class="s0" x="0" y="0" width="12" height="12" rx="2"/><text class="t2" x="18" y="11">NitroSense</text><rect class="s1" x="114.0" y="0" width="12" height="12" rx="2"/><text class="t2" x="132.0" y="11">Pulse 1.6</text><rect class="s2" x="220.60000000000002" y="0" width="12" height="12" rx="2"/><text class="t2" x="238.60000000000002" y="11">Pulse 1.12.4</text></g>
 <text class="t1" x="0" y="54">Memory with the window open</text>
 <text class="t2" x="0" y="72">working set, MB</text>
 <text class="t1s" x="0" y="121">Window open</text>
-<path class="s0" d="M210 90 h431.8 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-431.8 z"><title>Window open, NitroSense: 184 MB</title></path>
-<text class="v" x="653.8" y="103">184 MB</text>
-<path class="s1" d="M210 108 h412.8 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-412.8 z"><title>Window open, Pulse 1.5: 176 MB</title></path>
-<text class="v" x="634.8" y="121">176 MB</text>
-<path class="s2" d="M210 126 h176.0 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-176.0 z"><title>Window open, Pulse 1.6: 76 MB</title></path>
-<text class="v" x="398.0" y="139">76 MB</text>
+<path class="s0" d="M210 90 h401.0 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-401.0 z"><title>Window open, NitroSense: 171 MB</title></path>
+<text class="v" x="623.0" y="103">171 MB</text>
+<path class="s1" d="M210 108 h176.0 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-176.0 z"><title>Window open, Pulse 1.6: 76 MB</title></path>
+<text class="v" x="398.0" y="121">76 MB</text>
+<path class="s2" d="M210 126 h67.1 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-67.1 z"><title>Window open, Pulse 1.12.4: 30 MB</title></path>
+<text class="v" x="289.1" y="139">30 MB</text>
 <line class="axis" x1="210" x2="210" y1="86" y2="146"/>
 <text class="t1" x="0" y="182">Memory with the window closed</text>
 <text class="t2" x="0" y="200">private memory, MB: what stays in the background</text>
-<text class="t1s" x="0" y="240">In the background</text>
+<text class="t1s" x="0" y="249">In the background</text>
 <path class="s0" d="M210 218 h26.8 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-26.8 z"><title>In the background, NitroSense: 13 MB (service only)</title></path>
 <text class="v" x="248.8" y="231">13 MB (service only)</text>
-<path class="s2" d="M210 236 h93.1 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-93.1 z"><title>In the background, Pulse 1.6: 41 MB (with Screen glow)</title></path>
-<text class="v" x="315.1" y="249">41 MB (with Screen glow)</text>
-<line class="axis" x1="210" x2="210" y1="214" y2="256"/>
-<text class="t1" x="0" y="292">CPU with the window open</text>
-<text class="t2" x="0" y="310">% of the whole processor, 10-second average</text>
-<text class="t1s" x="0" y="350">Window open</text>
-<path class="s0" d="M210 328 h392.0 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-392.0 z"><title>Window open, NitroSense: 4.4 %</title></path>
-<text class="v" x="614.0" y="341">4.4 %</text>
-<path class="s2" d="M210 346 h32.9 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-32.9 z"><title>Window open, Pulse 1.6: 0.41 %</title></path>
-<text class="v" x="254.9" y="359">0.41 %</text>
-<line class="axis" x1="210" x2="210" y1="324" y2="366"/>
-<text class="t2" x="0" y="406">Measured on a Nitro 5 AN515-58 (i5-12500H, 16 GB). Pulse 1.5 measured in demo mode; Pulse 1.6 with Screen glow running.</text>
+<path class="s1" d="M210 236 h93.1 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-93.1 z"><title>In the background, Pulse 1.6: 41 MB</title></path>
+<text class="v" x="315.1" y="249">41 MB</text>
+<path class="s2" d="M210 254 h64.7 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-64.7 z"><title>In the background, Pulse 1.12.4: 29 MB (18 for Screen glow)</title></path>
+<text class="v" x="286.7" y="267">29 MB (18 for Screen glow)</text>
+<line class="axis" x1="210" x2="210" y1="214" y2="274"/>
+<text class="t1" x="0" y="310">CPU with the window open</text>
+<text class="t2" x="0" y="328">% of the whole processor, 10-second average</text>
+<text class="t1s" x="0" y="368">Window open</text>
+<path class="s0" d="M210 346 h387.5 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-387.5 z"><title>Window open, NitroSense: 7.0 %</title></path>
+<text class="v" x="609.5" y="359">7.0 %</text>
+<path class="s2" d="M210 364 h64.1 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-64.1 z"><title>Window open, Pulse 1.12.4: 1.2 %</title></path>
+<text class="v" x="286.1" y="377">1.2 %</text>
+<line class="axis" x1="210" x2="210" y1="342" y2="384"/>
+<text class="t2" x="0" y="424">Measured on a Nitro 5 AN515-58 (i5-12500H, 16 GB), Pulse with Screen glow running.</text>
 </g>
 </svg>

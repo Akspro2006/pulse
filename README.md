@@ -58,8 +58,8 @@ profiles with an fps overlay, and a phone remote.
 | **Lighting Acer doesn't have** | 13 effects drawn by Pulse (Screen glow, Audio, Thermal, Typing, Aurora, Fire and more), effects you make and share yourself, a different effect on each quarter, night lighting, a game's keys lit up, layers, notification flash, presets |
 | **Games** | A quick wheel on the NitroSense key, per-game profiles, fps and 1 % low (DirectX, Vulkan, OpenGL), in-game overlay, game boost, session reports, throttle detector |
 | **Phone remote** | Everything from your phone on the same Wi-Fi, plus an Android app with notifications, a widget and a quick-settings tile |
-| **Fast** | Window on screen in 0.08 s (NitroSense: 6.5 s, 11.7 s the first time) |
-| **Light** | 76 MB with the window open (NitroSense: 184 MB), 0.4 % CPU (NitroSense: 4.4 %) |
+| **Fast** | Window on screen in 0.1 s (NitroSense: 6.4 s, 13 s the first time) |
+| **Light** | 30 MB with the window open (NitroSense: 171 MB), 1.2 % CPU (NitroSense: 7 %) |
 | **One file** | `Pulse-Setup.exe` is the installer and the app; no runtimes to install |
 | **Windows and Linux** | The same features on both; Linux installs with [one command](#linux) and updates itself |
 
@@ -123,10 +123,10 @@ ground on their laptops.
 | USB charging while off, start-up sound | ✅ | ✅ (not yet tried) |
 | **The app** | | |
 | Opens with the NitroSense key | ✅ | ✅ (or a key you teach it) |
-| Time to open | 6.5 to 11.7 s | 0.08 s |
-| Memory with the window open | 184 MB | 76 MB |
-| CPU with the window open | 4.4 % | 0.41 % |
-| Memory with the window closed | 13 MB (service only) | 41 MB with Screen glow running |
+| Time to open | 6.3 to 13.2 s | 0.07 to 0.10 s |
+| Memory with the window open | 171 MB | 30 MB |
+| CPU with the window open | 7.0 % | 1.2 % |
+| Memory with the window closed | 13 MB (service only) | 29 MB with Screen glow running |
 | Runs as administrator with no prompt | ✅ (service) | ✅ (scheduled task) |
 
 Measured on a Nitro 5 AN515-58; see [Performance](#performance).
@@ -424,29 +424,28 @@ uninstall command, Secure Boot and troubleshooting: **[docs/linux.md](docs/linux
 
 ## Performance
 
-NitroSense, the earlier Pulse 1.5, and Pulse 1.6, on the same laptop:
+NitroSense, the earlier Pulse 1.6, and Pulse 1.12.4, on the same laptop:
 
-![Memory and CPU: NitroSense, Pulse 1.5 and Pulse 1.6](docs/performance.svg)
+![Memory and CPU: NitroSense, Pulse 1.6 and Pulse 1.12.4](docs/performance.svg)
 
 How long it takes from asking for the app to its window being on screen:
 
 ![Time to open: NitroSense and Pulse](docs/open-time.svg)
 
-| | NitroSense | Pulse 1.5 | Pulse 1.6 |
-|---|---|---|---|
-| Time to open the window | 11.7 s first, 6.5 s after | | **0.08 s** |
-| Memory with the window open (working set) | 184 MB | 176 MB | **76 MB** |
-| Memory with the window closed (private) | 13 MB (only its service runs) | | 41 MB with Screen glow running |
-| CPU with the window open | 4.4 % | | **0.41 %** |
-| CPU with the window closed | 0 % (app not running) | | 0.04 % |
-| One keyboard colour update | | 0.25 ms | **0.25 ms** (first prototype: 30 ms) |
-| Reading all five sensors | | 0.6 ms | **0.6 ms** |
+| | NitroSense | Pulse 1.12.4 |
+|---|---|---|
+| Time to open the window | 13.2 s first, 6.4 s after | **0.10 s first, 0.08 s after** |
+| Memory with the window open (working set) | 171 MB | **30 MB** |
+| Memory with the window closed (private) | **13 MB** (only its service runs) | 29 MB, 18 of it for Screen glow |
+| CPU with the window open | 7.0 % | **1.2 %** |
+| CPU with the window closed | **0 %** (app not running) | 0.07 % |
+| One keyboard colour update | not measured | 0.25 ms |
+| Reading all five sensors | not measured | 0.6 ms |
 
 Measured on the Nitro 5 AN515-58 (i5-12500H, 16 GB). NitroSense 3.1 was opened from the Start
-menu; Pulse by the same signal its key sends. Pulse 1.5's window figure is from demo mode. With
-the window closed NitroSense quits and leaves only its service, so it uses less memory than
-Pulse there; Pulse stays running to answer the key, run fan curves and lighting effects, and most
-of its 41 MB is Screen glow's screen capture. How it was measured, why Pulse is light, and how to
+menu; Pulse by the same signal its key sends. With the window closed NitroSense quits and leaves
+only its service, so it uses less memory than Pulse there; Pulse stays running to answer the key,
+run fan curves and lighting effects. How it was measured, why Pulse is light, and how to
 check it yourself: **[docs/performance.md](docs/performance.md)**.
 
 ---

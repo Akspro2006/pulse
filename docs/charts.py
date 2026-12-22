@@ -8,10 +8,10 @@ theme (prefers-color-scheme). Every bar carries its value, so colour is never th
 # one colour per app, the same in every graph
 SERIES = {
     "NitroSense": ("#00b894", "#00a888"),
-    "Pulse 1.5": ("#f47230", "#e76624"),
-    "Pulse 1.6": ("#257de0", "#338ced"),
+    "Pulse 1.6": ("#f47230", "#e76624"),
+    "Pulse 1.12.4": ("#257de0", "#338ced"),
 }
-ORDER = ["NitroSense", "Pulse 1.5", "Pulse 1.6"]
+ORDER = ["NitroSense", "Pulse 1.6", "Pulse 1.12.4"]
 
 
 def chart(title_note, panels, width=760):
@@ -72,17 +72,16 @@ def chart(title_note, panels, width=760):
 NS, OLD, NEW = ORDER
 
 performance = chart(
-    "Measured on a Nitro 5 AN515-58 (i5-12500H, 16 GB). Pulse 1.5 measured in demo mode; "
-    "Pulse 1.6 with Screen glow running.",
+    "Measured on a Nitro 5 AN515-58 (i5-12500H, 16 GB), Pulse with Screen glow running.",
     [
         ("Memory with the window open", "working set, MB", 190, [
-            ("Window open", [(NS, 184, "184 MB"), (OLD, 176, "176 MB"), (NEW, 76, "76 MB")]),
+            ("Window open", [(NS, 171, "171 MB"), (OLD, 76, "76 MB"), (NEW, 30, "30 MB")]),
         ]),
         ("Memory with the window closed", "private memory, MB: what stays in the background", 190, [
-            ("In the background", [(NS, 13, "13 MB (service only)"), (NEW, 41, "41 MB (with Screen glow)")]),
+            ("In the background", [(NS, 13, "13 MB (service only)"), (OLD, 41, "41 MB"), (NEW, 29, "29 MB (18 for Screen glow)")]),
         ]),
-        ("CPU with the window open", "% of the whole processor, 10-second average", 5, [
-            ("Window open", [(NS, 4.4, "4.4 %"), (NEW, 0.41, "0.41 %")]),
+        ("CPU with the window open", "% of the whole processor, 10-second average", 8, [
+            ("Window open", [(NS, 6.96, "7.0 %"), (NEW, 1.21, "1.2 %")]),
         ]),
     ],
 )
@@ -91,9 +90,9 @@ open_time = chart(
     "Time from asking for the app to its window on screen. NitroSense opened from the Start menu; "
     "Pulse by the same signal its key sends.",
     [
-        ("Opening the app", "seconds until the window is on screen", 12, [
-            ("First open", [(NS, 11.72, "11.7 s"), (NEW, 0.084, "0.08 s")]),
-            ("Opened again", [(NS, 6.51, "6.5 s"), (NEW, 0.088, "0.09 s")]),
+        ("Opening the app", "seconds until the window is on screen", 14, [
+            ("First open", [(NS, 13.16, "13.2 s"), (NEW, 0.10, "0.10 s")]),
+            ("Opened again", [(NS, 6.44, "6.4 s"), (NEW, 0.075, "0.08 s")]),
         ]),
     ],
 )

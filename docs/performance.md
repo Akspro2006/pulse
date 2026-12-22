@@ -5,38 +5,42 @@ and stay small when its window is open.
 
 ## Pulse and NitroSense
 
-Measured on the same laptop, a Nitro 5 AN515-58 (i5-12500H, 16 GB, Windows 11), on 10 December
-2026, with NitroSense 3.1 and Pulse 1.6.
+Measured on the same laptop, a Nitro 5 AN515-58 (i5-12500H, 16 GB, Windows 11), on 22 December
+2026, with NitroSense 3.1 and Pulse 1.12.4. Pulse ran with everything on, Screen glow included.
 
-![Memory and CPU: NitroSense, Pulse 1.5 and Pulse 1.6](performance.svg)
+![Memory and CPU: NitroSense, Pulse 1.6 and Pulse 1.12.4](performance.svg)
 
 ![Time to open: NitroSense and Pulse](open-time.svg)
 
-| | NitroSense 3.1 | Pulse 1.5 | Pulse 1.6 |
-|---|---|---|---|
-| Time to open the window, first time | 11.7 s | | **0.084 s** |
-| Time to open the window, again | 6.5 s (3 tries: 6.50, 6.52, 6.52) | | **0.08 to 0.10 s** (3 tries: 77, 96, 90 ms) |
-| Memory with the window open, working set | 184 MB (app 159 + service 25) | 176 MB | **76 MB** |
-| Memory with the window open, private | 160 MB | 99 MB | **49 MB** |
-| CPU with the window open | 4.4 % | | **0.41 %** |
-| Memory with the window closed, private | 13 MB (service only) | | 41 MB (with Screen glow running) |
-| CPU with the window closed | 0 % | | 0.04 % |
+| | NitroSense 3.1 | Pulse 1.12.4 |
+|---|---|---|
+| Time to open the window, first time | 13.2 s | **0.10 s** |
+| Time to open the window, again | 6.5 and 6.3 s | **0.07 and 0.08 s** |
+| Memory with the window open, working set | 171 MB | **30 MB** |
+| Memory with the window open, private | 132 MB (app 118 + service 13) | **38 MB** |
+| CPU with the window open | 7.0 % | **1.2 %** |
+| Memory with the window closed, working set | 25 MB (service only) | **13 MB** |
+| Memory with the window closed, private | **13 MB** (service only) | 29 MB (18 of it for Screen glow) |
+| CPU with the window closed | **0 %** | 0.07 % |
 
-**How:** a script (run as administrator) switched NitroSense's service on, opened NitroSense
-from the Start menu four times and timed each until its window was on screen, waited 20 seconds,
-read memory and averaged CPU over 10 seconds, then switched the service off again. For Pulse it
-sent the same signal the NitroSense key sends, timed the window the same way, and read memory
-and CPU the same way. CPU is a share of the whole processor (16 threads).
+**How:** one script (run as administrator) did the same to both: opened the app three times and
+timed each until its window was on screen, waited 10 seconds, read memory and averaged CPU over
+10 seconds, closed the window, waited 15 seconds and measured again. NitroSense was opened as
+from the Start menu, with its service switched on for the test and off again after it; Pulse by
+the same signal the NitroSense key sends. CPU is a share of the whole processor (16 threads).
 
 **Reading it fairly:**
-- NitroSense quits when its window is closed and only its service keeps running. That's why it
-  uses less memory than Pulse with the window closed. Pulse keeps running to answer the key at
-  once and to run fan curves, the safety guard, game profiles and lighting effects. On this
-  laptop Screen glow was on, and its screen capture is about 30 MB of Pulse's 41 MB.
+- NitroSense quits when its window is closed and only its service keeps running, which does
+  nothing until it is asked. That's where it is lighter than Pulse. Pulse keeps running to answer
+  the key at once and to run fan curves, the safety guard, game profiles and lighting effects.
+  18 of its 29 MB are Screen glow's, nearly all of it the graphics driver's; NitroSense has no
+  such effect. With one of the keyboard's own effects, Screen glow's share isn't there.
 - NitroSense's open time includes starting its app each time; Pulse is already running in the tray.
   That is the point: pressing the key shows Pulse at once.
-- Pulse 1.5's window figure was measured in demo mode, where Pulse 1.6 uses 42 MB (13 MB private).
-  The 76 MB for Pulse 1.6 above is on the real laptop with Screen glow running.
+- Pulse's window was in front while it was measured, when it moves the most. The script didn't see
+  NitroSense's window in front.
+- Earlier versions of Pulse, measured on 10 December: 76 MB working set with the window open in
+  1.6, and 41 MB private with it closed.
 
 ## More numbers
 
@@ -45,7 +49,7 @@ and CPU the same way. CPU is a share of the whole processor (16 threads).
 | In the tray, without Screen glow | **6 MB** working set once Windows trims it, about 22 MB private | Window closed, Task Manager / `GetProcessMemoryInfo` |
 | In the tray with Screen glow running | **0.18 % CPU** average (0.58 % peak) | Screen glow capturing at 30 fps, tray only |
 | Window open, demo mode | **42 MB** working set, 13 MB private (Pulse 1.5: 176 MB / 99 MB) | Demo mode, window open, after it settles |
-| Window open and in front, everything moving | **1.6 to 2.2 % CPU** (Pulse 1.12.2: about 5 %) | Demo mode, four pages, 8 seconds each |
+| Window open and in front, everything moving | **1.2 % CPU** | The comparison above |
 | Reading the CPU and GPU load | **+4 MB** private (Pulse 1.12.2: +24 MB) | `pulse.exe --mem`: added memory after 20 readings |
 | Screen glow's capture | **+18 MB** private (Pulse 1.12.2: +30 MB, Pulse 1.5: +49 MB) | Added memory when capture starts |
 | Phone remote and media controls | +13 MB working set, under 1 MB private | Added memory when started |
