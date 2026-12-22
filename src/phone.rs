@@ -1,12 +1,14 @@
 //! Glue between the phone remote's web server (remote.rs) and the app: what the phone
 //! sees, what it may change, and the pairing sheet in the window. The phone can reach
-//! every setting the window has.
+//! every setting the window has, except painting single keys and teaching the keyboard light keys.
 
 use crate::core::Cmd;
+use crate::hw::Profile;
+use crate::lights::LightCfg;
 use crate::remote;
 use crate::settings::{AppRule, Effect, CURVE_T};
 use crate::{
-    apply_nitrosense, fan_ui, fill_settings, keys, launch_desc, profile_idx, rules_edited, set_effect, set_fan, set_profile, sys,
+    apply_nitrosense, fan_ui, fill_settings, keys, launch_desc, rules_edited, set_effect, set_fan, set_profile, sys,
     toggle_overlay, with_app, App, S,
 };
 use serde_json::{json, Value};
@@ -55,6 +57,18 @@ fn round1(q: &std::collections::VecDeque<f32>) -> Vec<f32> {
     q.iter().map(|v| (v * 10.0).round() / 10.0).collect()
 }
 
+/// What only some laptops have; -1 or null where this one doesn't.
+fn laptop_json(a: &App, st: &crate::settings::Settings) -> Value {
+    let (x, have) = (a.extras, crate::lights::have());
+    let light = |there: bool, l: &LightCfg| if there { json!({ "mode": l.mode, "color": hex(l.color), "brightness": l.brightness }) } else { Value::Null };
+    let (now, bad) = crate::extras::clocks_text(a);
+    json!({
+        "gpu_mode": x.gpu, "gpu_restart": x.gpu_restart, "usb": x.usb, "boot_sound": x.boot_sound,
+        "clocks": if x.clocks { json!({ "when": st.oc_when, "core": st.oc_core, "mem": st.oc_mem, "now": now, "bad": bad }) } else { Value::Null },
+        "bar": light(have.bar, &st.bar), "logo": light(have.logo, &st.logo),
+    })
+}
+
 /// Everything the phone shows, as JSON.
 fn state_json(a: &App) -> String {
     let st = a.settings();
@@ -77,6 +91,8 @@ fn state_json(a: &App) -> String {
         "name": crate::model::get().name,
         "kb": crate::model::get().keyboard.ui(),
         "has_profiles": crate::model::get().profiles,
+        "modes": crate::model::modes().iter().map(|p| p.index()).collect::<Vec<_>>(),
+        "laptop": laptop_json(a, &st),
         "os": std::env::consts::OS,
         "acer_app": crate::model::get().acer_app,
         "fahrenheit": st.fahrenheit,
@@ -87,8 +103,8 @@ fn state_json(a: &App) -> String {
         "battery": t.power.battery_pct,
         "charging": t.power.charging,
         "on_ac": t.power.on_ac,
-        "profile": profile_idx(st.profile),
-        "running": profile_idx(t.effective_profile),
+        "profile": st.profile.index(),
+        "running": t.effective_profile.index(),
         "sync_power": st.sync_windows_power,
         "guard": t.guard_active,
         "fan": {
@@ -184,7 +200,7 @@ fn handle(a: &mut App, v: Value) {
 
     // ---- power and cooling
     if let Some(i) = int(&v, "profile") {
-        set_profile(a, i.clamp(0, 2));
+        set_profile(a, i.clamp(0, Profile::ALL.len() as i32 - 1));
     }
     if let Some(on) = flag(&v, "sync_power") {
         a.edit(|st| st.sync_windows_power = on);
@@ -220,6 +236,34 @@ fn handle(a: &mut App, v: Value) {
             a.edit(|st| if fan == 0 { st.curve_cpu = pts } else { st.curve_gpu = pts });
             let _ = a.tx.send(Cmd::ApplyFan);
         }
+    }
+
+    // ---- what only some laptops have
+    if let Some(i) = int(&v, "gpu_mode") {
+        crate::extras::set_gpu_mode(a, i == 1);
+    }
+    if let Some(i) = int(&v, "usb") {
+        crate::extras::set_usb_charging(a, i);
+    }
+    if let Some(on) = flag(&v, "boot_sound") {
+        crate::extras::set_boot_sound(a, on);
+    }
+    if let Some(c) = v.get("clocks").filter(|_| a.extras.clocks) {
+        let st = a.settings();
+        let (when, core, mem) = (int(c, "when"), int(c, "core"), int(c, "mem"));
+        crate::extras::set_clocks(a, when.unwrap_or(st.oc_when as i32), core.unwrap_or(st.oc_core), mem.unwrap_or(st.oc_mem));
+    }
+    if v.get("bar").is_some() || v.get("logo").is_some() {
+        let st = a.settings();
+        let read = |k: &str, was: LightCfg| {
+            let Some(l) = v.get(k) else { return was };
+            LightCfg {
+                mode: int(l, "mode").map_or(was.mode, |x| x.clamp(0, 3) as u8),
+                color: color(l, "color").unwrap_or(was.color),
+                brightness: int(l, "brightness").map_or(was.brightness, |x| x.clamp(0, 100) as u8),
+            }
+        };
+        crate::extras::set_lights(a, read("bar", st.bar), read("logo", st.logo));
     }
 
     // ---- lighting
@@ -384,7 +428,7 @@ fn handle(a: &mut App, v: Value) {
         let i = int(r, "i").unwrap_or(-1);
         a.edit(|st| {
             let Some(rule) = st.app_rules.get_mut(i.max(0) as usize).filter(|_| i >= 0) else { return };
-            if let Some(x) = int(r, "profile") { rule.profile = x.clamp(-1, 2) as i8; }
+            if let Some(x) = int(r, "profile") { rule.profile = x.clamp(-1, Profile::ALL.len() as i32 - 1) as i8; }
             if let Some(x) = int(r, "fan") { rule.fan = x.clamp(-1, 3) as i8; }
             if let Some(x) = int(r, "effect") { rule.effect = x.clamp(-1, Effect::ALL.len() as i32 - 1) as i8; rule.preset.clear(); }
             if let Some(x) = r.get("preset").and_then(Value::as_str) {
@@ -429,6 +473,7 @@ fn handle(a: &mut App, v: Value) {
         apply_nitrosense(on);
     }
     if flag(&v, "learn_key") == Some(true) {
+        keys::LEARN_LIGHT.store(0, Ordering::Relaxed);
         keys::LEARNING.store(true, Ordering::Relaxed);
         a.learn_until = Some(Instant::now() + Duration::from_secs(20));
         if let Some(ui) = &a.ui {
@@ -491,7 +536,7 @@ pub fn fill(a: &App) {
         return;
     }
     let ip = remote::lan_ip().map(|i| i.to_string()).unwrap_or_else(|| "127.0.0.1".into());
-    let base = format!("http://{ip}:{}", remote::PORT);
+    let base = format!("http://{ip}:{}", remote::port());
     s.set_remote_url(base.clone().into());
     s.set_remote_qr(qr_image(&format!("{base}/#k={}", st.remote_key)));
 }

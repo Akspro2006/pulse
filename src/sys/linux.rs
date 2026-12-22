@@ -157,9 +157,9 @@ pub fn is_elevated() -> bool {
 /// tuned in its place). It also tunes the processor's own energy preference.
 pub fn set_windows_power_mode(p: Profile) {
     let want = match p {
-        Profile::Quiet => "power-saver",
+        Profile::Quiet | Profile::Eco => "power-saver",
         Profile::Balanced => "balanced",
-        Profile::Performance => "performance",
+        Profile::Performance | Profile::Turbo => "performance",
     };
     let Ok(bus) = zbus::blocking::connection::Builder::system().and_then(|b| b.method_timeout(std::time::Duration::from_secs(2)).build()) else { return };
     for (name, path) in [("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles"), ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles")] {

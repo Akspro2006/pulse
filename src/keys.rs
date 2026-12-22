@@ -7,7 +7,8 @@
 
 #[cfg(windows)]
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32};
 #[cfg(windows)]
 use std::sync::atomic::Ordering;
 #[cfg(windows)]
@@ -31,6 +32,8 @@ pub enum KeyEvent {
     Shortcut(Shortcut),
     /// Fn + keyboard light brighter (true) or dimmer
     Backlight(bool),
+    /// The key taught as brighter (true) or dimmer, and its code
+    LearnedLight(bool, u32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -100,6 +103,47 @@ pub static LAUNCH_SCAN: AtomicU32 = AtomicU32::new(0);
 pub static LAUNCH_BLOCK: AtomicBool = AtomicBool::new(false);
 pub static BLOCK_WIN: AtomicBool = AtomicBool::new(false);
 pub static LEARNING: AtomicBool = AtomicBool::new(false);
+/// What the key being learned is for: 0 opens Pulse, 1 keyboard light brighter, 2 dimmer
+pub static LEARN_LIGHT: AtomicU8 = AtomicU8::new(0);
+/// Keyboard light keys taught by hand, brighter and dimmer (0: none). Windows: `light_code`,
+/// Linux: the key's evdev number.
+static LIGHT_KEYS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+
+pub fn set_light_keys(codes: [u32; 2]) {
+    for (k, c) in LIGHT_KEYS.iter().zip(codes) {
+        k.store(c, Relaxed);
+    }
+}
+
+/// How a taught key is remembered: its scan code (the light keys share key code 0xFF), or its
+/// key code where it has no scan code.
+#[cfg(any(windows, test))]
+fn light_code(vk: u32, scan: u32, extended: bool) -> u32 {
+    if scan & 0xFF != 0 { (scan & 0xFF) | (extended as u32) << 8 } else { vk | 1 << 16 }
+}
+
+/// Whether a code is one of the taught keys: brighter (true) or dimmer.
+fn taught_light(code: u32) -> Option<bool> {
+    (0..2).find(|i| code != 0 && LIGHT_KEYS[*i].load(Relaxed) == code).map(|i| i == 0)
+}
+
+/// The light keys' usual codes count on this laptop.
+pub fn expect_light_keys(yes: bool) {
+    #[cfg(windows)]
+    BACKLIGHT_KEYS.store(yes, Relaxed);
+    EXPECTED.store(yes, Relaxed);
+}
+static EXPECTED: AtomicBool = AtomicBool::new(false);
+
+pub fn knows_light_keys() -> bool {
+    EXPECTED.load(Relaxed)
+}
+
+/// Pulse gets to see special keys (always on Windows).
+#[cfg(windows)]
+pub fn available() -> bool {
+    true
+}
 #[cfg(windows)]
 static TX: OnceLock<Sender<KeyEvent>> = OnceLock::new();
 
@@ -123,12 +167,12 @@ pub fn ordinary_key(vk: u32) -> bool {
         | 0xE2)          // <> on ISO keyboards
 }
 
-/// Fn + keyboard light keys send E0 6F (brighter) and E0 70 (dimmer). Models checked: AN515-58,
-/// AN16-42, PH315-52, PHN16-71. Some other Acer models send E0 6F for a dimmer *screen*, so
-/// elsewhere it counts only once E0 70 was seen, which those don't use.
+/// Fn + keyboard light keys send E0 6F (brighter) and E0 70 (dimmer) on every Nitro and
+/// Predator whose codes are known (AN515-58, AN16-42, PH315-52, PHN16-71). Some old Aspires
+/// send E0 6F for a dimmer *screen*, so on a laptop of no gaming line it counts only once
+/// E0 70 was seen, which those don't use.
 #[cfg(any(windows, test))]
 fn backlight_key(scan: u32, extended: bool, both: &AtomicBool) -> Option<bool> {
-    use std::sync::atomic::Ordering::Relaxed;
     match (scan & 0xFF, extended) {
         (0x70, true) => {
             both.store(true, Relaxed);
@@ -149,10 +193,10 @@ static BACKLIGHT_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 /// Sends a keyboard light key on, and its release: like the NitroSense key it never reports
 /// one, and Windows would hold back the next press while Pulse is in front.
 #[cfg(windows)]
-fn send_backlight(up: bool, vk: u32, scan: u32) {
+fn send_backlight(up: bool, vk: u32, scan: u32, extended: bool) {
     if let Some(tx) = TX.get() {
         let _ = tx.send(KeyEvent::Backlight(up));
-        let _ = tx.send(KeyEvent::Release(vk, scan, true));
+        let _ = tx.send(KeyEvent::Release(vk, scan, extended));
     }
 }
 
@@ -170,7 +214,7 @@ enum WindowKey {
 #[cfg(any(windows, test))]
 fn window_key_kind(vk: u32, scan: u32, extended: bool, launch: (u32, u32), seen: &AtomicBool) -> WindowKey {
     if !ordinary_key(vk) {
-        if let Some(up) = backlight_key(scan, extended, seen) {
+        if let Some(up) = taught_light(light_code(vk, scan, extended)).or_else(|| backlight_key(scan, extended, seen)) {
             return WindowKey::Backlight(up);
         }
     }
@@ -188,7 +232,7 @@ pub fn window_key(vk: u32, scan: u32, extended: bool) -> bool {
             // the hook, which runs first, may have handled this very press
             let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
             if now.saturating_sub(BACKLIGHT_AT.load(Ordering::Relaxed)) > 100 {
-                send_backlight(up, vk, scan);
+                send_backlight(up, vk, scan, extended);
             }
             false
         }
@@ -215,11 +259,23 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             crate::fx::KEY_HITS[z].fetch_add(1, Ordering::Relaxed);
         }
         if k.flags.0 & LLKHF_INJECTED_FLAG == 0 && !ordinary_key(k.vkCode) {
-            if let Some(up) = backlight_key(k.scanCode, k.flags.0 & 1 != 0, &BACKLIGHT_KEYS) {
+            let ext = k.flags.0 & 1 != 0;
+            let key = light_code(k.vkCode, k.scanCode, ext);
+            let light = LEARN_LIGHT.load(Relaxed);
+            if light != 0 && LEARNING.load(Relaxed) {
+                if down && LEARNING.swap(false, Relaxed) {
+                    if let Some(tx) = TX.get() {
+                        let _ = tx.send(KeyEvent::LearnedLight(light == 1, key));
+                        let _ = tx.send(KeyEvent::Release(k.vkCode, k.scanCode, ext));
+                    }
+                }
+                return LRESULT(1);
+            }
+            if let Some(up) = taught_light(key).or_else(|| backlight_key(k.scanCode, ext, &BACKLIGHT_KEYS)) {
                 if down {
                     let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
                     BACKLIGHT_AT.store(now, Ordering::Relaxed);
-                    send_backlight(up, k.vkCode, k.scanCode);
+                    send_backlight(up, k.vkCode, k.scanCode, ext);
                 }
                 return unsafe { CallNextHookEx(None, code, wp, lp) };
             }
@@ -284,10 +340,6 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 #[cfg(windows)]
 pub fn start(tx: Sender<KeyEvent>) {
     let _ = TX.set(tx);
-    let product = &crate::model::get().product;
-    if ["AN515-58", "AN16-42", "PH315-52", "PHN16-71"].iter().any(|m| product.contains(m)) {
-        BACKLIGHT_KEYS.store(true, Ordering::Relaxed);
-    }
     std::thread::Builder::new()
         .name("keys".into())
         .spawn(|| unsafe {
@@ -332,6 +384,18 @@ mod tests {
         assert_eq!(backlight_key(0x70, true, &seen), Some(false));
         assert_eq!(backlight_key(0x6F, true, &seen), Some(true));
         assert_eq!(backlight_key(0x70, false, &seen), None);
+    }
+
+    #[test]
+    fn taught_light_keys() {
+        // a code no test above uses: the taught keys are shared by all tests
+        super::set_light_keys([super::light_code(0xFF, 0x77, true), super::light_code(0xE9, 0, false)]);
+        let seen = AtomicBool::new(false);
+        assert_eq!(window_key_kind(0xFF, 0x77, true, (0xFF, 0x75), &seen), WindowKey::Backlight(true));
+        assert_eq!(window_key_kind(0xE9, 0, false, (0, 0), &seen), WindowKey::Backlight(false));
+        assert_eq!(super::taught_light(0), None);
+        super::set_light_keys([0; 2]);
+        assert_eq!(window_key_kind(0xFF, 0x77, true, (0xFF, 0x75), &seen), WindowKey::Other);
     }
 
     #[test]

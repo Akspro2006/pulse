@@ -20,7 +20,7 @@ PREFIX=/usr/local
 LIB=$PREFIX/lib/pulse-acer
 STATE=/var/lib/pulse-acer
 UNITS=/etc/systemd/system
-DRIVER=1.0
+DRIVER=1.1
 PERMS_ONLY=0 DEPS=1 DRV=1 UPDATES=1 UPDATE=0
 
 for a in "$@"; do
@@ -118,7 +118,11 @@ else
 	echo "Run this with sudo from your own account, so it can add you to the $GROUP group;"
 	echo "or add yourself: sudo usermod -aG $GROUP <your user name>"
 fi
+# names for the keyboard light keys
+install -Dm644 "$HERE/61-pulse-acer.hwdb" /etc/udev/hwdb.d/61-pulse-acer.hwdb
+systemd-hwdb update 2>/dev/null || udevadm hwdb --update 2>/dev/null || true
 udevadm control --reload 2>/dev/null || true
+udevadm trigger --subsystem-match=input --action=change 2>/dev/null || true
 
 # ---- Pulse's driver: fans, sensors and keyboard lighting exactly as on Windows
 driver() {
@@ -140,6 +144,8 @@ driver() {
 			echo "Pulse still works with what the kernel offers by itself."
 			return
 		fi
+		# an older one steps aside (while Pulse runs it can't: then from the next start)
+		modprobe -r pulse_acer 2>/dev/null || true
 	fi
 	echo pulse_acer >/etc/modules-load.d/pulse-acer.conf
 	if err=$(modprobe pulse_acer 2>&1); then
@@ -159,6 +165,7 @@ install -d -m2775 -g "$GROUP" "$STATE"
 if [ "$DRV" -eq 1 ]; then driver; fi
 "$LIB/pulse-acer-perms"
 udevadm trigger --sysname-match='acer-gkbbl*' --sysname-match='pulse-acer' 2>/dev/null || true
+udevadm trigger --subsystem-match=hidraw 2>/dev/null || true
 
 # ---- Pulse itself: program, menu entry, icons, services
 if [ "$PERMS_ONLY" -eq 0 ]; then
@@ -183,6 +190,10 @@ if [ "$PERMS_ONLY" -eq 0 ]; then
 		echo uinput >/etc/modules-load.d/pulse-acer-keys.conf
 		modprobe uinput 2>/dev/null || true
 		install -Dm644 "$HERE/pulse-acer-keys.service" "$UNITS/pulse-acer-keys.service"
+		# the graphics clocks need root: a small service sets them when Pulse asks
+		for u in service path; do
+			install -Dm644 "$HERE/pulse-acer-gpu.$u" "$UNITS/pulse-acer-gpu.$u"
+		done
 		# updates only for a downloaded release: a build of your own has no version to compare
 		if [ "$UPDATES" -eq 1 ] && [ -f "$HERE/VERSION" ]; then
 			install -Dm755 "$HERE/pulse-acer-update" "$LIB/pulse-acer-update"
@@ -193,6 +204,7 @@ if [ "$PERMS_ONLY" -eq 0 ]; then
 		systemctl daemon-reload || true
 		systemctl enable -q pulse-acer-keys.service || true
 		systemctl restart pulse-acer-keys.service || true
+		systemctl enable -q --now pulse-acer-gpu.path || true
 		if [ -f "$UNITS/pulse-acer-update.timer" ]; then
 			systemctl enable -q --now pulse-acer-update.timer pulse-acer-update.path || true
 		fi

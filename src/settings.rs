@@ -2,6 +2,7 @@
 //! not ~/.config/pulse, which is PulseAudio's)
 
 use crate::hw::{FanMode, Profile};
+use crate::lights::LightCfg;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -160,6 +161,9 @@ pub struct Lighting {
     pub brightness: u8,
     pub recent: Vec<[u8; 3]>,
     pub glow: GlowCfg,
+    /// Static on a per-key keyboard: keys with a colour of their own (scan code, colour).
+    /// 0x100 is added to the scan code of the E0 keys.
+    pub keys: Vec<(u16, [u8; 3])>,
 }
 
 impl Default for Lighting {
@@ -174,6 +178,7 @@ impl Default for Lighting {
             brightness: 100,
             recent: Vec::new(),
             glow: GlowCfg::default(),
+            keys: Vec::new(),
         }
     }
 }
@@ -245,6 +250,21 @@ pub struct Settings {
     pub overlay_fans: bool,
     /// Tray icon click opens the quick panel (else the window)
     pub tray_quick: bool,
+    /// The light bar and the lid logo, on laptops that have them
+    pub bar: LightCfg,
+    pub logo: LightCfg,
+    /// NVIDIA clock offsets in MHz: 0 never, 1 in Performance and Turbo, 2 in every mode
+    pub oc_when: u8,
+    pub oc_core: i32,
+    pub oc_mem: i32,
+    /// The GPU modes' numbers (NVIDIA only, hybrid) worked out before a switch, and when the
+    /// laptop had started then: they hold until it restarts
+    pub gpu_codes: [u8; 2],
+    pub gpu_codes_boot: u64,
+    /// Keyboard light keys taught by hand: brighter, dimmer (0: none)
+    pub light_keys: [u32; 2],
+    /// This laptop's keyboard light keys were seen working
+    pub light_keys_seen: bool,
 }
 
 /// Set in demo/snapshot runs so sample changes never reach the real settings file.
@@ -273,7 +293,7 @@ pub fn curve_at(c: &[u8; 5], t: f32) -> u8 {
 pub struct AppRule {
     /// File name, lower case, e.g. "valorant.exe"
     pub exe: String,
-    /// -1 keep, 0 quiet, 1 balanced, 2 performance
+    /// -1 keep, else a Profile index: 0 quiet, 1 balanced, 2 performance, 3 turbo, 4 eco
     pub profile: i8,
     /// -1 keep, 0 auto, 1 max, 2 custom speeds, 3 custom curve
     pub fan: i8,
@@ -293,11 +313,8 @@ impl Default for AppRule {
 
 impl AppRule {
     pub fn apply(&self, s: &mut Settings) {
-        match self.profile {
-            0 => s.profile = Profile::Quiet,
-            1 => s.profile = Profile::Balanced,
-            2 => s.profile = Profile::Performance,
-            _ => {}
+        if self.profile >= 0 {
+            s.profile = Profile::from_index(self.profile as i32);
         }
         match self.fan {
             0 => s.fan_mode = FanMode::Auto,
@@ -366,6 +383,15 @@ impl Default for Settings {
             overlay_chips: true,
             overlay_fans: true,
             tray_quick: true,
+            bar: LightCfg::default(),
+            logo: LightCfg::default(),
+            oc_when: 0,
+            oc_core: 0,
+            oc_mem: 0,
+            gpu_codes: [0; 2],
+            gpu_codes_boot: 0,
+            light_keys: [0; 2],
+            light_keys_seen: false,
         }
     }
 }

@@ -1,0 +1,8 @@
+[Unit]
+Description=Pulse asks for graphics clocks
+
+[Path]
+PathExists=/var/lib/pulse-acer/gpu-clock
+
+[Install]
+WantedBy=multi-user.target

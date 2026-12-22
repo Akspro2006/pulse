@@ -40,10 +40,14 @@ What Pulse does with it:
 | The laptop has | Pulse shows |
 |---|---|
 | 4-zone RGB keyboard | Every lighting effect, zone colours, Screen glow, Audio, Thermal, Album art |
-| Per-key RGB keyboard | The same, driven as 4 zones (left to right) |
+| Per-key RGB keyboard | The same, and every key can be painted in its own colour |
 | One-colour keyboard (white, red or blue) | Static and Breathing with brightness; colour and zone controls are hidden |
 | No keyboard light Pulse can control | The Lighting tab says so; the Fn backlight keys still work |
 | No power-mode setting | The mode switch is greyed out |
+| Turbo or Eco | They join the mode switch |
+| A light bar or lid logo | **Light bar and logo** on the Lighting tab |
+| A GPU that can be switched, or an NVIDIA GPU | **Graphics** on the Power tab |
+| USB charging while off, a start-up sound | **Laptop options** in Settings |
 | NitroSense / PredatorSense / AcerSense | Names that app everywhere (the key, "Switch off ...") and switches off whichever is installed |
 
 ---
@@ -77,33 +81,39 @@ Columns:
 | Fan curves, safety guard | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Untested ⁹ |
 | Each of 3+ fans on its own | n/a | n/a | n/a | n/a | n/a | n/a | Partial ¹ | n/a | n/a | n/a |
 | **Power modes**: Quiet, Balanced, Performance | Partial ² | **Tested** | Expected | Expected | Partial ² | Expected | Expected | Expected | Expected | Untested ¹⁰ |
-| Predator Turbo and Eco modes | n/a | n/a | n/a | n/a | Not yet | Not yet | Not yet | Not yet | n/a | Not yet ¹¹ |
-| Turbo button | n/a | n/a | n/a | n/a | Not yet ³ | n/a | n/a | n/a | n/a | Kernel ¹¹ |
-| **4-zone keyboard**: static colours, firmware effects | n/a | **Tested** | Expected | Partial ⁴ | Expected | Expected | Partial ⁵ | Expected | Expected | Untested ⁹ |
-| Per-key keyboard colours | n/a | n/a | n/a | n/a | n/a | n/a | Not yet ⁵ | Not yet ⁵ | n/a | Not yet |
+| Turbo and Eco modes | n/a | Expected ¹⁴ | Expected ¹⁴ | Expected ¹⁴ | Partial ³ | Expected | Expected | Expected | n/a | Untested ¹¹ |
+| Turbo button | n/a | n/a | n/a | n/a | Expected ³ | n/a | n/a | Expected | n/a | Kernel ¹¹ |
+| **4-zone keyboard**: static colours, firmware effects | n/a | **Tested** | Expected | Partial ⁴ | Expected | Expected | Expected ⁵ | Expected | Expected | Untested ⁹ |
+| Per-key keyboard colours | n/a | n/a | n/a | n/a | n/a | n/a | Expected ⁵ | Expected ⁵ | n/a | Untested ⁹ |
 | One-colour keyboard: brightness, effects | Expected | Expected ⁴ | n/a | Expected | n/a | n/a | n/a | n/a | n/a | Untested ⁹ |
-| Screen glow, Audio, Thermal, Album art lighting | n/a | **Tested** | Expected | Partial ⁴ | Expected | Expected | Partial ⁵ | Expected | Expected | Untested ⁹ ¹² |
-| Rear light bar, lid logo LEDs | n/a | n/a | n/a | n/a | Not yet ⁶ | Not yet ⁶ | Not yet ⁶ | Not yet ⁶ | n/a | Not yet |
+| Screen glow, Audio, Thermal, Album art lighting | n/a | **Tested** | Expected | Partial ⁴ | Expected | Expected | Expected ⁵ | Expected | Expected | Untested ⁹ ¹² |
+| Light bar, lid logo | n/a | n/a | n/a | n/a | Partial ⁶ | Partial ⁶ | Expected ⁶ | Partial ⁶ | n/a | Untested ⁹ |
 | NitroSense / PredatorSense key opens Pulse | Expected | **Tested** ⁷ | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Untested ¹³ |
 | Switch off Acer's app, restore on uninstall | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | n/a |
-| CPU / GPU overclocking profiles | n/a | n/a | n/a | n/a | Not yet | Not yet | Not yet | Not yet | n/a | Not yet |
-| GPU mode / MUX switch | n/a | n/a | Not yet | n/a | n/a | Not yet | Not yet | n/a | n/a | Not yet |
-| USB charging when off, boot sound | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet |
+| NVIDIA overclocking ¹⁵ | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Untested ⁹ |
+| CPU overclocking | n/a | n/a | n/a | n/a | Not yet | Not yet | Not yet | Not yet | n/a | Not yet |
+| GPU mode (MUX switch) ¹⁶ | n/a | Expected | Expected | Expected | n/a | Expected | Expected | Expected | n/a | Untested ⁹ |
+| USB charging when off, start-up sound ¹⁶ | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Untested ⁹ |
+| Keyboard light keys (Fn) move Pulse's brightness | Expected ¹⁷ | **Tested** | Expected ¹⁷ | Expected ¹⁷ | Expected ¹⁷ | Expected ¹⁷ | Expected ¹⁷ | Expected ¹⁷ | Expected ¹⁷ | Untested ¹⁷ |
 | **Windows-side features** ⁸ | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Yes ¹² |
 
 1. Helios 18 has three fans in two groups (CPU, GPU); Pulse controls the two groups, as the firmware exposes them.
-2. Some older models (2018 to 2020, e.g. PH315-53) have no Quiet / Balanced / Performance setting in firmware and use a Turbo button instead. Pulse greys the switch out there.
-3. The Turbo button on older Helios 300s sends its own firmware event; Pulse doesn't act on it yet.
+2. Some older models (2018 to 2020, e.g. PH315-53) have no Quiet / Balanced / Performance setting in firmware and use a Turbo button instead. Pulse greys the switch out there, except on the PH315-53 (note 3).
+3. On the PH315-53 (2020), which has no power modes, Pulse offers Balanced and Turbo: Turbo turns the fans up fully and switches on the firmware's own overclock, as the Linux kernel does. Other Predators of that age: not yet. The button switches Turbo on, and back to the mode before it.
 4. Most Nitro V and Nitro Lite keyboards have one colour (white or blue); a few Nitro V 16 / 17 SKUs have 4 zones. Some Nitro 5 SKUs are red-only. Pulse picks per laptop.
-5. Per-key keyboards are driven as 4 zones (each zone a quarter of the keyboard, left to right). Per-key colours need the keyboard's own USB protocol.
-6. Predator light bars and logos use the firmware's LED methods (`SetGamingLED`, `SetGamingLEDBehavior`, `SetGamingLEDColor`); not wired up yet.
+5. Through the keyboard's own USB protocol ([firmware.md](firmware.md#per-key-keyboards)). Pulse draws the keyboard's own effects itself there. If the keyboard isn't one of the known USB ids, Pulse falls back to the firmware's 4 zones.
+6. The PH16-71's light bar, lid logos that the firmware answers for, and the USB lamps of newer Predators ([firmware.md](firmware.md#light-bars-and-lid-logo)). Other light bars: not yet.
 7. The key works through a firmware event that Pulse switches on (as Acer's service did). Tested on the AN515-58.
 8. Everything that doesn't depend on the model: game profiles, in-game overlay, frame rate (DirectX, Vulkan, OpenGL), game boost, session reports, weekly summary, cooling health, temperature alerts, notification flash, phone remote and Android app, Windows / Menu key lock, sticky keys, Windows power mode sync.
 9. **Linux column**: Pulse on Linux, any family. The same firmware calls as on Windows, through Pulse's own kernel driver; **nobody has run it on a laptop yet**. See [linux.md](linux.md).
 10. Through the kernel's platform profile (Linux 6.8+ on the first Predators, 6.14+ on the AN515-58, or any model with the `acer_wmi.predator_v4=1` option), else through Pulse's driver.
-11. The kernel maps Turbo and Eco to its `performance` and `low-power` profiles and handles the Turbo button itself. Pulse sets NitroSense's Performance (`balanced-performance`) and shows Turbo as Performance and Eco as Quiet.
+11. The kernel maps Turbo and Eco to its `performance` and `low-power` profiles and handles the Turbo button itself. Pulse's Performance is NitroSense's (`balanced-performance`).
 12. The parts that don't need the laptop are tested automatically on Ubuntu. The few differences from Windows are listed in [linux.md](linux.md#what-pulse-does-on-linux).
 13. The kernel takes this key and switches power modes with it; Pulse notices, puts the mode back and opens. It needs a kernel that does this on your model.
+14. Whichever modes the firmware lists. One AN515-58 owner's laptop lists Turbo.
+15. Any laptop with an NVIDIA GPU whose driver allows clock offsets; some models' drivers don't. Off until you switch it on.
+16. Only where the firmware answers with a value Pulse knows. The values come from other owners' reports; see [firmware.md](firmware.md#settings).
+17. With the two key codes the AN515-58 uses; teach Pulse the keys in Settings > Laptop options if yours differ. Linux needs the names that Pulse's installer adds.
 
 ---
 
@@ -137,19 +147,17 @@ AN515-58, AN16-41, ANV15-51, PH315-53, PHN16-71, PHN16-72, PH16-71, PH16-72, PH1
 
 ## Not supported yet: what it would take
 
-Each "Not yet" in the table, with what's known about it. Firmware method numbers refer to
-`AcerGamingFunction` (see [firmware.md](firmware.md)).
-
 | Feature | What's known | Work needed |
 |---|---|---|
-| Predator Turbo and Eco modes | Misc setting `0x0B` takes 5 (Turbo) and 6 (Eco) on Predator v4 firmware | Add the two modes to the switch on laptops that accept them; read back to confirm |
-| Turbo button | Older Helios 300s send a firmware event for it | Map the event to "cycle power mode", like NitroSense |
-| Per-key RGB | Helios 16 / 18 and Triton 17 X keyboards are USB devices with Acer's own protocol | Find the USB report format (other projects have started), add a per-key layer under the effects |
-| Light bar, lid logo | `SetGamingLED` (2), `SetGamingLEDBehavior` (10), `SetGamingLEDColor` (12) | Probe on a Predator, then add a "Lights" section to Lighting |
-| Overclocking profiles | `SetCPUOverclockingProfile` (24) / `GetCPUOverclockingProfile` (25); PredatorSense's GPU OC | Probe values on a Predator; add with clear warnings |
-| GPU mode / MUX | PredatorSense switches it on MUX laptops (restart needed) | Find the setting, add it with the restart prompt |
-| USB charging when off, boot sound | PredatorSense "misc" settings (`SetGamingMiscSetting`, 22) | Probe the setting numbers |
+| CPU overclocking | `SetCPUOverclockingProfile` (24) / `GetCPUOverclockingProfile` (25) exist; nobody has published what they take | Someone with a Predator that has it, recording what PredatorSense sends. Pulse won't try values on people's CPUs |
+| Turbo on other 2018 to 2020 Predators | The PH315-53's three calls | A report from each model that the same calls work |
+| Other light bars | The PH16-71's calls, and USB lamps | The `features:` line from the log, and which USB devices the laptop has |
 | 3+ fans each on its own | Firmware exposes two groups | Only if the firmware turns out to accept per-fan values |
+
+**Everything marked Expected was written from Linux drivers, other tools and owners' reports,
+without that laptop at hand.** Pulse asks the firmware first, shows a control only when the answer
+makes sense, and reads settings back after changing them. A report that something works is as useful
+as one that it doesn't.
 
 ---
 
@@ -157,6 +165,6 @@ Each "Not yet" in the table, with what's known about it. Firmware method numbers
 
 If you run Pulse on a model other than the AN515-58, an issue with these helps:
 
-1. The `machine:` and `self-check:` lines from `%APPDATA%\Pulse\pulse.log`
-2. What works and what doesn't (fans, modes, lighting, the key)
+1. The `machine:`, `features:` and `self-check:` lines from `%APPDATA%\Pulse\pulse.log`
+2. What works and what doesn't (fans, modes, lighting, the key, and on a Predator the Turbo button, light bar and logo)
 3. The laptop's exact model number (on the sticker underneath, e.g. `AN515-58`)

@@ -13,7 +13,7 @@
 //! On Linux step 1 doesn't exist (no Acer app), the product name comes from DMI, and the
 //! keyboard counts as controllable only when the gkbbl device is there (docs/linux.md).
 
-use crate::hw::Acer;
+use crate::hw::{Acer, Features, Profile};
 use std::sync::OnceLock;
 #[cfg(windows)]
 use windows::Win32::System::Registry::*;
@@ -76,8 +76,8 @@ pub struct Machine {
     pub profiles: bool,
     /// fan modes and speeds can be set (always on Windows; on Linux when the driver offers it)
     pub fan_control: bool,
-    /// Predator extras (Turbo, Eco) exist on this model
-    pub turbo: bool,
+    /// what only some models have: Turbo, Eco, GPU mode, USB charging...
+    pub features: Features,
     /// Acer's own control app for this model
     pub acer_app: &'static str,
 }
@@ -100,13 +100,37 @@ pub fn init(acer: Option<&Acer>) -> &'static Machine {
             Ok("none") => m.keyboard = Keyboard::None,
             _ => {}
         }
+        // and with every feature a model can have
+        if std::env::var("PULSE_FEATURES").as_deref() == Ok("all") {
+            m.features = Features { modes: vec![Profile::Eco, Profile::Quiet, Profile::Balanced, Profile::Performance, Profile::Turbo], old_turbo: false, gpu_mode: true, usb_charging: true, boot_sound: true, logo: true, bar: true };
+            m.profiles = true;
+            crate::lights::pretend();
+        }
         m
     });
     crate::log(&format!(
         "machine: {} ({:?}), keyboard {:?} from {}, fans cpu {} gpu {}, fan control {}, power modes {}, {}",
         m.product, m.family, m.keyboard, m.keyboard_source, m.cpu_fan, m.gpu_fan, m.fan_control, m.profiles, m.acer_app
     ));
+    if let Some(a) = acer {
+        crate::log(&format!("features: {}", a.feature_log()));
+    }
     m
+}
+
+/// The power modes this laptop takes, gentlest first.
+pub fn modes() -> &'static [Profile] {
+    &get().features.modes
+}
+
+/// The mode after (or before) this one, round and round.
+pub fn next_mode(now: Profile, by: i32) -> Profile {
+    let all = modes();
+    if all.is_empty() {
+        return now;
+    }
+    let at = all.iter().position(|p| *p == now).or_else(|| all.iter().position(|p| *p == Profile::Balanced)).unwrap_or(0) as i32;
+    all[(at + by).rem_euclid(all.len() as i32) as usize]
 }
 
 #[cfg(windows)]
@@ -334,6 +358,7 @@ fn detect(acer: Option<&Acer>) -> Machine {
     }
 
     // 2. the firmware's answers
+    let mut features = Features { modes: vec![Profile::Quiet, Profile::Balanced, Profile::Performance], ..Default::default() };
     let (mut cpu_fan, mut gpu_fan, mut sys_temp, mut profiles, mut fan_control) = (true, true, true, true, true);
     if let Some(a) = acer {
         if let Some(bits) = a.supported_sensors() {
@@ -341,7 +366,8 @@ fn detect(acer: Option<&Acer>) -> Machine {
             gpu_fan = bits & (1 << 5) != 0 || bits == 0;
             sys_temp = bits & (1 << 2) != 0 || bits == 0;
         }
-        profiles = a.profile().is_some();
+        features = a.features(&product);
+        profiles = !features.modes.is_empty();
         fan_control = a.fan_control();
         // Linux without Pulse's driver: the keyboard is only reachable through the gkbbl
         // module's devices, whatever the model has; without them Pulse can't light it.
@@ -370,7 +396,6 @@ fn detect(acer: Option<&Acer>) -> Machine {
 
     // 3. the table, then the most common case
     let keyboard = keyboard.or_else(|| keyboard_from_table(&product)).unwrap_or(if acer.is_some() { Keyboard::None } else { Keyboard::FourZone });
-    let turbo = matches!(family, Family::PredatorHelios | Family::PredatorHeliosNeo | Family::PredatorTriton);
     Machine {
         name: friendly(&product, family),
         product,
@@ -382,7 +407,7 @@ fn detect(acer: Option<&Acer>) -> Machine {
         sys_temp,
         profiles,
         fan_control,
-        turbo,
+        features,
         acer_app,
     }
 }

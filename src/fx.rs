@@ -184,8 +184,8 @@ pub struct Live {
     pub battery: i32,
     pub on_ac: bool,
     pub charging: bool,
-    /// 0 Quiet, 1 Balanced, 2 Performance (running)
-    pub profile: u8,
+    /// the mode running (Performance waits for the charger)
+    pub profile: crate::hw::Profile,
     /// Strongest colours of the icon of the app in front
     pub app_palette: Option<[[u8; 3]; 4]>,
 }
@@ -262,9 +262,6 @@ const AURORA: [[[f32; 3]; 3]; 4] = [
     [[0.0, 90.0, 255.0], [0.0, 220.0, 220.0], [0.0, 255.0, 150.0]],     // ocean
     [[255.0, 0.0, 170.0], [120.0, 0.0, 255.0], [0.0, 200.0, 255.0]],    // synthwave
 ];
-
-/// The power modes' colours, as in the window: Quiet blue, Balanced cyan, Performance ember.
-const MODE: [[f32; 3]; 3] = [[90.0, 110.0, 255.0], [0.0, 200.0, 255.0], [255.0, 60.0, 25.0]];
 
 /// Daylight: (hour, colour, brightness) through the day.
 const DAY: [(f32, [f32; 3], f32); 9] = [
@@ -486,7 +483,7 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
                 }
             }
             E::PowerMode => {
-                let want = MODE[(lv.profile as usize).min(2)];
+                let want = lv.profile.colour().map(f32::from);
                 match mode_from {
                     None => {
                         mode_from = Some(want);

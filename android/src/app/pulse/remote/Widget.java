@@ -91,7 +91,7 @@ public class Widget extends AppWidgetProvider {
         boolean f = s.optBoolean("fahrenheit");
         JSONObject cpu = s.optJSONObject("cpu"), gpu = s.optJSONObject("gpu");
         double ct = cpu != null ? cpu.optDouble("t", 0) : 0, gt = gpu != null ? gpu.optDouble("t", 0) : 0;
-        int mode = Math.max(0, Math.min(2, s.optInt("running", 1)));
+        int mode = Laptop.mode(s.optInt("running", 1));
         v.setTextViewText(R.id.w_mode, Laptop.MODES[mode]);
         v.setTextColor(R.id.w_mode, Laptop.MODE_COL[mode]);
         v.setTextViewText(R.id.w_cpu, Laptop.deg(ct, f));

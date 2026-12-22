@@ -13,8 +13,19 @@ import org.json.JSONObject;
 
 /** Talks to Pulse on the laptop for the widget and the quick tile (same API as the page). */
 final class Laptop {
-    static final String[] MODES = { "Quiet", "Balanced", "Performance" };
-    static final int[] MODE_COL = { 0xff8b9dff, 0xff3fd0ff, 0xffff5a3c };
+    static final String[] MODES = { "Quiet", "Balanced", "Performance", "Turbo", "Eco" };
+    static final int[] MODE_COL = { 0xff8b9dff, 0xff3fd0ff, 0xffff5a3c, 0xffff3d8b, 0xff4be08a };
+
+    /** A mode number from the laptop, held inside what this app knows. */
+    static int mode(int m) { return m >= 0 && m < MODES.length ? m : 1; }
+
+    /** The mode after this one, among those the laptop says it has. */
+    static int next(JSONObject s, int from) {
+        org.json.JSONArray all = s != null ? s.optJSONArray("modes") : null;
+        if (all == null || all.length() == 0) return (from + 1) % 3;
+        for (int i = 0; i < all.length(); i++) if (all.optInt(i) == from) return mode(all.optInt((i + 1) % all.length()));
+        return mode(all.optInt(0));
+    }
 
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("pulse", Context.MODE_PRIVATE);

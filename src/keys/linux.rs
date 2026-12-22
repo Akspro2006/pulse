@@ -15,7 +15,7 @@
 //! Without the helper (no systemd, or a Pulse that isn't installed) the same code runs
 //! inside Pulse if this account may read the input devices anyway.
 
-use super::{BLOCK_WIN, KeyEvent, LAUNCH_BLOCK, LAUNCH_VK, LEARNING, SHORTCUTS, Shortcut, zone_of};
+use super::{BLOCK_WIN, KeyEvent, LAUNCH_BLOCK, LAUNCH_VK, LEARN_LIGHT, LEARNING, LIGHT_KEYS, SHORTCUTS, Shortcut, zone_of};
 use std::collections::HashSet;
 use std::ffi::CString;
 use std::io::{Read, Write};
@@ -108,13 +108,15 @@ pub fn start(tx: Sender<KeyEvent>) {
 fn wanted() -> String {
     let on = |b: &AtomicBool| b.load(Ordering::Relaxed) as u8;
     format!(
-        "typing={} shortcuts={} launch={} launchblock={} blockwin={} learn={}\n",
+        "typing={} shortcuts={} launch={} launchblock={} blockwin={} learn={} lightup={} lightdown={}\n",
         on(&crate::fx::TYPING_ON),
         on(&SHORTCUTS),
         LAUNCH_VK.load(Ordering::Relaxed),
         on(&LAUNCH_BLOCK),
         on(&BLOCK_WIN),
-        on(&LEARNING)
+        on(&LEARNING),
+        LIGHT_KEYS[0].load(Ordering::Relaxed),
+        LIGHT_KEYS[1].load(Ordering::Relaxed)
     )
 }
 
@@ -162,7 +164,10 @@ fn client(mut s: UnixStream, tx: &Sender<KeyEvent>) {
                     "k" => Some(KeyEvent::Shortcut(Shortcut::Lights)),
                     _ => None,
                 },
-                "k" => arg.parse::<u32>().ok().filter(|_| LEARNING.swap(false, Ordering::Relaxed)).map(|c| KeyEvent::Learned(c, 0)),
+                "k" => arg.parse::<u32>().ok().filter(|_| LEARNING.swap(false, Ordering::Relaxed)).map(|c| match LEARN_LIGHT.load(Ordering::Relaxed) {
+                    0 => KeyEvent::Learned(c, 0),
+                    l => KeyEvent::LearnedLight(l == 1, c),
+                }),
                 _ => None,
             };
             if let Some(ev) = ev {
@@ -205,19 +210,24 @@ struct Config {
     launchblock: bool,
     blockwin: bool,
     learn: bool,
+    /// keyboard light keys taught by hand: brighter, dimmer
+    light: [u32; 2],
 }
 
 impl Config {
     fn parse(line: &str) -> Self {
         let mut c = Config::default();
+        // never an everyday key: asking for those one by one would tell what is typed
+        let special = |v: &str| v.parse::<u16>().ok().filter(|k| !ordinary(*k)).unwrap_or(0) as u32;
         for w in line.split_whitespace() {
             let Some((k, v)) = w.split_once('=') else { continue };
             let on = v == "1";
             match k {
                 "typing" => c.typing = on,
                 "shortcuts" => c.shortcuts = on,
-                // never an everyday key: asking for those one by one would tell what is typed
-                "launch" => c.launch = v.parse::<u16>().ok().filter(|k| !ordinary(*k)).unwrap_or(0) as u32,
+                "launch" => c.launch = special(v),
+                "lightup" => c.light[0] = special(v),
+                "lightdown" => c.light[1] = special(v),
                 "launchblock" => c.launchblock = on,
                 "blockwin" => c.blockwin = on,
                 "learn" => c.learn = on,
@@ -253,9 +263,10 @@ impl Keys {
             if value == 0 { self.down.remove(&code) } else { self.down.insert(code) };
         }
         let press = value == 1;
-        if matches!(code, KBD_DIMMER | KBD_BRIGHTER) {
+        let taught = (0..2).find(|i| cfg.light[*i] != 0 && cfg.light[*i] == code as u32);
+        if matches!(code, KBD_DIMMER | KBD_BRIGHTER) || taught.is_some() && !cfg.learn {
             if value != 0 {
-                out.push_str(if code == KBD_BRIGHTER { "b 1\n" } else { "b 0\n" });
+                out.push_str(if taught.map_or(code == KBD_BRIGHTER, |i| i == 0) { "b 1\n" } else { "b 0\n" });
             }
             return true;
         }
@@ -632,6 +643,14 @@ mod tests {
     fn keyboard_light_keys() {
         let mut c = Config::parse("typing=1 learn=1");
         assert_eq!(run(&mut c, &[(230, 1), (230, 2), (230, 0), (229, 1)]), ("b 1\nb 1\nb 0\n".into(), vec![true; 4]));
+    }
+
+    #[test]
+    fn taught_light_keys() {
+        let mut c = Config::parse("lightup=202 lightdown=203");
+        assert_eq!(run(&mut c, &[(202, 1), (202, 0), (203, 1)]), ("b 1\nb 0\n".into(), vec![true; 3]));
+        // a letter can't be asked for
+        assert_eq!(Config::parse("lightup=30 lightdown=48").light, [0, 0]);
     }
 
     #[test]

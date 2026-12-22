@@ -28,7 +28,7 @@ The top half is a live cut-away of the laptop:
 - **Heat pipes** carrying the CPU and GPU temperature's colour (ice blue, mint, amber, ember, magma) with heat flowing along them
 - **Chips** that fill with load, with their temperature
 - **RAM** use, **battery**, and the **keyboard** showing the real lighting, zone by zone
-- The **power mode's colour** (Quiet blue, Balanced cyan, Performance ember) on the chassis glow, the front light bar and the mode switch
+- The **power mode's colour** (Quiet blue, Balanced cyan, Performance ember, Turbo pink, Eco green) on the chassis glow, the front light bar and the mode switch
 
 Readouts beside it: fan rpm, CPU and GPU load and clock, the power mode actually running.
 The tabs below bring their part of the machine forward. The window opens with a short
@@ -57,9 +57,15 @@ Closing the window leaves Pulse in the tray and frees everything the window used
 ![Power](pulse-power.png)
 
 - **Quiet**, **Balanced** and **Performance**, the laptop's own power modes. The switch shows the mode actually running: on battery the firmware may hold Performance back, and a mark shows Balanced is running until the charger is in.
+- **Turbo** and **Eco** join them on laptops whose firmware has them. Turbo needs the charger. On Predators the **Turbo button** switches Turbo on, and back to the mode before it.
 - Windows' power mode (best power efficiency / balanced / best performance) follows the Acer mode. This can be switched off.
 - Live CPU and GPU clock (the GPU shows "--" while it sleeps), CPU and GPU load.
 - Battery level, charging, and memory use.
+
+### Graphics
+The **Graphics** button, on laptops that have something there:
+- **GPU mode**: Hybrid (the built-in graphics drive the screen, the NVIDIA chip rests) or NVIDIA only (more frames, shorter battery life). It changes when the laptop restarts, and Pulse says so.
+- **NVIDIA overclock**: up to +200 MHz on the core and +600 MHz on the memory, with Performance and Turbo only or in every mode, always only on the charger. Off by default. It goes through NVIDIA's own driver; voltage, power and temperature limits stay as they are. If the laptop goes down within two minutes of new clocks, Pulse leaves the overclock off at the next start and says so.
 
 ## Keyboard lighting
 
@@ -103,12 +109,14 @@ Small signals on top of the lighting (the **Layers** button on the Lighting tab)
 - **Battery low**: two amber pulses at 20 % and three at 10 % on battery, with any effect (on by default).
 
 ### Also
-- **Fn + keyboard light keys** (Fn+F9 / F10 on the AN515-58) move Pulse's brightness too, in steps of 20 %, so the app always shows what the keyboard does.
+- **Fn + keyboard light keys** (Fn+F9 / F10 on the AN515-58) move Pulse's brightness too, in steps of 20 %, so the app always shows what the keyboard does. If your laptop's keys aren't recognised, teach Pulse the two keys in Settings > Laptop options.
 - **Colours**: nine basic colours, nine recent colours (remembered), and a full colour mixer (hue, saturation, brightness, hex).
 - **Presets**: save the current lighting under a name; apply in one click from the Lighting tab or the phone. Game profiles can use a preset.
 - **Notification flash**: the keys pulse when a chat app flashes in the taskbar or a Windows notification appears (title changes don't count). Colour selectable.
 - **Backlight timeout**: the keyboard light goes off after 30 seconds without input and comes back with any key or mouse move.
-- **One-colour keyboards** (white, red or blue) get Static and Breathing with brightness, and the drawn keyboard lights in that colour. **Per-key keyboards** are set in 4 zones, left to right, until per-key control is added.
+- **One-colour keyboards** (white, red or blue) get Static and Breathing with brightness, and the drawn keyboard lights in that colour. 
+- **Per-key keyboards** (Predator Helios 16 / 18, Triton 17 X): every effect runs smoothly across the keys, and with Static you can **paint single keys**: pick a colour and click or drag over the keyboard picture; a click on a key that has the colour clears it. Presets keep painted keys.
+- **Light bar and lid logo** (Predators that have them): leave each as it is, let it follow the keyboard, give it its own colour and brightness, or switch it off.
 
 ## History and insights
 
@@ -148,6 +156,7 @@ Small signals on top of the lighting (the **Layers** button on the Lighting tab)
 | Windows and Menu keys | Off while gaming, so a stray press doesn't drop you to the desktop |
 | Sticky keys shortcut | Windows' Shift ×5 shortcut on or off |
 | Keyboard light timeout | Off after 30 s without input |
+| **Laptop options** | USB charging while the laptop is off (never, or until the battery is at 30, 20 or 10 %), the start-up sound, and teaching the keyboard light keys. Shows only what your laptop has |
 | Start with Windows | In the tray at sign-in |
 | Overlay, notification flash, alert temperature | As above |
 | Shortcuts and tray | Keyboard shortcuts on or off; the tray icon opens the quick panel or the window |

@@ -1,0 +1,24 @@
+# Sets the NVIDIA GPU's clock offsets when Pulse asks for them (src/gpu/linux.rs). NVIDIA's
+# driver takes them from root only; this does that one thing, inside the range the driver
+# reports and Pulse's own limits, and ends.
+[Unit]
+Description=Pulse graphics clocks
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/pulse --gpu-clock
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/pulse-acer
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+LimitCORE=0

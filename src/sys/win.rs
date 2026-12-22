@@ -185,9 +185,9 @@ pub fn running_installed_copy() -> bool {
 /// Mirrors the Acer mode into Windows' power mode slider (efficiency / balanced / best performance).
 pub fn set_windows_power_mode(p: Profile) {
     let guid = match p {
-        Profile::Quiet => GUID::from_u128(0x961cc777_2547_4f9d_8174_7d86181b8a7a),
+        Profile::Quiet | Profile::Eco => GUID::from_u128(0x961cc777_2547_4f9d_8174_7d86181b8a7a),
         Profile::Balanced => GUID::zeroed(),
-        Profile::Performance => GUID::from_u128(0xded574b5_45a0_4f42_8737_46345c09c238),
+        Profile::Performance | Profile::Turbo => GUID::from_u128(0xded574b5_45a0_4f42_8737_46345c09c238),
     };
     unsafe {
         if let Ok(lib) = LoadLibraryW(w!("powrprof.dll")) {

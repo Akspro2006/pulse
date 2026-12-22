@@ -26,7 +26,7 @@ public class Tile extends TileService {
             main.post(() -> {
                 if (!Laptop.paired(this)) show(-2, "Not paired");
                 else if (s == null) show(-2, "Not reachable");
-                else show(s.optInt("profile", 1), null);
+                else show(Laptop.mode(s.optInt("profile", 1)), null);
             });
         }).start();
     }
@@ -39,13 +39,13 @@ public class Tile extends TileService {
         }
         // read the laptop's mode first: Android may have restarted this tile since it last showed it
         final int known = profile;
-        if (known >= 0) show((known + 1) % 3, null);
+        if (known >= 0) show(Laptop.next(Laptop.last(this), known), null);
         new Thread(() -> {
             JSONObject s = Laptop.state(this);
             boolean ok = false;
             int next = -1;
             if (s != null) {
-                next = (s.optInt("profile", 1) + 1) % 3;
+                next = Laptop.next(s, s.optInt("profile", 1));
                 ok = Laptop.send(this, "{\"profile\":" + next + "}");
             }
             final boolean done = ok;

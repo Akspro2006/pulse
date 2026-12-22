@@ -24,6 +24,10 @@ pub enum Cmd {
     Visible(bool),
     /// Pulse the keyboard in a colour this many times, then restore the lighting.
     Flash([u8; 3], u8),
+    /// The light bar's or logo's settings changed.
+    ApplyExtras,
+    /// The graphics clock settings changed.
+    ApplyClocks,
     /// The per-app profiles were edited.
     RulesChanged,
     Quit,
@@ -45,6 +49,11 @@ pub struct Telemetry {
     pub rule: Option<String>,
     /// A temperature alert fired on this poll: which chip and its temperature (°C).
     pub alert: Option<(String, f32)>,
+    /// Something to tell the person once.
+    pub news: Option<String>,
+    /// NVIDIA clock offsets in force (MHz), and why there are none if that isn't as asked
+    pub clocks: (i32, i32),
+    pub clocks_error: String,
 }
 
 pub struct Shared {
@@ -84,6 +93,11 @@ struct Core {
     batt_warned: u8,
     /// Layers (Caps Lock, mic) as last drawn on Static
     layers_drawn: (bool, bool),
+    /// NVIDIA clock offsets Pulse set last
+    clocks: (i32, i32),
+    clocks_error: String,
+    trial: crate::gpu::Trial,
+    news: Option<String>,
     /// Linux: when Pulse last set the power mode, and whether the desktop's own power
     /// service changed it back (then Pulse leaves its slider alone until it restarts)
     #[cfg(target_os = "linux")]
@@ -97,6 +111,7 @@ pub fn spawn(sh: Arc<Shared>, first_run: bool, on_tel: impl Fn(Telemetry) + Send
     let h = std::thread::Builder::new()
         .name("core".into())
         .spawn(move || {
+            let (trial, went_down) = crate::gpu::Trial::new();
             let mut c = Core {
                 sh,
                 glow: None,
@@ -123,11 +138,23 @@ pub fn spawn(sh: Arc<Shared>, first_run: bool, on_tel: impl Fn(Telemetry) + Send
                 pal_exe: String::new(),
                 batt_warned: 0,
                 layers_drawn: (false, false),
+                clocks: (0, 0),
+                clocks_error: String::new(),
+                trial,
+                news: None,
                 #[cfg(target_os = "linux")]
                 profile_set: Instant::now(),
                 #[cfg(target_os = "linux")]
                 slider_fights: false,
             };
+            if went_down {
+                crate::log("the laptop went down soon after the graphics overclock came on: switched off");
+                let mut s = c.sh.settings.lock().unwrap();
+                s.oc_when = 0;
+                s.save();
+                drop(s);
+                c.news = Some("The laptop restarted just after the graphics overclock came on, so Pulse switched it off".into());
+            }
             c.startup(first_run);
             c.run(rx, on_tel);
         })
@@ -146,7 +173,16 @@ impl Core {
         if let Some(r) = &self.rule {
             r.apply(&mut s);
         }
+        // old Predators: the fans at full are part of Turbo
+        if self.old_turbo() {
+            s.fan_mode = FanMode::Max;
+        }
         s
+    }
+
+    /// Turbo is on, on a laptop where it is a switch rather than a power mode.
+    fn old_turbo(&self) -> bool {
+        self.effective_profile == Profile::Turbo && crate::model::get().features.old_turbo
     }
 
     fn startup(&mut self, first_run: bool) {
@@ -167,6 +203,7 @@ impl Core {
             s.save();
             drop(s);
             self.apply_lighting();
+            self.apply_extras();
         } else {
             self.apply_all();
         }
@@ -200,8 +237,48 @@ impl Core {
             None => {}
         }
         self.apply_fan();
+        self.clocks = (0, 0); // NVIDIA's driver forgets them when the laptop sleeps
         self.apply_profile();
+        self.apply_extras();
         self.apply_lighting();
+    }
+
+    fn apply_extras(&self) {
+        let s = self.settings();
+        crate::lights::set_extras(s.bar, s.logo);
+    }
+
+    /// The NVIDIA clock offsets that belong to the mode running, if they aren't set already.
+    fn apply_clocks(&mut self) {
+        let s = self.settings();
+        let on = self.power.on_ac && match s.oc_when {
+            0 => false,
+            1 => self.effective_profile.needs_charger(),
+            _ => true,
+        };
+        let want = if on { (s.oc_core, s.oc_mem) } else { (0, 0) };
+        if want == self.clocks || crate::settings::NO_SAVE.load(Ordering::Relaxed) {
+            return;
+        }
+        if want != (0, 0) {
+            self.trial.begin();
+        }
+        match crate::gpu::set_offsets(want.0, want.1) {
+            Ok(set) => {
+                crate::log(&format!("graphics clocks: +{} / +{} MHz", set.0, set.1));
+                self.clocks_error.clear();
+            }
+            Err(e) => {
+                crate::log(&format!("graphics clocks: {e}"));
+                self.clocks_error = e;
+                self.trial.end();
+            }
+        }
+        // what was asked, so a refusal isn't tried again on every poll
+        self.clocks = want;
+        if want == (0, 0) {
+            self.trial.end();
+        }
     }
 
     fn apply_fan(&mut self) {
@@ -328,17 +405,23 @@ impl Core {
 
     fn apply_profile(&mut self) {
         let s = self.settings();
-        // Like NitroSense: Performance needs the charger; on battery fall back to Balanced.
-        let p = if !self.power.on_ac && s.profile == Profile::Performance { Profile::Balanced } else { s.profile };
+        // Like NitroSense: Performance and Turbo need the charger; on battery fall back to Balanced.
+        let p = if !self.power.on_ac && s.profile.needs_charger() { Profile::Balanced } else { s.profile };
         // Linux: the desktop's slider first, as its service sets the laptop's mode too
         #[cfg(target_os = "linux")]
         if s.sync_windows_power && !self.slider_fights {
             crate::sys::set_windows_power_mode(p);
         }
-        if let Some(Err(e)) = self.hw(|a| a.set_profile(p)) {
+        let old = crate::model::get().features.old_turbo;
+        let fans = self.old_turbo();
+        if let Some(Err(e)) = self.hw(|a| if old { a.set_old_turbo(p == Profile::Turbo) } else { a.set_profile(p) }) {
             crate::log(&format!("set profile {p:?}: {e}"));
         }
         self.effective_profile = p;
+        if self.old_turbo() != fans {
+            self.apply_fan();
+        }
+        self.apply_clocks();
         #[cfg(target_os = "linux")]
         {
             self.profile_set = Instant::now();
@@ -467,6 +550,8 @@ impl Core {
                     });
                     *self.zones.lock().unwrap() = zones.map(|c| c.map(|v| (v as u32 * l.brightness as u32 / 100) as u8));
                 }
+                let dim = |c: [u8; 3]| c.map(|v| (v as u32 * l.brightness as u32 / 100) as u8);
+                crate::lights::keyboard_static(l.keys.iter().map(|(k, c)| (*k, dim(*c))).collect());
             }
             Effect::ScreenGlow => {
                 self.sync_glow_cfg();
@@ -626,11 +711,7 @@ impl Core {
         l.battery = self.power.battery_pct;
         l.on_ac = self.power.on_ac;
         l.charging = self.power.charging;
-        l.profile = match self.effective_profile {
-            Profile::Quiet => 0,
-            Profile::Performance => 2,
-            _ => 1,
-        };
+        l.profile = self.effective_profile;
     }
 
     /// Lighting layers: a muted microphone, Caps Lock, and a warning pulse when the battery runs low.
@@ -680,6 +761,7 @@ impl Core {
         }
         self.update_live();
         self.update_layers(&s);
+        self.trial.check();
         on_tel(Telemetry {
             sensors: self.last_sensors,
             stats: st,
@@ -692,6 +774,9 @@ impl Core {
             fg_exe: self.fg_exe.clone(),
             rule: self.rule.as_ref().map(|r| r.exe.clone()),
             alert,
+            news: self.news.take(),
+            clocks: if self.clocks_error.is_empty() { self.clocks } else { (0, 0) },
+            clocks_error: self.clocks_error.clone(),
         });
     }
 
@@ -717,6 +802,8 @@ impl Core {
                 }
                 Ok(Cmd::ApplyGlowCfg) => self.sync_glow_cfg(),
                 Ok(Cmd::Flash(c, n)) => self.flash(c, n),
+                Ok(Cmd::ApplyExtras) => self.apply_extras(),
+                Ok(Cmd::ApplyClocks) => self.apply_clocks(),
                 Ok(Cmd::RulesChanged) => {
                     let old = self.rule.take();
                     self.reapply(old.as_ref(), None);
@@ -751,6 +838,10 @@ impl Core {
         }
         // Leaving: software effects can't run without us, so hand the keyboard a hardware wave.
         let l = self.settings().lighting;
+        if self.clocks != (0, 0) {
+            let _ = crate::gpu::set_offsets(0, 0);
+        }
+        self.trial.end();
         self.stop_glow();
         self.stop_audio();
         self.stop_fx();

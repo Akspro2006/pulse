@@ -24,11 +24,13 @@ things only a phone is good for.
 | Page | What's there |
 |---|---|
 | Cooling | Live fans and temperatures, fan mode, speeds, curves you drag with a finger, safety guard |
-| Power | Power mode, battery, memory, CPU and GPU clocks |
-| Lighting | Every effect with speed, direction, zones, colours, recent colours, presets, Screen glow, Audio, Thermal and Album art options |
+| Power | Power mode (Turbo and Eco where the laptop has them), GPU mode, NVIDIA overclock, battery, memory, CPU and GPU clocks |
+| Lighting | Every effect with speed, direction, zones, colours, recent colours, presets, Screen glow, Audio, Thermal and Album art options, light bar and lid logo |
 | History | 90-second graphs, game session reports, weekly summary card |
 | Automate | Game profiles (add, change, remove), game boost |
-| Settings | All of Pulse's settings, including Teach the key |
+| Settings | Pulse's settings, including Teach the key, USB charging while off and the start-up sound |
+
+Only on the laptop: painting single keys, and teaching the keyboard light keys.
 
 On every page: a **now-playing strip** (play / pause, skip, volume, mute) and the **laptop**
 controls: lock, screen off, sleep, and shut down (sleep and shut down need a second tap; shut down
@@ -53,7 +55,7 @@ A small app (about 40 KB) around the phone page the laptop serves, adding:
   It updates every 30 minutes, when you leave the app, and when you tap the readings; tap
   "Pulse" to open the app. Away from the laptop's Wi-Fi it shows the last readings, marked Offline.
 - a **quick-settings tile**, "Laptop power": shows the power mode, and a tap switches to the next
-  one (Quiet, Balanced, Performance). Add it by editing the tiles in the notification shade.
+  one your laptop has. Add it by editing the tiles in the notification shade.
 
 The widget and tile use the same pairing key and API as the page; the key is kept in the app's
 private storage and forgotten when you tap Unpair.
@@ -83,4 +85,4 @@ notifications, vibration. Source: `android/`.
 | `POST /api/do` | A change as JSON, for example `{"profile": 2}`. Same header |
 
 The demo serves the page on this computer only: `PULSE_REMOTE=1 pulse.exe --snapshot demo`,
-then open `http://127.0.0.1:47821/#k=<PULSE_REMOTE_KEY>`.
+then open `http://127.0.0.1:47822/#k=<PULSE_REMOTE_KEY>`.

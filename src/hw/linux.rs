@@ -55,13 +55,17 @@ impl Firmware {
     }
 
     fn call(&self, method: u32, input: &[u8]) -> Result<u64, String> {
+        self.exec(method, input).map(|o| u64::from_le_bytes(o[..8].try_into().unwrap()))
+    }
+
+    fn exec(&self, method: u32, input: &[u8]) -> Result<[u8; 64], String> {
         use std::os::fd::AsRawFd;
         let mut c = Call { method, in_len: input.len() as u32, input: [0; 16], out_len: 0, out: [0; 64] };
         c.input[..input.len()].copy_from_slice(input);
         if unsafe { libc::ioctl(self.0.as_raw_fd(), PULSE_CALL as _, &mut c) } != 0 {
             return Err(format!("firmware call {method}: {}", std::io::Error::last_os_error()));
         }
-        Ok(u64::from_le_bytes(c.out[..8].try_into().unwrap()))
+        Ok(c.out)
     }
 
     fn get(&self, method: u32, input: u32) -> Option<u64> {
@@ -240,6 +244,16 @@ impl Acer {
         Ok(me)
     }
 
+    /// A firmware call through Pulse's driver, which lets only its own short list through.
+    pub(super) fn exec(&self, method: u32, input: &[u8]) -> Result<[u8; 64], String> {
+        self.fw.as_ref().ok_or("needs Pulse's driver (docs/linux.md)")?.exec(method, input)
+    }
+
+    /// The device function interface: method 1 sets, 2 gets (0x100 marks it for the driver).
+    pub(super) fn apge(&self, method: u32, input: &[u8]) -> Result<[u8; 64], String> {
+        self.exec(0x100 | method, input)
+    }
+
     fn attr(&self, name: &str) -> Option<PathBuf> {
         self.hwmon.as_ref().map(|d| d.join(name)).filter(|p| p.exists())
     }
@@ -382,22 +396,15 @@ impl Acer {
     // (NitroSense's Performance), performance (Turbo) and low-power (Eco).
     pub fn set_profile(&self, p: Profile) -> Result<(), String> {
         let Some(file) = &self.profile else {
-            let Some(f) = &self.fw else { return Err("no power modes here".into()) };
-            let code = match p {
-                Profile::Quiet => 0u64,
-                Profile::Balanced => 1,
-                Profile::Performance => 4,
-            };
-            let r = f.set(22, 0x0B | code << 8)?;
-            return if r & 0xFF != 0 { Err(format!("profile rejected ({r:#x})")) } else { Ok(()) };
+            return self.fw_set_profile(p);
         };
         let has = |c: &str| self.choices.is_empty() || self.choices.iter().any(|x| x == c);
         let name = match p {
             Profile::Quiet if has("quiet") => "quiet",
-            Profile::Quiet => "low-power",
+            Profile::Quiet | Profile::Eco => "low-power",
             Profile::Balanced => "balanced",
             Profile::Performance if has("balanced-performance") => "balanced-performance",
-            Profile::Performance => "performance",
+            Profile::Performance | Profile::Turbo => "performance",
         };
         // told first, so the Acer key's watcher never takes this change for a key press
         let mut ours = OURS.lock().unwrap();
@@ -408,15 +415,27 @@ impl Acer {
 
     pub fn profile(&self) -> Option<Profile> {
         let Some(file) = &self.profile else {
-            let v = self.fw.as_ref()?.get(23, 0x0B).filter(|v| v & 0xFF == 0)?;
-            return match (v >> 8) & 0xFF {
-                0 => Some(Profile::Quiet),
-                1 => Some(Profile::Balanced),
-                4 | 5 => Some(Profile::Performance),
-                _ => None,
-            };
+            return self.fw_profile();
         };
-        profile_named(&read(file)?)
+        profile_named(&read(file)?, &self.choices)
+    }
+
+    /// The power modes this laptop takes, gentlest first (empty: none).
+    pub fn modes(&self) -> Vec<Profile> {
+        if self.profile().is_none() {
+            return Vec::new();
+        }
+        let usual = || vec![Profile::Quiet, Profile::Balanced, Profile::Performance];
+        if self.profile.is_none() {
+            return self.fw_modes().unwrap_or_else(usual);
+        }
+        if self.choices.is_empty() {
+            return usual();
+        }
+        [Profile::Eco, Profile::Quiet, Profile::Balanced, Profile::Performance, Profile::Turbo]
+            .into_iter()
+            .filter(|p| self.choices.iter().any(|c| profile_named(c, &self.choices) == Some(*p)))
+            .collect()
     }
 
     /// Pulse goes along with a power mode something else chose (the desktop's slider, the key).
@@ -450,9 +469,7 @@ impl Acer {
     }
 
     /// The same 16 bytes Pulse sends on Windows; both drivers pass them to the same firmware call.
-    /// mode: 0 static, 1 breathing, 2 neon, 3 wave, 4 shifting, 5 zoom.
-    /// speed 1..9, brightness 0..100, direction 1 = right-to-left, 2 = left-to-right.
-    pub fn set_kb_effect(&self, mode: u8, speed: u8, brightness: u8, direction: u8, rgb: [u8; 3]) -> Result<(), String> {
+    pub(super) fn fw_set_kb_effect(&self, mode: u8, speed: u8, brightness: u8, direction: u8, rgb: [u8; 3]) -> Result<(), String> {
         let mut b = effect_input(mode, speed, brightness, direction, rgb);
         if let Some(f) = &self.fw {
             return f.call(20, &b).map(|_| ());
@@ -462,8 +479,7 @@ impl Acer {
         (&*f).write_all(&b).map_err(|e| format!("{KB_DYNAMIC}: {e}"))
     }
 
-    /// zone 0..4 (left to right)
-    pub fn set_zone(&self, zone: usize, rgb: [u8; 3]) -> Result<(), String> {
+    pub(super) fn fw_set_zone(&self, zone: usize, rgb: [u8; 3]) -> Result<(), String> {
         if let Some(f) = &self.fw {
             return f.set(6, zone_input(zone, rgb)).map(|_| ());
         }
@@ -473,10 +489,15 @@ impl Acer {
     }
 }
 
-fn profile_named(n: &str) -> Option<Profile> {
+/// acer-wmi calls the firmware's Performance "balanced-performance" and its Turbo
+/// "performance", its Eco "low-power". With only one of a pair there, it is the plain mode.
+fn profile_named(n: &str, choices: &[String]) -> Option<Profile> {
+    let has = |c: &str| choices.iter().any(|x| x == c);
     match n {
+        "low-power" if has("quiet") => Some(Profile::Eco),
         "quiet" | "low-power" | "cool" => Some(Profile::Quiet),
         "balanced" => Some(Profile::Balanced),
+        "performance" if has("balanced-performance") => Some(Profile::Turbo),
         "balanced-performance" | "performance" => Some(Profile::Performance),
         _ => None,
     }
@@ -496,6 +517,15 @@ mod tests {
         for m in [FanMode::Auto, FanMode::Max, FanMode::Custom] {
             assert_eq!(fan_mode_from(fan_mode_input(m) >> 8), Some(m));
         }
+    }
+
+    #[test]
+    fn kernel_mode_names() {
+        let all: Vec<String> = ["low-power", "quiet", "balanced", "balanced-performance", "performance"].map(String::from).into();
+        let three: Vec<String> = ["quiet", "balanced", "performance"].map(String::from).into();
+        let names = |c: &[String]| c.iter().filter_map(|n| profile_named(n, c)).collect::<Vec<_>>();
+        assert_eq!(names(&all), [Profile::Eco, Profile::Quiet, Profile::Balanced, Profile::Performance, Profile::Turbo]);
+        assert_eq!(names(&three), [Profile::Quiet, Profile::Balanced, Profile::Performance]);
     }
 
     #[test]

@@ -7,6 +7,7 @@
 //! but each call is a single cheap ioctl.
 
 use super::{FanMode, Profile, Sensors};
+use std::cell::RefCell;
 use std::ffi::c_void;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
@@ -35,38 +36,16 @@ const M_SET_FAN_SPEED: u32 = 16;
 const M_GET_FAN_SPEED: u32 = 17;
 const M_SET_KB_BACKLIGHT: u32 = 20;
 const M_GET_KB_BACKLIGHT: u32 = 21;
-const M_SET_MISC: u32 = 22;
-const M_GET_MISC: u32 = 23;
-
-const MISC_SUPPORTED_PROFILES: u64 = 0x0A;
-const MISC_PLATFORM_PROFILE: u64 = 0x0B;
 
 type FnOpen = unsafe extern "system" fn(*const GUID, u32, *mut HANDLE) -> u32;
 type FnClose = unsafe extern "system" fn(HANDLE) -> u32;
 type FnExec = unsafe extern "system" fn(HANDLE, PCWSTR, u32, u32, *const c_void, *mut u32, *mut c_void) -> u32;
 
-fn profile_code(p: Profile) -> u64 {
-    match p {
-        Profile::Quiet => 0,
-        Profile::Balanced => 1,
-        Profile::Performance => 4,
-    }
-}
-
-fn profile_from_code(c: u64) -> Option<Profile> {
-    Some(match c {
-        0 => Profile::Quiet,
-        1 => Profile::Balanced,
-        4 | 5 => Profile::Performance,
-        _ => return None,
-    })
-}
-
 pub struct Acer {
     handle: HANDLE,
     instance: Vec<u16>,
-    /// APGeAction block, for switching the hotkey reports on
-    apge: Option<(HANDLE, Vec<u16>)>,
+    /// APGeAction block and the ACPI device that answers for it, once known
+    apge: Option<(HANDLE, RefCell<Vec<u16>>)>,
     exec_fn: FnExec,
     close_fn: FnClose,
 }
@@ -104,7 +83,7 @@ impl Acer {
             let mut apge = None;
             let mut ah = HANDLE::default();
             if open_fn(&APGE_ACTION_GUID, WMIGUID_EXECUTE, &mut ah) == 0 {
-                apge = Some((ah, Vec::new()));
+                apge = Some((ah, RefCell::default()));
             }
             let mut me = Acer { handle, instance: Vec::new(), apge, exec_fn, close_fn };
             // Find the ACPI WMI instance that owns the gaming GUID: try every PNP0C14 device.
@@ -118,7 +97,7 @@ impl Acer {
         }
     }
 
-    fn exec(&self, method: u32, input: &[u8]) -> Result<[u8; 64], String> {
+    pub(super) fn exec(&self, method: u32, input: &[u8]) -> Result<[u8; 64], String> {
         let mut out = [0u8; 64];
         let mut out_len = out.len() as u32;
         let rc = unsafe {
@@ -135,33 +114,35 @@ impl Acer {
         if rc != 0 { Err(format!("WMI method {method} failed ({rc})")) } else { Ok(out) }
     }
 
-    /// Tells the firmware an Acer key app is running, so it reports the NitroSense /
-    /// PredatorSense key (event 7, key 5 or 4) instead of swallowing it. Needed after every
-    /// start and wake. Returns the firmware's error byte (0 = fine).
-    pub fn enable_hotkeys(&mut self) -> Result<u8, String> {
-        let exec_fn = self.exec_fn;
-        let Some((h, inst)) = self.apge.as_mut() else { return Err("APGeAction interface not found".into()) };
-        let input = LAUNCH_MANAGER_ACTIVE.to_le_bytes();
-        let try_on = |inst: &[u16]| -> Option<u8> {
-            let mut out = [0u8; 16];
+    /// The device function interface: method 1 sets, 2 gets.
+    pub(super) fn apge(&self, method: u32, input: &[u8]) -> Result<[u8; 64], String> {
+        let Some((h, inst)) = &self.apge else { return Err("APGeAction interface not found".into()) };
+        let try_on = |inst: &[u16]| {
+            let mut out = [0u8; 64];
             let mut len = out.len() as u32;
-            let rc = unsafe { exec_fn(*h, PCWSTR(inst.as_ptr()), 1, 8, input.as_ptr() as *const c_void, &mut len, out.as_mut_ptr() as *mut c_void) };
-            (rc == 0).then_some(out[0])
+            let rc = unsafe { (self.exec_fn)(*h, PCWSTR(inst.as_ptr()), method, input.len() as u32, input.as_ptr() as *const c_void, &mut len, out.as_mut_ptr() as *mut c_void) };
+            (rc == 0).then_some(out)
         };
+        let mut inst = inst.borrow_mut();
         if !inst.is_empty() {
-            if let Some(e) = try_on(inst) {
-                return Ok(e);
-            }
+            return try_on(&inst).ok_or_else(|| format!("device function {method} failed"));
         }
         // find the ACPI device that owns the interface (usually the same APGE device)
         for cand in pnp0c14_instances() {
             let w: Vec<u16> = cand.encode_utf16().chain(Some(0)).collect();
-            if let Some(e) = try_on(&w) {
+            if let Some(o) = try_on(&w) {
                 *inst = w;
-                return Ok(e);
+                return Ok(o);
             }
         }
-        Err("no ACPI device accepted the hotkey switch".into())
+        Err("no ACPI device answers for the device functions".into())
+    }
+
+    /// Tells the firmware an Acer key app is running, so it reports the NitroSense /
+    /// PredatorSense key (event 7, key 5 or 4) instead of swallowing it. Needed after every
+    /// start and wake. Returns the firmware's error byte (0 = fine).
+    pub fn enable_hotkeys(&mut self) -> Result<u8, String> {
+        self.apge(1, &LAUNCH_MANAGER_ACTIVE.to_le_bytes()).map(|o| o[0])
     }
 
     fn call(&self, method: u32, input: u64) -> Result<u64, String> {
@@ -225,14 +206,19 @@ impl Acer {
 
     // ---------------------------------------------------------------- power profile
     pub fn set_profile(&self, p: Profile) -> Result<(), String> {
-        let r = self.call(M_SET_MISC, MISC_PLATFORM_PROFILE | (profile_code(p) << 8))?;
-        if r & 0xFF != 0 { Err(format!("profile rejected ({:#x})", r)) } else { Ok(()) }
+        self.fw_set_profile(p)
     }
 
     pub fn profile(&self) -> Option<Profile> {
-        let v = self.call32(M_GET_MISC, MISC_PLATFORM_PROFILE as u32).ok()?;
-        if v & 0xFF != 0 { return None; }
-        profile_from_code((v >> 8) & 0xFF)
+        self.fw_profile()
+    }
+
+    /// The power modes this laptop takes, gentlest first (empty: none).
+    pub fn modes(&self) -> Vec<Profile> {
+        if self.profile().is_none() {
+            return Vec::new();
+        }
+        self.fw_modes().unwrap_or_else(|| vec![Profile::Quiet, Profile::Balanced, Profile::Performance])
     }
 
     /// Bit n set = sensor n+1 is there (1 CPU temp, 2 CPU fan, 3 system temp, 6 GPU fan, 10 GPU temp).
@@ -261,15 +247,8 @@ impl Acer {
         None
     }
 
-    #[allow(dead_code)]
-    pub fn supported_profiles(&self) -> u8 {
-        self.call32(M_GET_MISC, MISC_SUPPORTED_PROFILES as u32).map(|v| ((v >> 8) & 0xFF) as u8).unwrap_or(0x13)
-    }
-
     // ---------------------------------------------------------------- keyboard
-    /// mode: 0 static, 1 breathing, 2 neon, 3 wave, 4 shifting, 5 zoom.
-    /// speed 1..9, brightness 0..100, direction 1 = right-to-left, 2 = left-to-right.
-    pub fn set_kb_effect(&self, mode: u8, speed: u8, brightness: u8, direction: u8, rgb: [u8; 3]) -> Result<(), String> {
+    pub(super) fn fw_set_kb_effect(&self, mode: u8, speed: u8, brightness: u8, direction: u8, rgb: [u8; 3]) -> Result<(), String> {
         let mut b = [0u8; 16];
         b[0] = mode;
         b[1] = speed;
@@ -280,8 +259,7 @@ impl Acer {
         self.exec(M_SET_KB_BACKLIGHT, &b).map(|_| ())
     }
 
-    /// zone 0..4 (left to right)
-    pub fn set_zone(&self, zone: usize, rgb: [u8; 3]) -> Result<(), String> {
+    pub(super) fn fw_set_zone(&self, zone: usize, rgb: [u8; 3]) -> Result<(), String> {
         let v = (1u64 << zone) | (rgb[0] as u64) << 8 | (rgb[1] as u64) << 16 | (rgb[2] as u64) << 24;
         self.call(M_SET_RGB_KB, v).map(|_| ())
     }

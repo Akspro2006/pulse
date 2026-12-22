@@ -14,6 +14,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const PORT: u16 = 47821;
 
+/// The demo has a port of its own, so it runs beside an installed Pulse.
+pub fn port() -> u16 {
+    if crate::settings::NO_SAVE.load(Ordering::Relaxed) { PORT + 1 } else { PORT }
+}
+
 const PAGE: &str = include_str!("../phone/index.html");
 const ICON: &[u8] = include_bytes!("../phone/icon.png");
 const MANIFEST: &str = r##"{"name":"Pulse","short_name":"Pulse","start_url":"/","display":"standalone","background_color":"#0c1322","theme_color":"#0c1322","icons":[{"src":"/icon.png","sizes":"256x256","type":"image/png"}]}"##;
@@ -30,7 +35,7 @@ impl Drop for Remote {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         // wake the accept() call so the thread can see the flag
-        let _ = TcpStream::connect_timeout(&([127, 0, 0, 1], PORT).into(), Duration::from_millis(200));
+        let _ = TcpStream::connect_timeout(&([127, 0, 0, 1], port()).into(), Duration::from_millis(200));
     }
 }
 
@@ -40,7 +45,7 @@ pub fn now() -> u64 {
 
 /// Starts serving. `on_cmd` gets each change a phone asks for (already authenticated).
 pub fn start(bind: [u8; 4], key: String, on_cmd: impl Fn(serde_json::Value) + Send + Sync + 'static) -> Result<Remote, String> {
-    let listener = TcpListener::bind((std::net::Ipv4Addr::from(bind), PORT)).map_err(|e| format!("port {PORT}: {e}"))?;
+    let listener = TcpListener::bind((std::net::Ipv4Addr::from(bind), port())).map_err(|e| format!("port {}: {e}", port()))?;
     let stop = Arc::new(AtomicBool::new(false));
     let state = Arc::new(Mutex::new(String::from("{}")));
     let last_seen = Arc::new(AtomicU64::new(0));

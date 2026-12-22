@@ -8,12 +8,17 @@ mod audio;
 mod core;
 #[cfg(target_os = "linux")]
 mod desktop;
+mod extras;
 mod fps;
 mod fx;
 mod glow;
+mod gpu;
+mod hid;
 mod hw;
 mod insights;
+mod keymap;
 mod keys;
+mod lights;
 #[cfg(target_os = "linux")]
 mod linux_app;
 #[cfg(target_os = "linux")]
@@ -110,31 +115,14 @@ fn min_max(q: &VecDeque<f32>) -> (f32, f32) {
 }
 
 // ---------------------------------------------------------------------- keyboard layout
-fn key_layout() -> Vec<KeyCap> {
-    let mut keys = Vec::new();
-    let zone = |x: f32| if x >= 15.1 { 3 } else { ((x / 5.0) as i32).min(2) };
-    let mut row = |y: f32, h: f32, widths: &[f32], start: f32| {
-        let mut x = start;
-        for w in widths {
-            keys.push(KeyCap { x, y, w: *w, h, zone: zone(x + w / 2.0) });
-            x += w;
-        }
-    };
-    row(0.0, 0.75, &[1.0; 15], 0.0);
-    row(0.0, 0.75, &[1.0; 4], 15.25);
-    row(0.8, 1.0, &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0], 0.0);
-    row(0.8, 1.0, &[1.0; 4], 15.25);
-    row(1.8, 1.0, &[1.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.5], 0.0);
-    row(1.8, 1.0, &[1.0; 3], 15.25);
-    row(1.8, 2.0, &[1.0], 18.25);
-    row(2.8, 1.0, &[1.75, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.25], 0.0);
-    row(2.8, 1.0, &[1.0; 3], 15.25);
-    row(3.8, 1.0, &[2.25, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.75, 1.0], 0.0);
-    row(3.8, 1.0, &[1.0; 3], 15.25);
-    row(3.8, 2.0, &[1.0], 18.25);
-    row(4.8, 1.0, &[1.0, 1.0, 1.0, 1.0, 6.0, 1.0, 1.0, 1.0, 1.0, 1.0], 0.0);
-    row(4.8, 1.0, &[2.0, 1.0], 15.25);
-    keys
+fn key_layout(painted: &[(u16, [u8; 3])]) -> Vec<KeyCap> {
+    keymap::picture()
+        .iter()
+        .map(|k| {
+            let own = painted.iter().find(|p| p.0 == k.scan && k.scan != 0).map(|p| p.1);
+            KeyCap { x: k.x, y: k.y, w: k.w, h: k.h, zone: k.zone as i32, scan: k.scan as i32, painted: own.is_some(), colour: rgb(own.unwrap_or([0; 3])) }
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------- colours
@@ -255,7 +243,15 @@ struct App {
     tx: Sender<Cmd>,
     last: Telemetry,
     hist: History,
-    keys: ModelRc<KeyCap>,
+    keys: Rc<VecModel<KeyCap>>,
+    extras: extras::Extras,
+    /// a keyboard light key is being taught until then
+    teach_until: Option<Instant>,
+    /// the Turbo button: last press, and the mode to go back to
+    #[cfg_attr(not(windows), allow(dead_code))]
+    last_turbo: Instant,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    before_turbo: Option<Profile>,
     anim: Timer,
     accent_timer: Timer,
     toast_timer: Timer,
@@ -330,7 +326,7 @@ impl App {
     }
     fn refresh_tray(&mut self) {
         let s = self.settings();
-        self.tray.set_profile(profile_idx(s.profile));
+        self.tray.set_profile(s.profile.index());
         self.tray.set_fan(fan_ui(&s));
         self.tray.set_effect(s.lighting.effect.index());
         let cols = match s.lighting.effect {
@@ -380,16 +376,6 @@ impl App {
 
 fn fcolor(c: [f32; 3]) -> Color {
     Color::from_rgb_f32(c[0], c[1], c[2])
-}
-fn profile_idx(p: Profile) -> i32 {
-    match p {
-        Profile::Quiet => 0,
-        Profile::Balanced => 1,
-        Profile::Performance => 2,
-    }
-}
-fn profile_from(i: i32) -> Profile {
-    [Profile::Quiet, Profile::Balanced, Profile::Performance][i.clamp(0, 2) as usize]
 }
 fn fan_idx(m: FanMode) -> i32 {
     match m {
@@ -520,7 +506,7 @@ fn push_telemetry(ui: &AppWindow, t: &Telemetry, h: &History) {
     s.set_charging(t.power.charging);
     s.set_guard_active(t.guard_active);
     s.set_kb_idle_off(t.kb_idle_off);
-    s.set_effective_profile(profile_idx(t.effective_profile));
+    s.set_effective_profile(t.effective_profile.index());
     s.set_live_zones(ModelRc::new(VecModel::from(t.zones.iter().map(|c| rgb(*c)).collect::<Vec<_>>())));
     s.set_cpu_temp_path(graph_path(&h.cpu_t, 20.0, 100.0, false));
     s.set_cpu_temp_fill(graph_path(&h.cpu_t, 20.0, 100.0, true));
@@ -581,6 +567,10 @@ fn on_telemetry(t: Telemetry) {
             let hot = if rep.cpu_throttle_secs >= 20 || rep.gpu_throttle_secs >= 20 { ". It slowed down from heat" } else { "" };
             a.toast(&format!("Session report ready: {}, {} min{hot}", insights::pretty(&rep.exe), (rep.secs + 30) / 60));
         }
+        if let Some(n) = &t.news {
+            a.insights.event("info", "Graphics clocks".into(), n.clone());
+            a.toast(n);
+        }
         // apps seen in front, for adding game profiles
         let fg = t.fg_exe.clone();
         if !sys::is_shell_exe(&fg) && a.recent.first() != Some(&fg) && !a.settings().app_rules.iter().any(|r| r.exe == fg) {
@@ -620,7 +610,7 @@ fn on_telemetry(t: Telemetry) {
         // Linux: the kernel's mode key may have changed the power mode (core follows it)
         #[cfg(target_os = "linux")]
         if let Some(ui) = &a.ui {
-            ui.global::<S>().set_profile(profile_idx(a.settings().profile));
+            ui.global::<S>().set_profile(a.settings().profile.index());
         }
         // Linux: an update replaced Pulse's file; start the new one once nobody is looking
         #[cfg(target_os = "linux")]
@@ -634,6 +624,10 @@ fn on_telemetry(t: Telemetry) {
         a.retarget_accent();
         if let Some(ui) = &a.ui {
             push_telemetry(ui, &a.last, &a.hist);
+            let (text, bad) = extras::clocks_text(a);
+            let s = ui.global::<S>();
+            s.set_clocks_now(text.into());
+            s.set_clocks_bad(bad);
         }
     });
 }
@@ -645,7 +639,7 @@ fn fill_settings(ui: &AppWindow, st: &Settings) {
     s.set_fan_cpu(st.fan_cpu as f32);
     s.set_fan_gpu(st.fan_gpu as f32);
     s.set_fan_guard(st.fan_guard);
-    s.set_profile(profile_idx(st.profile));
+    s.set_profile(st.profile.index());
     s.set_sync_power(st.sync_windows_power);
     s.set_effect(l.effect.index());
     s.set_zone_colors(ModelRc::new(VecModel::from(l.zone_colors.iter().map(|c| rgb(*c)).collect::<Vec<_>>())));
@@ -698,6 +692,15 @@ fn fill_settings(ui: &AppWindow, st: &Settings) {
     s.set_overlay_fps(st.overlay_fps);
     s.set_overlay_chips(st.overlay_chips);
     s.set_overlay_fans(st.overlay_fans);
+    s.set_bar_mode(st.bar.mode as i32);
+    s.set_bar_color(rgb(st.bar.color));
+    s.set_bar_brightness(st.bar.brightness as f32);
+    s.set_logo_mode(st.logo.mode as i32);
+    s.set_logo_color(rgb(st.logo.color));
+    s.set_logo_brightness(st.logo.brightness as f32);
+    s.set_oc_when(st.oc_when as i32);
+    s.set_oc_core(st.oc_core as f32);
+    s.set_oc_mem(st.oc_mem as f32);
 }
 
 fn rules_model(st: &Settings) -> ModelRc<Rule> {
@@ -758,7 +761,7 @@ fn push_overlay(a: &App) {
     }
     o.set_cpu_rpm(t.sensors.cpu_rpm as i32);
     o.set_gpu_rpm(t.sensors.gpu_rpm as i32);
-    o.set_mode(profile_idx(t.effective_profile));
+    o.set_mode(t.effective_profile.index());
     o.set_fahrenheit(a.settings().fahrenheit);
     o.set_alert(a.alert_text.clone().into());
     o.set_fps(a.fps.map(|f| f.round() as i32).unwrap_or(-1));
@@ -1269,7 +1272,7 @@ fn open_window(a: &mut App) {
     let s = ui.global::<S>();
     let st = a.settings();
     fill_settings(&ui, &st);
-    s.set_keys(a.keys.clone());
+    s.set_keys(ModelRc::from(a.keys.clone()));
     s.set_sticky_keys(sys::sticky_keys_enabled());
     s.set_autostart(sys::autostart_enabled());
     s.set_accent(fcolor(a.accent_cur));
@@ -1297,6 +1300,8 @@ fn open_window(a: &mut App) {
     }
     s.set_version(env!("CARGO_PKG_VERSION").into());
     s.set_nitro_state(a.nitro_state.clone().into());
+    extras::push(a);
+    extras::show_painted(a);
     push_telemetry(&ui, &a.last, &a.hist);
     a.shown = targets(&a.last);
     set_shown(&ui, a.shown);
@@ -1585,11 +1590,10 @@ fn shortcut(a: &mut App, k: keys::Shortcut) {
     let st = a.settings();
     match k {
         keys::Shortcut::PowerMode => {
-            let next = (profile_idx(st.profile) + 1) % 3;
-            set_profile(a, next);
+            let next = model::next_mode(st.profile, 1);
+            set_profile(a, next.index());
             // the keyboard answers in the mode's colour, as the window isn't always open
-            let col = [[90, 110, 255], [0, 200, 255], [255, 60, 25]][next as usize];
-            let _ = a.tx.send(Cmd::Flash(col, 1));
+            let _ = a.tx.send(Cmd::Flash(next.colour(), 1));
         }
         keys::Shortcut::Effect => {
             if let Some(next) = step_effect(a, 1) {
@@ -1697,6 +1701,7 @@ fn show_quick(a: &mut App) {
     QUICK_NEXT.store(false, std::sync::atomic::Ordering::Relaxed);
     let Ok(q) = made else { return };
     q.set_model_name(model::get().name.clone().into());
+    q.set_modes(extras::modes());
     q.on_set_profile(|i| {
         with_app(|a| set_profile(a, i));
     });
@@ -1810,8 +1815,8 @@ fn push_quick(a: &App) {
     let Some(q) = &a.quick else { return };
     let st = a.settings();
     let t = &a.last;
-    q.set_profile(profile_idx(st.profile));
-    q.set_running(profile_idx(t.effective_profile));
+    q.set_profile(st.profile.index());
+    q.set_running(t.effective_profile.index());
     q.set_fan(fan_ui(&st));
     q.set_effect_name(effect_name(st.lighting.effect).into());
     q.set_lights(model::get().keyboard != model::Keyboard::None);
@@ -1838,17 +1843,21 @@ fn effect_name(e: Effect) -> &'static str {
 }
 
 fn set_profile(a: &mut App, i: i32) {
-    let p = profile_from(i);
+    let p = Profile::from_index(i);
+    // the phone or a saved profile may name a mode this laptop doesn't have
+    if !model::modes().is_empty() && !model::modes().contains(&p) {
+        return;
+    }
     a.edit(|st| st.profile = p);
     if let Some(ui) = &a.ui {
         ui.global::<S>().set_profile(i);
     }
     let _ = a.tx.send(Cmd::ApplyProfile);
     a.refresh_tray();
-    let msg = if p == Profile::Performance && !a.last.power.on_ac {
-        "Performance unlocks when you plug in the charger".to_string()
+    let msg = if p.needs_charger() && !a.last.power.on_ac {
+        format!("{} unlocks when you plug in the charger", p.name())
     } else {
-        format!("{} mode", ["Quiet", "Balanced", "Performance"][i.clamp(0, 2) as usize])
+        format!("{} mode", p.name())
     };
     a.toast(&msg);
 }
@@ -1987,6 +1996,9 @@ fn wire(ui: &AppWindow) {
                 let l = &mut st.lighting;
                 match target {
                     -1 => l.color = col,
+                    5 => {}
+                    6 => (st.bar.color, st.bar.mode) = (col, 2),
+                    7 => (st.logo.color, st.logo.mode) = (col, 2),
                     4 => l.zone_colors = [col; 4],
                     z => l.zone_colors[z.clamp(0, 3) as usize] = col,
                 }
@@ -1994,12 +2006,57 @@ fn wire(ui: &AppWindow) {
             });
             if let Some(ui) = &a.ui {
                 fill_settings(ui, &a.settings());
+                if target == 5 {
+                    ui.global::<S>().set_paint_color(c);
+                }
             }
-            apply_lighting_from_ui(a);
+            match target {
+                5 => {}
+                6 | 7 => {
+                    let _ = a.tx.send(Cmd::ApplyExtras);
+                }
+                _ => apply_lighting_from_ui(a),
+            }
         });
     });
     s.on_extras_changed(|| {
         with_app(extras_changed);
+    });
+    s.on_paint(|x, y, begin| {
+        with_app(|a| extras::paint(a, x, y, begin));
+    });
+    s.on_paint_clear(|| {
+        with_app(extras::paint_clear);
+    });
+    s.on_lights_changed(|| {
+        with_app(|a| {
+            let Some(ui) = &a.ui else { return };
+            let s = ui.global::<S>();
+            let cfg = |mode: i32, c, b: f32| lights::LightCfg { mode: mode.clamp(0, 3) as u8, color: from_color(c), brightness: b.round().clamp(0.0, 100.0) as u8 };
+            let bar = cfg(s.get_bar_mode(), s.get_bar_color(), s.get_bar_brightness());
+            let logo = cfg(s.get_logo_mode(), s.get_logo_color(), s.get_logo_brightness());
+            extras::set_lights(a, bar, logo);
+        });
+    });
+    s.on_set_gpu_mode(|i| {
+        with_app(|a| extras::set_gpu_mode(a, i == 1));
+    });
+    s.on_clocks_changed(|| {
+        with_app(|a| {
+            let Some(ui) = &a.ui else { return };
+            let s = ui.global::<S>();
+            let (when, core, mem) = (s.get_oc_when(), s.get_oc_core().round() as i32, s.get_oc_mem().round() as i32);
+            extras::set_clocks(a, when, core, mem);
+        });
+    });
+    s.on_set_usb_charging(|v| {
+        with_app(|a| extras::set_usb_charging(a, v));
+    });
+    s.on_set_boot_sound(|v| {
+        with_app(|a| extras::set_boot_sound(a, v));
+    });
+    s.on_teach_light_key(|i| {
+        with_app(|a| extras::teach(a, (i - 1).clamp(0, 1) as u8));
     });
     s.on_settings_changed(|| {
         with_app(|a| {
@@ -2044,6 +2101,7 @@ fn wire(ui: &AppWindow) {
     });
     s.on_learn_key(|| {
         with_app(|a| {
+            keys::LEARN_LIGHT.store(0, std::sync::atomic::Ordering::Relaxed);
             keys::LEARNING.store(true, std::sync::atomic::Ordering::Relaxed);
             a.learn_until = Some(Instant::now() + Duration::from_secs(20));
             if let Some(ui) = &a.ui {
@@ -2104,7 +2162,12 @@ fn wire(ui: &AppWindow) {
             a.edit(|st| {
                 let Some(r) = st.app_rules.get_mut(i as usize) else { return };
                 match field {
-                    0 => r.profile = if r.profile >= 2 { -1 } else { r.profile + 1 },
+                    // keep -> each mode this laptop has -> keep
+                    0 => {
+                        let all = model::modes();
+                        let next = if r.profile < 0 { 0 } else { all.iter().position(|p| p.index() == r.profile as i32).map_or(all.len(), |i| i + 1) };
+                        r.profile = all.get(next).map_or(-1, |p| p.index() as i8);
+                    }
                     1 => r.fan = if r.fan >= 3 { -1 } else { r.fan + 1 },
                     _ => {}
                 }
@@ -2454,6 +2517,11 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--key-helper") {
         std::process::exit(keys::helper());
     }
+    // Linux: the system service that sets the NVIDIA clocks for Pulse (gpu/linux.rs)
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some("--gpu-clock") {
+        std::process::exit(gpu::helper());
+    }
     // dev: what each Linux part sees right now, one line each (docs/linux.md, "Reporting")
     #[cfg(target_os = "linux")]
     if std::env::args().any(|a| a == "--check") {
@@ -2695,6 +2763,8 @@ notification events at: {}
     keys::LAUNCH_BLOCK.store(settings.launch_block, std::sync::atomic::Ordering::Relaxed);
     keys::BLOCK_WIN.store(settings.block_win_keys, std::sync::atomic::Ordering::Relaxed);
     keys::SHORTCUTS.store(settings.shortcuts, std::sync::atomic::Ordering::Relaxed);
+    keys::set_light_keys(settings.light_keys);
+    keys::expect_light_keys(settings.light_keys_seen || machine.family != model::Family::Other);
     let sh = Arc::new(Shared { settings: Mutex::new(settings), acer: Arc::new(Mutex::new(acer)), hw_error });
 
     // keyboard hook -> UI thread
@@ -2735,7 +2805,19 @@ notification events at: {}
                     });
                 }
                 keys::KeyEvent::Backlight(up) => {
-                    with_app(|a| step_brightness(a, up));
+                    with_app(|a| {
+                        if extras::stop_teaching(a) {
+                            a.toast("Pulse already knows that key");
+                            return;
+                        }
+                        if !up && !a.settings().light_keys_seen {
+                            a.edit(|st| st.light_keys_seen = true);
+                        }
+                        step_brightness(a, up)
+                    });
+                }
+                keys::KeyEvent::LearnedLight(brighter, code) => {
+                    with_app(|a| extras::taught(a, brighter, code));
                 }
                 keys::KeyEvent::Hardware(bytes) => {
                     let hex = bytes.iter().take(8).map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ");
@@ -2774,6 +2856,11 @@ notification events at: {}
                         });
                     } else if with_app(|a| a.settings().launch_hw == sig).unwrap_or(false) {
                         launch_pressed();
+                    } else {
+                        #[cfg(windows)]
+                        if sig == [0x07, 0x04] {
+                            with_app(extras::turbo_button);
+                        }
                     }
                 }
             });
@@ -2799,6 +2886,8 @@ notification events at: {}
             }
         });
     }
+    // per-key keyboard, light bar, logo: found before the first lighting is set
+    let light_thread = if snapshot.is_none() { lights::start(sh.acer.clone(), machine.features.bar, machine.features.logo) } else { None };
     let (tx, core_thread) = if snapshot.is_some() {
         let (tx, _rx) = std::sync::mpsc::channel();
         std::mem::forget(_rx);
@@ -2811,6 +2900,11 @@ notification events at: {}
 
     let tray = Tray::new().expect("tray");
     tray.set_fan_control(model::get().fan_control);
+    let has = |p| model::modes().contains(&p);
+    tray.set_has_eco(has(Profile::Eco));
+    tray.set_has_quiet(has(Profile::Quiet));
+    tray.set_has_performance(has(Profile::Performance));
+    tray.set_has_turbo(has(Profile::Turbo));
     tray.on_open(|| {
         with_app(tray_clicked);
     });
@@ -2835,7 +2929,11 @@ notification events at: {}
         tx: tx.clone(),
         last: Telemetry::default(),
         hist: History::default(),
-        keys: ModelRc::from(Rc::new(VecModel::from(key_layout()))),
+        keys: Rc::new(VecModel::from(key_layout(&[]))),
+        extras: Default::default(),
+        teach_until: None,
+        last_turbo: Instant::now() - Duration::from_secs(5),
+        before_turbo: None,
         anim: Timer::default(),
         accent_timer: Timer::default(),
         toast_timer: Timer::default(),
@@ -2892,6 +2990,7 @@ notification events at: {}
     media::start();
     if snapshot.is_none() {
         with_app(|a| phone::sync(a, false));
+        with_app(|a| extras::refresh(a));
         fps::start();
     }
     if snapshot.is_none() && with_app(|a| a.settings().overlay_on).unwrap_or(false) {
@@ -2906,6 +3005,7 @@ notification events at: {}
     let _ = tx.send(Cmd::Quit);
     fps::stop();
     let _ = core_thread.join();
+    lights::stop(light_thread);
     log("Pulse stopped");
     #[cfg(target_os = "linux")]
     if linux_app::updated() {
@@ -2987,6 +3087,7 @@ fn snapshot_mode(dir: std::path::PathBuf) {
             return;
         }
         open_window(a);
+        extras::pretend(a);
         // sample game profiles for the renders (shown only, never saved)
         if let Some(ui) = &a.ui {
             let sample = Settings {
@@ -3090,6 +3191,17 @@ fn snapshot_mode(dir: std::path::PathBuf) {
                     Some("layers") => s.set_layers_open(true),
                     Some("overlay") => s.set_overlay_open(true),
                     Some("shortcuts") => s.set_shortcuts_open(true),
+                    Some("lights") => s.set_lights_open(true),
+                    Some("graphics") => s.set_graphics_open(true),
+                    Some("laptop") => s.set_laptop_open(true),
+                    Some("paint") => {
+                        s.set_painting(true);
+                        // W A S D and the arrows
+                        let c = [255, 200, 30];
+                        a.edit(|st| st.lighting.keys = [0x11, 0x1E, 0x1F, 0x20, 0x148, 0x14B, 0x150, 0x14D].map(|k| (k, c)).to_vec());
+                        s.set_paint_color(rgb(c));
+                        extras::show_painted(a);
+                    }
                     _ => {}
                 }
             });

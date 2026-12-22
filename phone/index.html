@@ -73,6 +73,13 @@
            background: linear-gradient(90deg, color-mix(in srgb, var(--c) 62%, white), color-mix(in srgb, var(--c) 12%, white));
            box-shadow: 0 0 22px color-mix(in srgb, var(--c) 45%, transparent); }
   .modes button.running:not([aria-pressed="true"])::after { content: ""; position: absolute; bottom: 5px; width: 18px; height: 3px; border-radius: 2px; background: var(--c); }
+  /* four or five modes: only the chosen one has its name beside the icon */
+  .modes.many { display: flex; }
+  .modes.many button { flex: 1 1 0; min-width: 44px; }
+  .modes.many button span { display: none; }
+  .modes.many button[aria-pressed="true"] { flex: 2.6 1 0; }
+  .modes.many button[aria-pressed="true"] span { display: inline; }
+  .modes.many button svg { width: 18px; height: 18px; }
   .wait { color: var(--amber); font-size: 13px; margin: 8px 0 0; text-align: center; }
   .wait:empty { display: none; }
 
@@ -389,6 +396,19 @@
       <div class="group">
         <div class="row"><div><p>Match Windows power mode</p><p>Windows' own power slider follows this mode</p></div><button class="toggle" role="switch" data-flag="sync_power" aria-label="Match Windows power mode"></button></div>
       </div>
+      <div id="gpuBox" hidden>
+        <h2>GPU mode</h2>
+        <div class="seg small" id="gpuSeg" role="group" aria-label="GPU mode"></div>
+        <p class="note" id="gpuNote"></p>
+      </div>
+      <div id="ocBox" hidden>
+        <h2>Overclock the NVIDIA chip</h2>
+        <div class="seg small" id="ocWhen" role="group" aria-label="When to overclock"></div>
+        <div class="fader"><label for="ocCore">Core <b id="ocCoreV">--</b></label><input id="ocCore" type="range" min="0" max="200" step="10"></div>
+        <div class="fader"><label for="ocMem">Memory <b id="ocMemV">--</b></label><input id="ocMem" type="range" min="0" max="600" step="25"></div>
+        <p class="note" id="ocNow"></p>
+        <p class="note">Go up in small steps and play for a while at each. If a game crashes or shows coloured dots, go back a step.</p>
+      </div>
       <h2>Right now</h2>
       <div class="readings">
         <div><b id="cmhz">--</b><span>CPU clock</span></div>
@@ -487,6 +507,18 @@
       <h2>Presets <small>Save a look, use it in one tap</small></h2>
       <ul class="list presets" id="presets"></ul>
       <form class="typed" id="presetForm"><input id="presetName" placeholder="Name, e.g. Night" maxlength="40" autocomplete="off" aria-label="Preset name"><button class="btn" type="submit">Save current</button></form>
+      <div id="barBox" hidden>
+        <h2>Light bar</h2>
+        <div class="seg small" id="barSeg" role="group" aria-label="Light bar"></div>
+        <div class="swatches" id="barSw" style="margin-top:12px"></div>
+        <div class="fader" id="barFader"><label for="barBr">Brightness <b id="barBrV">--</b></label><input id="barBr" type="range" min="5" max="100" step="5"></div>
+      </div>
+      <div id="logoBox" hidden>
+        <h2>Lid logo</h2>
+        <div class="seg small" id="logoSeg" role="group" aria-label="Lid logo"></div>
+        <div class="swatches" id="logoSw" style="margin-top:12px"></div>
+        <div class="fader" id="logoFader"><label for="logoBr">Brightness <b id="logoBrV">--</b></label><input id="logoBr" type="range" min="5" max="100" step="5"></div>
+      </div>
     </section>
 
     <!-- ================= History -->
@@ -539,6 +571,13 @@
       <div class="row"><div><p>Start with Windows</p><p>Pulse waits in the tray and restores your settings at sign-in</p></div><button class="toggle" role="switch" data-set="autostart" aria-label="Start with Windows"></button></div>
       <div class="row"><div><p id="replaceName">Replace NitroSense</p><p id="nitroState"></p></div><button class="toggle" role="switch" data-set="replace_nitro" aria-label="Replace NitroSense"></button></div>
       <div class="row"><div><p id="keyName">NitroSense key</p><p id="launchKey"></p></div><button class="btn" id="learnBtn">Teach the key</button></div>
+
+      <div id="usbBox" hidden>
+        <h2>USB charging while the laptop is off</h2>
+        <div class="seg small" id="usbSeg" role="group" aria-label="USB charging while the laptop is off"></div>
+        <p class="note" id="usbNote"></p>
+      </div>
+      <div class="row" id="bootRow" hidden><div><p>Start-up sound</p><p>The sound the laptop plays when you switch it on</p></div><button class="toggle" role="switch" id="bootSound" aria-label="Start-up sound"></button></div>
 
       <h2>The laptop</h2>
       <div class="power4" id="power4">
@@ -605,6 +644,10 @@ const MODE = [
     icon: '<path d="M3.5 17.5a8.5 8.5 0 0 1 17 0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M12 17.5 15.2 10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="17.5" r="2.2"/>' },
   { name: "Performance", c: "#ff5a3c", note: "Highest power for the CPU and GPU. Needs the charger.",
     icon: '<path d="M13.5 2 4.5 13.6h6.3L9.6 22l9.9-12.2h-6.4L13.5 2z"/>' },
+  { name: "Turbo", c: "#ff3d8b", note: "Everything the laptop has, and loud. Needs the charger.",
+    icon: '<path d="M12.6 1.8c.5 4.300 6.200 6.600 6.200 12.700a6.800 6.800 0 0 1-13.600 0c0-3 1.500-4.900 2.900-6.400.2 1.900.9 2.900 2 3.500-.3-3.700.4-7 2.500-9.800z"/>' },
+  { name: "Eco", c: "#4be08a", note: "Stretches the battery: the chips are held back the most.",
+    icon: '<path d="M12 21v-9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M12 13.500C11.600 8.800 8.300 6 3 6c.2 5.200 3.400 7.900 9 7.500z"/><path d="M12 11c0-4.700 3.300-7.700 9-8-.1 5.600-3.300 8.500-9 8z"/>' },
 ];
 const FANS = ["Auto", "Max", "Custom", "Curve"];
 const FAN_NOTE = [
@@ -626,7 +669,7 @@ const FX_NOTE = {
   13: "Slow, drifting light, never the same twice.",
   14: "Embers flicker across the keys, red to gold.",
   15: "Light runs along the keys as fast as your fans spin.",
-  16: "The keys show the power mode: Quiet blue, Balanced cyan, Performance ember. A new mode sweeps across.",
+  16: "The keys show the power mode: each in its own colour. A new mode sweeps across.",
   17: "Bright cool white at midday, warm amber in the evening, a dim ember glow at night.",
   18: "Each key you press lights its part of the keyboard, and the light spreads to the next zones in new colours, like a chain reaction. Pulse only notes which quarter of the keyboard was pressed, never which key.",
 };
@@ -747,12 +790,21 @@ function setFader(id, out, unit, v, min = 0, max = 100) {
 const setToggle = (el, on) => el.setAttribute("aria-checked", String(!!on));
 
 function build() {
-  $("modes").innerHTML = MODE.map((m, i) =>
-    `<button data-i="${i}" style="--c:${m.c}" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true">${m.icon}</svg>${m.name}</button>`).join("");
   $("modes").onclick = e => { const b = e.target.closest("button"); if (b) send({ profile: +b.dataset.i }, { profile: +b.dataset.i }); };
-  $("pcards").innerHTML = MODE.map((m, i) =>
-    `<button class="pcard" data-i="${i}" style="--c:${m.c}" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true">${m.icon}</svg><b>${m.name}</b><span>${m.note}</span></button>`).join("");
   $("pcards").onclick = e => { const b = e.target.closest("button"); if (b) send({ profile: +b.dataset.i }, { profile: +b.dataset.i }); };
+
+  // what only some laptops have
+  seg("gpuSeg", ["Hybrid", "NVIDIA only"], i => send({ gpu_mode: i }, { gpu_mode: i }));
+  seg("ocWhen", ["Off", "Performance", "Every mode"], i => send({ clocks: { when: i } }, { oc_when: i }));
+  fader("ocCore", "ocCoreV", " MHz", v => send({ clocks: { core: v } }, { oc_core: v }), 0, 200);
+  fader("ocMem", "ocMemV", " MHz", v => send({ clocks: { mem: v } }, { oc_mem: v }), 0, 600);
+  seg("usbSeg", ["Off", "To 30%", "To 20%", "To 10%"], i => send({ usb: USB[i] }, { usb: USB[i] }));
+  $("bootSound").onclick = () => { const on = $("bootSound").getAttribute("aria-checked") !== "true"; send({ boot_sound: on }, { boot_sound: on ? 1 : 0 }); };
+  for (const k of ["bar", "logo"]) {
+    seg(k + "Seg", ["Leave as is", "Like the keys", "Own colour", "Off"], i => send({ [k]: { mode: i } }, { [k + "_mode"]: i }));
+    $(k + "Sw").onclick = e => { const b = e.target.closest("button"); if (b) send({ [k]: { mode: 2, color: b.dataset.c } }, { [k + "_mode"]: 2, [k + "_color"]: b.dataset.c }); };
+    fader(k + "Br", k + "BrV", "%", v => send({ [k]: { brightness: v } }, { [k + "_br"]: v }), 5, 100);
+  }
 
   seg("fanModes", FANS, i => send({ fan: i }, { fan: i }));
   fader("fc", "fcv", "%", v => send({ fan_speeds: [v, +$("fg").value] }, { fan_cpu: v }));
@@ -989,11 +1041,20 @@ function render() {
   $("rC").textContent = S.cpu.rpm; $("rG").textContent = S.gpu.rpm;
   $("rule").textContent = S.rule ? `Game profile on for ${pretty(S.rule)}` : "";
 
-  // power mode
+  // power mode: the ones this laptop has
+  const have = S.modes && S.modes.length ? S.modes : [0, 1, 2];
+  if (changed("modeList", have)) {
+    $("modes").style.gridTemplateColumns = `repeat(${have.length}, 1fr)`;
+    $("modes").classList.toggle("many", have.length > 3);
+    $("modes").innerHTML = have.map(i => [i, MODE[i]]).map(([i, m]) =>
+      `<button data-i="${i}" style="--c:${m.c}" aria-label="${m.name}" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true">${m.icon}</svg><span>${m.name}</span></button>`).join("");
+    $("pcards").innerHTML = have.map(i => [i, MODE[i]]).map(([i, m]) =>
+      `<button class="pcard" data-i="${i}" style="--c:${m.c}" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true">${m.icon}</svg><b>${m.name}</b><span>${m.note}</span></button>`).join("");
+  }
   $("modes").classList.toggle("locked", S.has_profiles === false);
-  [...$("modes").children].forEach((b, i) => { b.setAttribute("aria-pressed", String(i === profile)); b.classList.toggle("running", i === S.running && i !== profile); });
-  [...$("pcards").children].forEach((b, i) => b.setAttribute("aria-pressed", String(i === profile)));
-  $("wait").textContent = profile === 2 && S.running !== 2 && !S.on_ac ? "Performance starts when the charger is in. Running Balanced." : "";
+  [...$("modes").children].forEach(b => { const i = +b.dataset.i; b.setAttribute("aria-pressed", String(i === profile)); b.classList.toggle("running", i === S.running && i !== profile); });
+  [...$("pcards").children].forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.i === profile)));
+  $("wait").textContent = (profile === 2 || profile === 3) && S.running !== profile && !S.on_ac ? MODE[profile].name + " starts when the charger is in. Running Balanced." : "";
 
   // switches
   document.querySelectorAll("[data-flag]").forEach(t => {
@@ -1008,6 +1069,7 @@ function render() {
   if (page === "history") renderHistory();
   if (page === "automate") renderAutomate();
   if (page === "settings") renderSettings();
+  renderLaptop();
   if (!$("display").hidden) renderDisplay();
 }
 
@@ -1202,7 +1264,7 @@ function renderHistory() {
   }
 }
 
-const SEL_P = [[-1, "Keep"], [0, "Quiet"], [1, "Balanced"], [2, "Performance"]];
+const selP = () => [[-1, "Keep"], ...(S.modes && S.modes.length ? S.modes : [0, 1, 2]).map(i => [i, MODE[i].name])];
 const SEL_F = [[-1, "Keep"], [0, "Auto"], [1, "Max"], [2, "Custom"], [3, "Curve"]];
 const SEL_E = [[-1, "Keep"], ...FX_NAME.map((n, i) => [i, n])];  // presets follow as "p:name"
 const opts = (list, v) => list.map(([k, n]) => `<option value="${k}"${k === v ? " selected" : ""}>${n}</option>`).join("");
@@ -1212,7 +1274,7 @@ function renderAutomate() {
       <span class="name${S.rule === r.exe ? " on" : ""}">${appIcon(r.exe)}${esc(pretty(r.exe))}${S.rule === r.exe ? ", on now" : ""}</span>
       <button class="x" data-i="${i}" aria-label="Remove ${esc(r.exe)}">×</button>
       <div class="picks">
-        <label>Power<select data-i="${i}" data-f="profile">${opts(SEL_P, r.profile)}</select></label>
+        <label>Power<select data-i="${i}" data-f="profile">${opts(selP(), r.profile)}</select></label>
         <label>Fans<select data-i="${i}" data-f="fan">${opts(SEL_F, r.fan)}</select></label>
         <label>Lighting<select data-i="${i}" data-f="effect">${opts(SEL_E, r.preset ? -2 : r.effect)}${S.light.presets.map(p => `<option value="p:${esc(p.name)}"${r.preset === p.name ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
       </div></li>`).join("")
@@ -1247,6 +1309,45 @@ function renderAutomate() {
   }
   const nc = val("notify_color", S.notify_color);
   [...$("notifySw").children].forEach(b => b.setAttribute("aria-pressed", String(b.dataset.c === nc)));
+}
+
+// GPU mode, clocks, USB charging, start-up sound, light bar and logo
+const USB = [0, 30, 20, 10];
+function renderLaptop() {
+  const X = S.laptop || {};
+  const gpu = val("gpu_mode", X.gpu_mode ?? -1);
+  $("gpuBox").hidden = gpu < 0;
+  pressSeg("gpuSeg", gpu);
+  $("gpuNote").textContent = X.gpu_restart ? "Restart the laptop to finish the switch."
+    : gpu === 1 ? "The NVIDIA chip drives the screen by itself: more frames in games, shorter battery life."
+    : "The built-in graphics drive the screen and the NVIDIA chip rests until it's needed.";
+  $("ocBox").hidden = !X.clocks;
+  if (X.clocks) {
+    pressSeg("ocWhen", val("oc_when", X.clocks.when));
+    setFader("ocCore", "ocCoreV", " MHz", val("oc_core", X.clocks.core), 0, 200);
+    setFader("ocMem", "ocMemV", " MHz", val("oc_mem", X.clocks.mem), 0, 600);
+    $("ocNow").textContent = X.clocks.now;
+    $("ocNow").style.color = X.clocks.bad ? "var(--amber)" : "var(--glacier)";
+  }
+  const usb = val("usb", X.usb ?? -1);
+  $("usbBox").hidden = usb < 0;
+  pressSeg("usbSeg", USB.indexOf(usb));
+  $("usbNote").textContent = usb > 0 ? `Charges a phone until the laptop's battery is down to ${usb}%.` : "A phone plugged in charges only while the laptop is on.";
+  const boot = val("boot_sound", X.boot_sound ?? -1);
+  $("bootRow").hidden = boot < 0;
+  setToggle($("bootSound"), boot === 1);
+  for (const k of ["bar", "logo"]) {
+    const l = X[k];
+    $(k + "Box").hidden = !l;
+    if (!l) continue;
+    const mode = val(k + "_mode", l.mode), color = val(k + "_color", l.color);
+    pressSeg(k + "Seg", mode);
+    if (changed(k + "Sw", S.swatches)) $(k + "Sw").innerHTML = S.swatches.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Colour ${c}"></button>`).join("");
+    [...$(k + "Sw").children].forEach(b => b.setAttribute("aria-pressed", String(b.dataset.c === color)));
+    $(k + "Sw").hidden = mode !== 2;
+    $(k + "Fader").hidden = mode !== 1 && mode !== 2;
+    setFader(k + "Br", k + "BrV", "%", val(k + "_br", l.brightness), 5, 100);
+  }
 }
 
 function renderSettings() {

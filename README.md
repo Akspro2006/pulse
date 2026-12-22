@@ -94,6 +94,10 @@ ground on their laptops.
 | Shows the mode actually running (Performance held back on battery) | ✅ | ✅ |
 | Windows power mode follows | ❌ | ✅ |
 | CPU and GPU clocks | ✅ | ✅ |
+| Turbo and Eco modes, Turbo button | ✅ (PredatorSense) | ✅ (not yet tried on a Predator) |
+| GPU mode (MUX switch) | ✅ (some models) | ✅ (not yet tried) |
+| GPU overclocking | ✅ (PredatorSense) | ✅ (NVIDIA; not yet tried) |
+| CPU overclocking | ✅ (some Predators) | ❌ ([why](docs/models.md#not-supported-yet-what-it-would-take)) |
 | **Monitoring** | | |
 | CPU and GPU temperature and load | ✅ | ✅ |
 | History graphs with lowest and highest | ✅ | ✅ |
@@ -105,7 +109,7 @@ ground on their laptops.
 | Speed, direction, brightness | ✅ | ✅ |
 | Basic colours, recent colours, colour mixer | ✅ | ✅ |
 | One-colour keyboards (brightness, Static, Breathing) | ✅ | ✅ |
-| Per-key keyboards | ✅ (PredatorSense) | As 4 zones for now ([roadmap](#roadmap)) |
+| Per-key keyboards, light bar, lid logo | ✅ (PredatorSense) | ✅ (not yet tried on a Predator) |
 | Screen glow, Audio, Thermal, Album art | ❌ | ✅ |
 | Typing, Aurora, Fire, App colours and five more | ❌ | ✅ |
 | Layers: microphone muted, Caps Lock, battery low | ❌ | ✅ |
@@ -116,6 +120,7 @@ ground on their laptops.
 | Sticky Keys shortcut off | ✅ | ✅ |
 | °C or °F | ✅ | ✅ |
 | Shortcut to the audio app | ✅ | ✅ |
+| USB charging while off, start-up sound | ✅ | ✅ (not yet tried) |
 | **The app** | | |
 | Opens with the NitroSense key | ✅ | ✅ (or a key you teach it) |
 | Time to open | 6.5 to 11.7 s | 0.08 s |
@@ -361,7 +366,7 @@ power modes of the laptop it's on, and shows only what that laptop has.
 | Nitro V, Nitro Lite | ANV14, ANV15, ANV16, ANV17, NL16 | one colour (some 4-zone) | Expected |
 | Predator Helios 300 / 500 | PH315-51 to 55, PH317, PH517 | 4-zone RGB | Expected |
 | Predator Helios Neo | PHN14-51, PHN16-71 / 72, PHN18-71 | 4-zone RGB | Expected |
-| Predator Helios 16 / 18 | PH16-71 / 72 / 73, PH18-71 / 72 / 73 | per-key RGB (set as 4 zones) | Expected |
+| Predator Helios 16 / 18 | PH16-71 / 72 / 73, PH18-71 / 72 / 73 | per-key RGB | Expected |
 | Predator Triton | PT314, PT315, PT515, PT516, PT14, PTX17 | 4-zone or per-key | Expected |
 | Acer ALG | AL15G-53 | decided at start | Expected |
 
@@ -370,7 +375,7 @@ power modes of the laptop it's on, and shows only what that laptop has.
 | Keyboard | What Pulse does |
 |---|---|
 | **4-zone RGB** | Every effect, zone colours, Screen glow, Audio, Thermal, Album art |
-| **Per-key RGB** | The same, with the keys set in 4 zones (left to right). Individual keys: [roadmap](#roadmap) |
+| **Per-key RGB** | The same, smoothly across the keys, and each key can have its own colour |
 | **One colour** (white, red or blue) | Static and Breathing with brightness; the drawn keyboard lights in that one colour; colour and zone controls are hidden |
 | **No light Pulse can control** | The Lighting tab says so; the Fn backlight keys still work |
 
@@ -379,7 +384,7 @@ how detection works, and **a feature-by-feature table of what's supported and wh
 each family** are in **[docs/models.md](docs/models.md)**.
 
 Running Pulse on another model? Please [open an issue](https://github.com/Akspro2006/pulse/issues)
-with the `machine:` line from `%APPDATA%\Pulse\pulse.log` and what works.
+with the `machine:` and `features:` lines from `%APPDATA%\Pulse\pulse.log` and what works.
 
 ---
 
@@ -483,7 +488,8 @@ how they were. Uninstall Pulse (or switch "Replace NitroSense" off) and they're 
 settings to the same firmware, and whichever wrote last wins.
 
 **Is it safe for the hardware?** Pulse uses the same firmware calls as Acer's own apps; it
-doesn't write to the embedded controller directly. The safety guard runs the fans at full if
+doesn't write to the embedded controller directly. The NVIDIA overclock is off until you switch it on, goes
+through NVIDIA's own driver and leaves voltages and limits alone. The safety guard runs the fans at full if
 the CPU or GPU reaches 90° in Custom or Curve mode, and the firmware's own thermal protection
 always stays in charge.
 
@@ -514,14 +520,9 @@ administrators, and so do Windows' graphics events used for fps.
 Planned or wanted, roughly in order. Details of each, with what's known about the firmware: [docs/models.md](docs/models.md#not-supported-yet-what-it-would-take).
 
 - [ ] Reports from more models (see [Supported laptops](#supported-laptops))
-- [ ] Predator **Turbo** and **Eco** power modes, and the Turbo button on older Helios 300s
-- [ ] Predator **light bar and lid logo** lighting
-- [ ] **Per-key RGB** on Helios 16 / 18 and Triton 17 X (each key on its own, not just 4 zones)
+- [ ] First reports of what was written without the laptop at hand: **Turbo, Eco and the Turbo button**, **light bar and lid logo**, **per-key RGB**, **GPU mode**, **NVIDIA overclock**, **USB charging while off** and the **start-up sound**, and the brightness keys on other models
 - [ ] **Linux** version: first reports from real laptops (it has every feature, see [Linux](#linux))
-- [ ] CPU / GPU overclocking profiles on Predators
-- [ ] GPU mode (MUX switch)
-- [ ] USB charging when off, boot sound
-- [ ] The keyboard's own brightness keys on more models (tested on the AN515-58)
+- [ ] CPU overclocking on Predators, if someone records what PredatorSense sends
 - [ ] Code-signed releases, so there's no "Unknown publisher" (SignPath turned down the first application; Pulse will apply again once it's better known. See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md))
 
 ---

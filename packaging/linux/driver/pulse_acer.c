@@ -16,15 +16,26 @@
 #include <linux/miscdevice.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/string.h>
 #include <linux/uaccess.h>
+#include <linux/version.h>
 #include <linux/wmi.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
+#include <linux/unaligned.h>
+#else
+#include <asm/unaligned.h>
+#endif
 
 #define ACER_GAMING_GUID "7A4DDFE7-5B5D-40B4-8595-4408E0CC7F56"
+/* device functions (APGeAction): method 1 sets, 2 gets */
+#define ACER_APGE_GUID "61EF69EA-865C-4BC3-A502-A0DEBA0CB531"
+/* added to the method number for a call to the device functions */
+#define PULSE_APGE 0x100
 
 /* the same layout as Call in src/hw/linux.rs */
 struct pulse_call {
 	__u32 method;
-	__u32 in_len;	/* 4, 8 or 16 */
+	__u32 in_len;	/* 4 to 16 */
 	__u8 in[16];
 	__u32 out_len;	/* set by the driver */
 	__u8 out[64];	/* set by the driver */
@@ -34,9 +45,39 @@ struct pulse_call {
 
 static DEFINE_MUTEX(pulse_lock);
 
+/* turns the rear light bar of the PH16-71 on */
+static const __u8 pulse_bar_on[12] = { 0x10, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0x15, 0, 0 };
+
+/* settings: one byte of number, one of value, the rest zero */
+static bool pulse_setting_allowed(u64 v)
+{
+	u64 value = v >> 8;
+
+	switch (v & 0xFF) {
+	case 0x0B:	/* power mode */
+		return value <= 0xFF;
+	case 0x02:	/* GPU mode, from the next start */
+		return value >= 1 && value <= 3;
+	case 0x06:	/* start-up sound */
+		return value <= 1;
+	case 0x05:	/* the overclock that is part of Turbo on 2020 Predators */
+	case 0x07:
+		return value == 0 || value == 2;
+	default:
+		return false;
+	}
+}
+
 static bool pulse_allowed(const struct pulse_call *c)
 {
+	u64 v = get_unaligned_le64(c->in);
+
 	switch (c->method) {
+	case 2:		/* the Turbo button's light, and the PH16-71's light bar */
+		if (c->in_len == 8)
+			return v == 0x1 || v == 0x10001;
+		return c->in_len == sizeof(pulse_bar_on) && !memcmp(c->in, pulse_bar_on, sizeof(pulse_bar_on));
+	case 4:		/* read the Turbo button's light */
 	case 5:		/* read sensors and what the laptop has */
 	case 7:		/* read a keyboard zone's colour */
 	case 15:	/* read the fan mode */
@@ -50,8 +91,16 @@ static bool pulse_allowed(const struct pulse_call *c)
 		return c->in_len == 8;
 	case 20:	/* set the keyboard effect */
 		return c->in_len == 16;
-	case 22:	/* set a setting: the power mode (0x0B) only */
-		return c->in_len == 8 && c->in[0] == 0x0B;
+	case 12:	/* set the lid logo's colour */
+		return c->in_len == 6 && c->in[0] == 1;
+	case 13:	/* read the lid logo's colour */
+		return c->in_len == 8 && v == 1;
+	case 22:	/* set a setting */
+		return c->in_len == 8 && pulse_setting_allowed(v);
+	case PULSE_APGE | 1:	/* USB charging while off: never, or until 10, 20, 30 % */
+		return c->in_len == 8 && (v == 0x0A1F04 || v == 0x0A0F04 || v == 0x140F04 || v == 0x1E0F04);
+	case PULSE_APGE | 2:	/* read USB charging, and the keyboard light's timeout */
+		return c->in_len == 4 && (get_unaligned_le32(c->in) == 0x4 || get_unaligned_le32(c->in) == 0x88401);
 	default:
 		return false;
 	}
@@ -69,13 +118,14 @@ static long pulse_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		return -ENOTTY;
 	if (copy_from_user(&call, (void __user *)arg, sizeof(call)))
 		return -EFAULT;
-	if (!pulse_allowed(&call))
+	if (call.in_len > sizeof(call.in) || !pulse_allowed(&call))
 		return -EPERM;
 
 	input.length = call.in_len;
 	input.pointer = call.in;
 	mutex_lock(&pulse_lock);
-	status = wmi_evaluate_method(ACER_GAMING_GUID, 0, call.method, &input, &output);
+	status = wmi_evaluate_method(call.method & PULSE_APGE ? ACER_APGE_GUID : ACER_GAMING_GUID, 0,
+				     call.method & ~PULSE_APGE, &input, &output);
 	mutex_unlock(&pulse_lock);
 	if (ACPI_FAILURE(status))
 		return -EIO;
@@ -127,5 +177,5 @@ module_exit(pulse_exit);
 MODULE_DESCRIPTION("Acer gaming laptop firmware calls for Pulse");
 MODULE_AUTHOR("Pulse contributors");
 MODULE_LICENSE("GPL");
-MODULE_VERSION("1.0");
+MODULE_VERSION("1.1");
 MODULE_ALIAS("wmi:" ACER_GAMING_GUID);

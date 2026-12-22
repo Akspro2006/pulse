@@ -14,3 +14,12 @@ KERNEL=="acer-gkbbl-*", GROUP="pulse-acer", MODE="0660"
 
 # Pulse's own driver (packaging/linux/driver)
 KERNEL=="pulse-acer", SUBSYSTEM=="misc", GROUP="pulse-acer", MODE="0660"
+
+# USB lighting of the Predator Helios 16 / 18 and Triton 17 X (src/lights.rs).
+# The per-key keyboards: only their fourth interface, which carries the lighting and no
+# typed keys. Other interfaces stay with root.
+SUBSYSTEM=="hidraw", ATTRS{bInterfaceNumber}=="03", ENV{PULSE_LIGHTS}="1"
+SUBSYSTEM=="hidraw", ENV{PULSE_LIGHTS}=="1", KERNELS=="0003:04F2:0117.*|0003:04F2:0119.*|0003:04F2:011A.*", GROUP="pulse-acer", MODE="0660"
+SUBSYSTEM=="hidraw", ENV{PULSE_LIGHTS}=="1", KERNELS=="0003:05AF:[678]6[67][ABCDE].*|0003:05AF:[68]68[ABCDE].*", GROUP="pulse-acer", MODE="0660"
+# the light bars and the lid logo (devices with lamps only)
+SUBSYSTEM=="hidraw", KERNELS=="0003:0D62:A20A.*|0003:0D62:A00A.*", GROUP="pulse-acer", MODE="0660"

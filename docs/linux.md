@@ -12,6 +12,7 @@
 - [What each part needs](#what-each-part-needs)
 - [Pulse's driver](#pulses-driver)
 - [The key helper](#the-key-helper)
+- [The graphics clock service](#the-graphics-clock-service)
 - [Wayland](#wayland)
 - [What gets installed](#what-gets-installed)
 - [First start: the help sheet](#first-start-the-help-sheet)
@@ -97,7 +98,11 @@ Everything the Windows version does. Where Linux works differently:
 | Notification flash | Any notification an app sends to the desktop |
 | Sticky Keys shortcut | GNOME, KDE, Cinnamon, MATE; hidden elsewhere |
 | Match the desktop's power mode | GNOME's and KDE's slider (power-profiles-daemon or tuned) |
-| Fn + keyboard light follows in the app | On models systemd's hardware database knows the keys of (AN515-58, AN16-42, PH315-52) |
+| Fn + keyboard light follows in the app | The installer names these keys for every Nitro and Predator (systemd knows only three models). Others can be taught |
+| Turbo and Eco | Through the kernel's `performance` and `low-power` profiles. The kernel handles the Turbo button itself; Pulse follows |
+| GPU mode, USB charging while off, start-up sound | The same firmware calls, through Pulse's driver |
+| Per-key keyboards, light bars, lid logo | The same; the installer opens only their lighting devices to Pulse, never the one with typed keys |
+| NVIDIA overclock | Through NVIDIA's own driver, by [a small service](#the-graphics-clock-service) |
 | Audio button | Opens the desktop's sound settings |
 | Phone remote | The same. Allow TCP port 47821 from your home network if you use a firewall, e.g. `sudo ufw allow from 192.168.0.0/16 to any port 47821 proto tcp` |
 | Phone: lock, sleep, shut down, screen off | The same; screen off works on X11, GNOME, KDE, Hyprland and Sway |
@@ -125,9 +130,10 @@ On others, and on image-based systems (Silverblue, Bazzite), install them your s
 ## Pulse's driver
 
 The kernel's own `acer-wmi` driver covers only some models and has no keyboard colours. So Pulse
-brings a small kernel driver, [`pulse_acer`](../packaging/linux/driver/pulse_acer.c) (about 150
+brings a small kernel driver, [`pulse_acer`](../packaging/linux/driver/pulse_acer.c) (about 200
 lines). It adds one device, `/dev/pulse-acer`, that passes a fixed list of calls to the laptop's
-firmware: read the sensors, read and set the fans, the power mode and the keyboard lighting.
+firmware: read the sensors, read and set the fans, the power mode, the lighting, the GPU mode, the
+start-up sound and USB charging while off, each only with the values it knows.
 Anything else is refused by the driver itself. It works next to `acer-wmi` and changes nothing
 about it. Only the `pulse-acer` group can open the device.
 
@@ -166,6 +172,15 @@ and would learn the same five things and no more.
 
 ---
 
+## The graphics clock service
+
+NVIDIA's driver takes clock offsets from root only. When you switch the overclock on, Pulse writes
+two numbers to `/var/lib/pulse-acer/gpu-clock`; the system service `pulse-acer-gpu` reads them, holds
+them inside Pulse's limits (+200 / +600 MHz) and the driver's own, sets them and ends. It has no network, no access to
+your files, and does nothing else. It doesn't run at all while the overclock is off.
+
+---
+
 ## Wayland
 
 - **Pulse's own windows** go through XWayland, because Wayland lets no program place its window,
@@ -187,8 +202,10 @@ and would learn the same five things and no more.
 | `/usr/local/bin/pulse` | Pulse. It runs as you, never as root |
 | `/usr/local/share/applications/pulse-acer.desktop`, icons | "Pulse" in the app menu |
 | the `pulse-acer` group | Created, and your account added to it |
-| `/etc/udev/rules.d/60-pulse-acer.rules`, `/usr/local/lib/pulse-acer/pulse-acer-perms` | Give the group access to Pulse's driver, the power mode and the kernel's fan files, and nothing else |
-| `/usr/src/pulse-acer-1.0`, `/etc/modules-load.d/pulse-acer.conf` | Pulse's driver, through DKMS |
+| `/etc/udev/rules.d/60-pulse-acer.rules`, `/usr/local/lib/pulse-acer/pulse-acer-perms` | Give the group access to Pulse's driver, the power mode, the kernel's fan files and the USB lights of Predators, and nothing else |
+| `/etc/udev/hwdb.d/61-pulse-acer.hwdb` | Names the keyboard light keys |
+| `pulse-acer-gpu.service`, `.path` | The graphics clock service |
+| `/usr/src/pulse-acer-1.1`, `/etc/modules-load.d/pulse-acer.conf` | Pulse's driver, through DKMS |
 | `pulse-acer-keys.service`, `/etc/modules-load.d/pulse-acer-keys.conf` | The key helper |
 | `pulse-acer-update.service`, `.timer`, `.path`, `/usr/local/lib/pulse-acer/pulse-acer-update` | Auto-update |
 | `/var/lib/pulse-acer` | The auto-update switch |
@@ -266,6 +283,7 @@ On GitHub's Ubuntu machines, for every change
 |---|---|
 | The install command, a damaged download, the updater, the uninstall | Run for real |
 | The driver builds and installs | Through DKMS on two kernels. The machine has no Acer firmware, so its calls are not run |
+| The graphics clock service | Asked for clocks and for nonsense; the machine has no NVIDIA GPU |
 | Shortcuts, Typing zones, what the key helper says and to whom | A virtual keyboard; the service as installed |
 | Screen glow, app in front, overlay position and click-through, fps, closing a window | A real X server and window manager |
 | Audio, volume, now playing and cover colours, notifications | A sound server, a stand-in player and notification |
@@ -319,11 +337,11 @@ release tag that contains each change).
 
 | Profile name | Firmware mode | Pulse shows |
 |---|---|---|
-| `low-power` | Eco (6) | Quiet |
+| `low-power` | Eco (6) | Eco |
 | `quiet` | Quiet (0) | Quiet |
 | `balanced` | Balanced (1) | Balanced |
 | `balanced-performance` | Performance (4), what NitroSense calls Performance | **Performance** (what Pulse sets) |
-| `performance` | Turbo (5) | Performance |
+| `performance` | Turbo (5) | Turbo |
 
 **Fan control.** `pwmN` is 0..255 (the driver scales it to the firmware's 0..100 %). `pwmN_enable`:
 `0` = full speed (the firmware's Turbo / Max fan mode), `1` = manual (the `pwmN` value),
@@ -341,7 +359,7 @@ Please open an issue at [github.com/Akspro2006/pulse/issues](https://github.com/
 
 - your model (`cat /sys/class/dmi/id/product_name`), distribution, desktop and kernel (`uname -r`);
 - the output of `pulse --check`;
-- the `linux:`, `machine:` and `self-check:` lines from `~/.config/pulse-acer/pulse.log`;
+- the `linux:`, `machine:`, `features:` and `self-check:` lines from `~/.config/pulse-acer/pulse.log`;
 - what works and what doesn't.
 
 Check them for anything personal before posting; `pulse --check` lists your open apps.
