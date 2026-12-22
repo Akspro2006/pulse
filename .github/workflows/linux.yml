@@ -229,6 +229,26 @@ jobs:
           test ! -e /var/lib/pulse-acer/check-now
           sudo journalctl -u pulse-acer-update --no-pager | tail -5 | tee log.txt
           grep -q "switched off" log.txt
+      # the installed updater itself, pointed at a stand-in for the releases page
+      - name: Updater installs a newer release
+        run: |
+          python3 .github/linux/fake_releases.py download & sleep 1
+          sed -e 's|^REPO=.*|REPO=http://127.0.0.1:8099|' -e 's|=https|=http|' /usr/local/lib/pulse-acer/pulse-acer-update > updater
+          sudo rm /var/lib/pulse-acer/no-auto-update
+          sudo rm /usr/local/bin/pulse
+          before=$(systemctl show -p MainPID --value pulse-acer-keys.service)
+          sudo sh updater
+          test -x /usr/local/bin/pulse
+          grep -Fx "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" /usr/local/lib/pulse-acer/version
+          systemctl is-active pulse-acer-keys.service pulse-acer-update.timer
+          test "$before" != "$(systemctl show -p MainPID --value pulse-acer-keys.service)"
+          # a damaged one changes nothing
+          kill %1; sleep 1; python3 .github/linux/fake_releases.py bad & sleep 1
+          sudo touch -d 2000-01-01 /usr/local/bin/pulse
+          if sudo sh updater; then exit 1; fi
+          test "$(date -r /usr/local/bin/pulse +%Y)" = 2000
+          kill %2
+
       - name: Sway
         if: always()
         run: sh .github/linux/check_wayland.sh sway
