@@ -222,6 +222,7 @@ jobs:
         if: always()
         run: sh .github/linux/check_wayland.sh gnome
       - name: Uninstall
+        if: always()
         run: |
           sudo /usr/local/lib/pulse-acer/uninstall.sh
           test ! -e /usr/local/bin/pulse && test ! -e /usr/local/lib/pulse-acer && test ! -e /var/lib/pulse-acer

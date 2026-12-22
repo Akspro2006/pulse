@@ -1,5 +1,5 @@
 """Stands in for a music player (MPRIS) and a notification service on the session bus, and
-sends one notification, so `pulse --check` has something to see. For GitHub Actions only."""
+sends a notification every two seconds, so `pulse --check` has something to see. For GitHub Actions only."""
 import sys
 from gi.repository import Gio, GLib
 
@@ -40,7 +40,7 @@ def notify():
         Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION)
     args = GLib.Variant("(susssasa{sv}i)", ("test", 0, "", "Hello", "There", [], {}, 1000))
     other.call("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", args, None, 0, 1000, None, None)
-    return False
+    return True
 
 
 GLib.timeout_add(2000, notify)

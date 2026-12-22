@@ -34,6 +34,9 @@ gnome)
 		gsettings set org.gnome.shell enabled-extensions \"['pulse-acer@akspro2006.github.io']\"
 		gnome-shell --headless --wayland-display=wayland-9 --virtual-monitor 1280x720 &
 		sleep 10
+		# it starts in the overview, where no app is in front
+		gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell --method org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive '<false>'
+		sleep 1
 		WAYLAND_DISPLAY=wayland-9 '$IN'" >desktop-gnome.log 2>&1 &
 	;;
 esac
