@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="166" height="52" viewBox="0 0 166 52" role="img" aria-label="Phone app">
+<rect x="1" y="1" width="164" height="50" rx="25" fill="#121b2e" stroke="#3a4d78" stroke-width="2"/>
+<g transform="translate(24,15)" fill="#e4ebf8"><path d="M5 0h11a2.500 2.500 0 0 1 2.500 2.500v17A2.500 2.500 0 0 1 16 22H5a2.500 2.500 0 0 1-2.500-2.500v-17A2.500 2.500 0 0 1 5 0zm0 3.500v13.500h11V3.500zM9 18.600v1.400h3v-1.400z" fill-rule="evenodd"/></g>
+<text x="58" y="32.500" font-family="Bahnschrift, 'DIN Alternate', 'Segoe UI', system-ui, sans-serif" font-size="18" font-weight="600" fill="#e4ebf8" textLength="82" lengthAdjust="spacingAndGlyphs">Phone app</text>
+</svg>

@@ -206,6 +206,9 @@ Acer's service sends the switch-on at start. With that service switched off, not
 the key goes silent. That's why Pulse sends it at start and again after sleep. The Linux driver
 does the same.
 
+The key never says that it was let go. While it is held the event comes again and again, after about half a
+second on the AN515-58, as a letter key repeats. Pulse tells a tap from a hold by that (`src/hold.rs`).
+
 ## Acer's own software
 
 | Piece | Role |

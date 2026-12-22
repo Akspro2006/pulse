@@ -3,6 +3,8 @@
 Control the laptop from your phone, on the same Wi-Fi: everything the window does, plus a few
 things only a phone is good for.
 
+![The phone page: cooling, lighting and history](pulse-phone.png)
+
 ## Set it up
 
 1. In Pulse, click the **phone button** in the title bar (top right) and switch on **Phone remote**.
@@ -39,13 +41,15 @@ waits a minute and can be cancelled).
 **Display** turns the phone into a second screen: big live temperatures, loads, fans, power
 mode, fps and a graph, landscape, screen kept on.
 
+<img src="pulse-phone-display.png" width="640" alt="The Display view">
+
 **Alerts**: too hot, battery at 15 %, game session report, cooling warning, weekly summary. A banner
 and vibration while Pulse is open on the phone; in the Android app also as phone notifications.
 Each kind can be switched off on the phone.
 
 ## The Android app
 
-A small app (about 40 KB) around the phone page the laptop serves, adding:
+A small app (about 100 KB) around the phone page the laptop serves, adding:
 
 - a built-in QR scanner (or the camera app as a fallback), and remembering the laptop
 - real phone notifications for alerts

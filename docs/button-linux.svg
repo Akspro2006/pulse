@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="208" height="52" viewBox="0 0 208 52" role="img" aria-label="Install on Linux">
+<rect x="1" y="1" width="206" height="50" rx="25" fill="#121b2e" stroke="#3a4d78" stroke-width="2"/>
+<g transform="translate(24,15)" fill="#e4ebf8"><path d="M2 2h18a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm2.200 4.200L8 10l-3.800 3.800 1.600 1.600L11.200 10 5.800 4.600zM11 13.600v2.200h7v-2.200z" fill-rule="evenodd"/></g>
+<text x="58" y="32.500" font-family="Bahnschrift, 'DIN Alternate', 'Segoe UI', system-ui, sans-serif" font-size="18" font-weight="600" fill="#e4ebf8" textLength="124" lengthAdjust="spacingAndGlyphs">Install on Linux</text>
+</svg>

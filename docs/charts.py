@@ -1,8 +1,9 @@
 """Draws the performance graphs in docs/ from measured numbers.
 
 Run from the repository root:  python docs/charts.py
-Writes docs/performance.svg and docs/open-time.svg. Both follow GitHub's light or dark
-theme (prefers-color-scheme). Every bar carries its value, so colour is never the only cue.
+Writes docs/performance.svg and docs/open-time.svg, which follow the light or dark theme
+(prefers-color-scheme), and docs/compare.svg, the README's panel in the colours of Pulse's own
+window. Every bar carries its value, so colour is never the only cue.
 """
 
 # one colour per app, the same in every graph
@@ -97,6 +98,42 @@ open_time = chart(
     ],
 )
 
+def compare(panels, note, width=1160, height=330):
+    """The README's panel: one small graph per measure, NitroSense above Pulse."""
+    # panels: [(title, unit note, NitroSense, its text, Pulse, its text)]
+    colw, out = (width - 72 + 44) / len(panels), []
+    for i, (title, sub, a, atxt, b, btxt) in enumerate(panels):
+        x, w = 36 + i * colw, colw - 44
+        out.append(f'<text class="h" x="{x:.0f}" y="58">{title}</text><text class="n" x="{x:.0f}" y="84">{sub}</text>')
+        for y, name, v, txt, cls in ((130, "NitroSense", a, atxt, "a"), (206, "Pulse", b, btxt, "b")):
+            bw = max(4.0, w * v / a)
+            r = min(5, bw / 2)
+            out.append(f'<text class="n" x="{x:.0f}" y="{y}">{name}</text><text class="v {cls}v" x="{x + w:.0f}" y="{y}" text-anchor="end">{txt}</text>'
+                       f'<rect class="track" x="{x:.0f}" y="{y + 12}" width="{w:.0f}" height="14" rx="5"/>'
+                       f'<path class="{cls}" d="M{x:.0f} {y + 12} h{bw - r:.1f} a{r} {r} 0 0 1 {r} {r} v{14 - 2 * r} a{r} {r} 0 0 1 -{r} {r} h-{bw - r:.1f} z"/>')
+    out.append(f'<text class="n" x="36" y="{height - 28}">{note}</text>')
+    alt = "; ".join(f"{t}: NitroSense {x}, Pulse {y}" for t, _, _, x, _, y in panels)
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" font-family="Bahnschrift, 'DIN Alternate', 'Segoe UI', system-ui, sans-serif" role="img" aria-label="{alt}">
+<style>
+.h{{font-size:23px;font-weight:600;fill:#e4ebf8}} .n{{font-size:16.5px;fill:#98a5c2}} .v{{font-size:22px;font-weight:600}} .av{{fill:#c3cde2}} .bv{{fill:#3fd0ff}}
+.track{{fill:#18243c}} .a{{fill:#7483a6}} .b{{fill:#3fd0ff}}
+</style>
+<rect x="1" y="1" width="{width - 2}" height="{height - 2}" rx="16" fill="#0c1322" stroke="#2a3a5c" stroke-width="2"/>
+{chr(10).join(out)}
+</svg>
+'''
+
+
+side_by_side = compare(
+    [
+        ("Time to open", "until the window is on screen, second time on", 6.44, "6.4 s", 0.075, "0.08 s"),
+        ("Memory, window open", "working set", 171, "171 MB", 30, "30 MB"),
+        ("Processor, window open", "10-second average", 6.96, "7.0 %", 1.21, "1.2 %"),
+    ],
+    "NitroSense 3.1 and Pulse 1.12.4 on the same Nitro 5 AN515-58, Pulse with Screen glow running.",
+)
+
 if __name__ == "__main__":
     open("docs/performance.svg", "w", encoding="utf-8").write(performance)
     open("docs/open-time.svg", "w", encoding="utf-8").write(open_time)
+    open("docs/compare.svg", "w", encoding="utf-8").write(side_by_side)

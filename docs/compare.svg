@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="330" viewBox="0 0 1160 330" font-family="Bahnschrift, 'DIN Alternate', 'Segoe UI', system-ui, sans-serif" role="img" aria-label="Time to open: NitroSense 6.4 s, Pulse 0.08 s; Memory, window open: NitroSense 171 MB, Pulse 30 MB; Processor, window open: NitroSense 7.0 %, Pulse 1.2 %">
+<style>
+.h{font-size:23px;font-weight:600;fill:#e4ebf8} .n{font-size:16.5px;fill:#98a5c2} .v{font-size:22px;font-weight:600} .av{fill:#c3cde2} .bv{fill:#3fd0ff}
+.track{fill:#18243c} .a{fill:#7483a6} .b{fill:#3fd0ff}
+</style>
+<rect x="1" y="1" width="1158" height="328" rx="16" fill="#0c1322" stroke="#2a3a5c" stroke-width="2"/>
+<text class="h" x="36" y="58">Time to open</text><text class="n" x="36" y="84">until the window is on screen, second time on</text>
+<text class="n" x="36" y="130">NitroSense</text><text class="v av" x="369" y="130" text-anchor="end">6.4 s</text><rect class="track" x="36" y="142" width="333" height="14" rx="5"/><path class="a" d="M36 142 h328.3 a5 5 0 0 1 5 5 v4 a5 5 0 0 1 -5 5 h-328.3 z"/>
+<text class="n" x="36" y="206">Pulse</text><text class="v bv" x="369" y="206" text-anchor="end">0.08 s</text><rect class="track" x="36" y="218" width="333" height="14" rx="5"/><path class="b" d="M36 218 h2.0 a2.0 2.0 0 0 1 2.0 2.0 v10.0 a2.0 2.0 0 0 1 -2.0 2.0 h-2.0 z"/>
+<text class="h" x="413" y="58">Memory, window open</text><text class="n" x="413" y="84">working set</text>
+<text class="n" x="413" y="130">NitroSense</text><text class="v av" x="747" y="130" text-anchor="end">171 MB</text><rect class="track" x="413" y="142" width="333" height="14" rx="5"/><path class="a" d="M413 142 h328.3 a5 5 0 0 1 5 5 v4 a5 5 0 0 1 -5 5 h-328.3 z"/>
+<text class="n" x="413" y="206">Pulse</text><text class="v bv" x="747" y="206" text-anchor="end">30 MB</text><rect class="track" x="413" y="218" width="333" height="14" rx="5"/><path class="b" d="M413 218 h53.5 a5 5 0 0 1 5 5 v4 a5 5 0 0 1 -5 5 h-53.5 z"/>
+<text class="h" x="791" y="58">Processor, window open</text><text class="n" x="791" y="84">10-second average</text>
+<text class="n" x="791" y="130">NitroSense</text><text class="v av" x="1124" y="130" text-anchor="end">7.0 %</text><rect class="track" x="791" y="142" width="333" height="14" rx="5"/><path class="a" d="M791 142 h328.3 a5 5 0 0 1 5 5 v4 a5 5 0 0 1 -5 5 h-328.3 z"/>
+<text class="n" x="791" y="206">Pulse</text><text class="v bv" x="1124" y="206" text-anchor="end">1.2 %</text><rect class="track" x="791" y="218" width="333" height="14" rx="5"/><path class="b" d="M791 218 h53.0 a5 5 0 0 1 5 5 v4 a5 5 0 0 1 -5 5 h-53.0 z"/>
+<text class="n" x="36" y="302">NitroSense 3.1 and Pulse 1.12.4 on the same Nitro 5 AN515-58, Pulse with Screen glow running.</text>
+</svg>

@@ -78,7 +78,7 @@ Columns:
 |---|---|---|---|---|---|---|---|---|---|---|
 | **Sensors**: CPU / GPU temperature, fan rpm | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Untested ⁹ |
 | **Fan modes**: Auto, Max, Custom | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Untested ⁹ |
-| Fan curves, safety guard | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Untested ⁹ |
+| Fan curves, the curve that learns, safety guard | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Untested ⁹ |
 | Each of 3+ fans on its own | n/a | n/a | n/a | n/a | n/a | n/a | Partial ¹ | n/a | n/a | n/a |
 | **Power modes**: Quiet, Balanced, Performance | Partial ² | **Tested** | Expected | Expected | Partial ² | Expected | Expected | Expected | Expected | Untested ¹⁰ |
 | Turbo and Eco modes | n/a | Expected ¹⁴ | Expected ¹⁴ | Expected ¹⁴ | Partial ³ | Expected | Expected | Expected | n/a | Untested ¹¹ |
@@ -86,7 +86,7 @@ Columns:
 | **4-zone keyboard**: static colours, firmware effects | n/a | **Tested** | Expected | Partial ⁴ | Expected | Expected | Expected ⁵ | Expected | Expected | Untested ⁹ |
 | Per-key keyboard colours | n/a | n/a | n/a | n/a | n/a | n/a | Expected ⁵ | Expected ⁵ | n/a | Untested ⁹ |
 | One-colour keyboard: brightness, effects | Expected | Expected ⁴ | n/a | Expected | n/a | n/a | n/a | n/a | n/a | Untested ⁹ |
-| Screen glow, Audio, Thermal, Album art lighting | n/a | **Tested** | Expected | Partial ⁴ | Expected | Expected | Expected ⁵ | Expected | Expected | Untested ⁹ ¹² |
+| Effects drawn by Pulse, your own effects, Mix | n/a | **Tested** | Expected | Partial ⁴ | Expected | Expected | Expected ⁵ | Expected | Expected | Untested ⁹ ¹² |
 | Light bar, lid logo | n/a | n/a | n/a | n/a | Partial ⁶ | Partial ⁶ | Expected ⁶ | Partial ⁶ | n/a | Untested ⁹ |
 | NitroSense / PredatorSense key opens Pulse | Expected | **Tested** ⁷ | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Untested ¹³ |
 | Switch off Acer's app, restore on uninstall | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | n/a |
@@ -104,7 +104,7 @@ Columns:
 5. Through the keyboard's own USB protocol ([firmware.md](firmware.md#per-key-keyboards)). Pulse draws every effect itself there, key by key. If the keyboard isn't one of the known USB ids, Pulse falls back to the firmware's 4 zones.
 6. The PH16-71's light bar, lid logos that the firmware answers for, and the USB lamps of newer Predators ([firmware.md](firmware.md#light-bars-and-lid-logo)). Other light bars: not yet.
 7. The key works through a firmware event that Pulse switches on (as Acer's service did). Tested on the AN515-58.
-8. Everything that doesn't depend on the model: game profiles, in-game overlay, frame rate (DirectX, Vulkan, OpenGL), game boost, session reports, weekly summary, cooling health, temperature alerts, notification flash, phone remote and Android app, Windows / Menu key lock, sticky keys, Windows power mode sync.
+8. Everything that doesn't depend on the model: the quick wheel, battery wear and drain, charging sounds, the lock key pop-up, game profiles, in-game overlay, frame rate (DirectX, Vulkan, OpenGL), game boost, session reports, weekly summary, cooling health, temperature alerts, notification flash, phone remote and Android app, Windows / Menu key lock, sticky keys, Windows power mode sync.
 9. **Linux column**: Pulse on Linux, any family. The same firmware calls as on Windows, through Pulse's own kernel driver; **nobody has run it on a laptop yet**. See [linux.md](linux.md).
 10. Through the kernel's platform profile (Linux 6.8+ on the first Predators, 6.14+ on the AN515-58, or any model with the `acer_wmi.predator_v4=1` option), else through Pulse's driver.
 11. The kernel maps Turbo and Eco to its `performance` and `low-power` profiles and handles the Turbo button itself. Pulse's Performance is NitroSense's (`balanced-performance`).

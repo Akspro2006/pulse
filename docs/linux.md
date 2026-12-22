@@ -88,11 +88,13 @@ Everything the Windows version does. Where Linux works differently:
 | Power modes | Through the kernel's platform profile, so the desktop's power slider and Pulse agree; through Pulse's driver where the kernel has none |
 | Keyboard lighting, all effects | The same firmware calls, through Pulse's driver |
 | Screen glow | X11: reads the screen directly. Wayland: the desktop asks once whether Pulse may see the screen |
-| Audio, Album art, Typing, App colours and the rest | The same |
+| Audio, Album art, Typing, App colours, your own effects, Mix and the rest | The same |
+| Learning fan curve, night lighting, battery page | The same; the battery's list goes by the processor only |
+| Charging sounds | The same; the desktop's own plug sounds are switched off for your account while they're on |
 | The NitroSense / PredatorSense key opens Pulse | The kernel takes this key and switches the power mode with it. Pulse notices, puts the mode back and opens. Turn "key opens Pulse" off in Settings to keep the kernel's behaviour. It needs a kernel that switches modes with the key on your model ([list](#what-the-kernel-offers-by-itself)) |
 | Game profiles, game boost, session reports, app names and icons | The same. Windows games (Proton, Wine) go by their own `.exe` |
 | fps and 1 % low | Games on X11 or XWayland, which covers nearly all, Proton included. Not games that draw straight to Wayland, nor OpenGL with NVIDIA's driver on an X11 session |
-| In-game overlay, quick panel | The same; on Wayland they need XWayland, which every big desktop has |
+| In-game overlay, quick panel, quick wheel, lock key pop-up | The same; on Wayland they need XWayland, which every big desktop has |
 | Ctrl+Alt+P / E / K / W / O | The same, but the app in front gets the key press too |
 | Super and menu key lock, backlight off when idle | The same, through [the key helper](#the-key-helper) |
 | Notification flash | Any notification an app sends to the desktop |

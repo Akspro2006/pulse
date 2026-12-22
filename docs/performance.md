@@ -8,6 +8,10 @@ and stay small when its window is open.
 Measured on the same laptop, a Nitro 5 AN515-58 (i5-12500H, 16 GB, Windows 11), on 22 December
 2026, with NitroSense 3.1 and Pulse 1.12.4. Pulse ran with everything on, Screen glow included.
 
+![Time to open, memory and processor use of both](compare.svg)
+
+In more detail, with Pulse 1.6 beside them:
+
 ![Memory and CPU: NitroSense, Pulse 1.6 and Pulse 1.12.4](performance.svg)
 
 ![Time to open: NitroSense and Pulse](open-time.svg)
@@ -36,7 +40,10 @@ the same signal the NitroSense key sends. CPU is a share of the whole processor 
   18 of its 29 MB are Screen glow's, nearly all of it the graphics driver's; NitroSense has no
   such effect. With one of the keyboard's own effects, Screen glow's share isn't there.
 - NitroSense's open time includes starting its app each time; Pulse is already running in the tray.
-  That is the point: pressing the key shows Pulse at once.
+  That is the point: when it's asked for its window, it only has to draw it.
+- The key itself adds a wait. Since 1.12.2 it opens the quick wheel when held, so a tap waits about half a
+  second before Pulse opens, to be sure it isn't a hold. Settings > Shortcuts, "The NitroSense key opens: Pulse"
+  takes that wait away.
 - Pulse's window was in front while it was measured, when it moves the most. The script didn't see
   NitroSense's window in front.
 - Earlier versions of Pulse, measured on 10 December: 76 MB working set with the window open in

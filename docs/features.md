@@ -20,7 +20,7 @@ Everything Pulse does, in detail. Which laptops support which hardware feature:
 
 ## The window
 
-![Cooling](pulse-cooling.png)
+<img src="hero.webp" width="100%" alt="Pulse's window, moving">
 
 The top half is a live cut-away of the laptop:
 
@@ -48,6 +48,8 @@ Closing the window leaves Pulse in the tray and frees everything the window used
 | **Custom** | You set the CPU and GPU fan, 0 to 100 % |
 | **Curve** | Each fan follows a curve you draw: five points of temperature against speed, dragged with the mouse (or a finger on the phone). Fans speed up at once and slow down gently |
 
+![A curve that Pulse is learning](pulse-learn.png)
+
 - **Learn the curve** (Curve): choose a temperature from 65° to 85°, and Pulse finds the quietest curve that keeps both chips under it.
   - It watches how warm each chip runs. Steady and cool for a while: the curve comes down a little at that temperature. Too warm: it goes up. That takes a few hours of normal use, and goes on slowly after.
   - Over the target the fans speed up at once, before anything is learned. The curve never falls below a floor that rises with the temperature, and is always 100 % at 90°.
@@ -68,12 +70,16 @@ Closing the window leaves Pulse in the tray and frees everything the window used
 - Battery level, charging, and memory use.
 
 ### Battery
+<img src="pulse-battery.png" width="640" alt="The battery page">
+
 The **Battery** button:
 - **Wear**: how much the battery holds now, in % and Wh, next to what it held when new, and its charge cycles. Some batteries don't report one of these; then Pulse says so.
 - What it uses now, and about how long it will last.
 - **What uses it most**: apps, the system, and the screen with the laptop itself, over the last seven days on battery. It is an estimate: what the laptop draws beyond its quietest moment is shared out by each program's use of the processor and, on Windows, the graphics. **Start over** clears it. The list is kept in `battery.json` beside the settings, on the laptop only.
 
 ### Graphics
+<img src="pulse-graphics.png" width="520" alt="Graphics: GPU mode and NVIDIA overclock">
+
 The **Graphics** button, on laptops that have something there:
 - **GPU mode**: Hybrid (the built-in graphics drive the screen, the NVIDIA chip rests) or NVIDIA only (more frames, shorter battery life). It changes when the laptop restarts, and Pulse says so.
 - **NVIDIA overclock**: up to +200 MHz on the core and +600 MHz on the memory, with Performance and Turbo only or in every mode, always only on the charger. Off by default. It goes through NVIDIA's own driver; voltage, power and temperature limits stay as they are. If the laptop goes down within two minutes of new clocks, Pulse leaves the overclock off at the next start and says so.
@@ -114,6 +120,8 @@ Each effect is drawn in two ways: as four zones on most laptops (described in th
 | **Typing** | Each key press lights its part of the keyboard and spreads to the next zones in new colours, like a chain reaction. Pulse only notes which quarter of the keyboard was pressed, never which key, and keeps nothing | Rainbow or one colour; speed |
 
 #### Effects you make
+<img src="pulse-effect-maker.png" width="520" alt="The effect maker">
+
 **My effects**, in the same list, holds effects of your own; four are there to start from.
 
 - **Make an effect**: one to four colours, a shape (Flow, Breathe, Chase, Rings, Twinkle, Blocks), a direction, the size, the speed, and soft or hard edges. The keyboard in the sheet shows it as you change it, in four zones or key by key like your own keyboard.
@@ -130,6 +138,8 @@ Each effect is drawn in two ways: as four zones on most laptops (described in th
 - Presets and game profiles keep the mix.
 
 #### On per-key keyboards
+<img src="effects.webp" width="100%" alt="Aurora, Fire, Vortex, Lava lamp, Code rain and Load meter, as Pulse draws them for a per-key keyboard">
+
 Pulse works out a colour for every single key, 20 times a second:
 
 - **Screen glow**: each key follows the part of the screen it sits under, top to bottom as well as left to right.
@@ -154,9 +164,11 @@ Six more effects are only offered there, under **Single keys**:
 
 The window's keyboard shows the same colours, key by key. None of this has been seen on a real per-key laptop yet.
 
-![Screen glow](pulse-glow.png)
+![Pulse with a per-key keyboard](pulse-per-key.png)
 
 ### Layers
+<img src="pulse-layers.png" width="460" alt="Lighting layers">
+
 Small signals on top of the lighting (the **Layers** button on the Lighting tab). They show over Static and every effect Pulse draws; the keyboard's own effects run without them.
 - **Microphone muted**: the right of the keyboard glows red while the default microphone is muted (on by default). On per-key keyboards only the eight keys at the top right.
 - **Caps Lock**: the left of the keyboard turns white while Caps Lock is on. On per-key keyboards only the Caps Lock key.
@@ -167,6 +179,8 @@ Small signals on top of the lighting (the **Layers** button on the Lighting tab)
 - **Battery low**: two amber pulses at 20 % and three at 10 % on battery, with any effect (on by default).
 
 ### Night lighting
+<img src="pulse-night.png" width="460" alt="Night lighting">
+
 The **Night** button on the Lighting tab. Between two times you choose (21:00 to 07:00 to begin with), the keyboard, light bar and logo get no brighter than a limit. The lighting stays the same, or becomes a warm glow or one of your presets. By day your usual lighting is back.
 
 If you change the lighting by hand at night, yours stays until the next evening. A game profile's effect counts over it, at the night's brightness; a preset in a game profile brings its own.
@@ -183,6 +197,9 @@ If you change the lighting by hand at night, yours stays until the next evening.
   - Effects for both: Breathing, Heartbeat, Rainbow, Fire, Aurora, Temperature, Load, Battery, Power mode, Music and Beat. The bar also has Scanner, Comet and Ripple, which travel along it. Speed, brightness and, where it makes sense, colour.
   - **Music** and **Beat** follow the sound playing, whatever the keyboard shows: Music has the bass in the middle and the treble at the ends, Beat flashes in your colour. Pulse listens only while one of them is on, and keeps nothing.
   - A bar or logo that sits behind the laptop's firmware (PH16-71) changes twice a second at most, so calm effects look best there.
+
+<img src="pulse-light-bar.png" width="520" alt="Light bar and logo">
+
 - **Predator demo**: `pulse --demo` in a terminal opens a second Pulse window that shows every light and mode a Predator can have, with made-up readings. It touches no hardware, saves nothing, leaves the keys to the real Pulse, and closing it ends it.
 
 ## History and insights
@@ -206,6 +223,8 @@ If you change the lighting by hand at night, yours stays until the next evening.
 
 ![Overlay](pulse-overlay.png)
 
+<img src="pulse-overlay-options.png" width="520" alt="Overlay options">
+
 ## Alerts
 
 - **Temperature alert**: if the CPU or GPU stays at your limit (default 90°) for 8 seconds, the keyboard flashes red and the overlay appears with the reason.
@@ -217,7 +236,7 @@ If you change the lighting by hand at night, yours stays until the next evening.
 
 | Setting | |
 |---|---|
-| NitroSense key | Shows what opens Pulse; **Teach the key** to use another key |
+| The NitroSense key | Shows what opens Pulse; **Teach the key** to use another key |
 | Replace NitroSense | Switches Acer's app off (on by default); off restores it |
 | Temperatures in | °C or °F, everywhere |
 | Windows and Menu keys | Off while gaming, so a stray press doesn't drop you to the desktop |
@@ -230,6 +249,8 @@ If you change the lighting by hand at night, yours stays until the next evening.
 | Shortcuts | Keyboard shortcuts on or off; what the NitroSense key opens; the tray icon opens the quick panel or the window |
 
 ### Charging sounds
+<img src="pulse-sounds.png" width="520" alt="Pop-ups and sounds">
+
 Pulse plays a sound of its own when the charger goes in, and another when it comes out (on by default). There are six sets, Glass, Power up, Marimba, Arcade, Reactor and Soft, plus "No sound". The two moments are chosen separately, with a volume, and a click plays them.
 
 - **In place of the system's**: on Windows, Pulse mutes "System sounds" in the volume mixer for 2.5 seconds as the charger goes in or out, and the helper of Realtek's sound driver, which has a charger sound of its own, for 6 seconds. Then it switches them back on. A docking station's own sound is muted along with it. On Linux it switches off the desktop's plug and unplug sounds for your account while the option is on, the way sound themes provide for it, and in Linux Mint's own sound settings.
@@ -237,6 +258,8 @@ Pulse plays a sound of its own when the charger goes in, and another when it com
 - Pulse makes the sounds itself, note by note; there are no recordings in it.
 
 ### Keyboard shortcuts
+<img src="pulse-shortcuts.png" width="460" alt="Shortcuts">
+
 Work everywhere, in games too. They need the left Alt key, so AltGr characters (€ and so on) still type.
 
 | Keys | |
@@ -258,7 +281,9 @@ are refused, so a stray press can't take over a key you type with. Pulse compare
 only; it never records what you type.
 
 ### The quick wheel
-A ring in the middle of the screen, over the game, for the things worth changing mid-match: power
+<img src="wheel.webp" width="440" alt="The quick wheel, going through its parts">
+
+A ring around the mouse, over the game, for the things worth changing mid-match: power
 mode, fans, overlay, sound, music, microphone, keyboard lights and effect. Bars on the rim show
 how far each is turned up, and two arcs around the middle the temperatures. Only what your laptop
 has is shown.
@@ -284,6 +309,8 @@ has is shown.
 
 ## Tray
 
+<img src="pulse-quick-panel.png" width="300" alt="The quick panel">
+
 The tray icon shows the keyboard's live colours. Clicking it opens the **quick panel**, a small
 panel like Windows' own quick settings: CPU and GPU temperature, load and fans, power mode,
 fan mode, lighting effect (previous / next) and brightness. It closes when you click elsewhere.
@@ -294,10 +321,14 @@ The right-click menu switches power mode, fan mode and lighting effect, opens th
 
 ## Phone remote
 
+![The phone page](pulse-phone.png)
+
 See [phone.md](phone.md): everything the window does from your phone, a now-playing strip,
 lock / sleep / shut down, a second-screen view, alerts, and an Android app.
 
 ## Install, start-up and Acer's app
+
+Step by step, with pictures: [install.md](install.md).
 
 - **Setup**: one file, one permission prompt; choices for switching off Acer's app and starting with Windows. Updating keeps settings.
 - **No prompts after install**: Pulse runs as administrator through its scheduled task, at sign-in and whenever it's opened.
