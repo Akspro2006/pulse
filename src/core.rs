@@ -530,7 +530,8 @@ impl Core {
             Effect::Static => {
                 let zones: Zones = std::array::from_fn(|z| if l.zone_on[z] { l.zone_colors[z] } else { [0; 3] });
                 self.layers_drawn = (crate::fx::CAPS_ON.load(Ordering::Relaxed), crate::fx::MIC_MUTED.load(Ordering::Relaxed));
-                if crate::fx::layers_active() {
+                // a per-key keyboard shows the layers on their own keys, below
+                if crate::fx::layers_active() && !crate::lights::has_keyboard() {
                     // layers need the zones at full brightness, already dimmed
                     let lit = crate::fx::layers(zones.map(|c| c.map(|v| v as f32 * l.brightness as f32 / 100.0)));
                     let lit: Zones = lit.map(|c| c.map(|v| v.round().clamp(0.0, 255.0) as u8));
@@ -551,7 +552,9 @@ impl Core {
                     *self.zones.lock().unwrap() = zones.map(|c| c.map(|v| (v as u32 * l.brightness as u32 / 100) as u8));
                 }
                 let dim = |c: [u8; 3]| c.map(|v| (v as u32 * l.brightness as u32 / 100) as u8);
-                crate::lights::keyboard_static(l.keys.iter().map(|(k, c)| (*k, dim(*c))).collect());
+                let mut keys: Vec<_> = l.keys.iter().map(|(k, c)| (*k, dim(*c))).collect();
+                keys.extend(crate::fx::key_layers().iter().map(|(i, c)| (crate::keyart::spots()[*i].scan, c.map(|v| v as u8))).filter(|k| k.0 != 0));
+                crate::lights::keyboard_static(keys);
             }
             Effect::ScreenGlow => {
                 self.sync_glow_cfg();

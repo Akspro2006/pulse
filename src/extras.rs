@@ -317,6 +317,61 @@ pub fn show_painted(a: &App) {
     }
 }
 
+/// The per-key keyboard's colours now, in the window's picture. Every other frame is enough.
+pub fn show_live(a: &App) {
+    use slint::Model;
+    thread_local!(static ODD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    let Some(ui) = &a.ui else { return };
+    let effect = ui.global::<S>().get_effect();
+    if effect == 0 || !key_lights() || ODD.replace(!ODD.get()) {
+        return;
+    }
+    if demo() {
+        demo_effect(a, effect);
+    }
+    for (i, c) in lights::keys_now().into_iter().enumerate() {
+        let c = crate::rgb(c);
+        if a.live_keys.row_data(i) != Some(c) {
+            a.live_keys.set_row_data(i, c);
+        }
+    }
+}
+
+/// The demo has no core, so it runs the shown effect itself, with made-up readings.
+fn demo_effect(a: &App, effect: i32) {
+    use crate::settings::Effect;
+    use std::sync::{Arc, Mutex, atomic::AtomicBool};
+    thread_local!(static RUNNING: std::cell::RefCell<(i32, Arc<AtomicBool>)> = std::cell::RefCell::new((-1, Arc::default())));
+    RUNNING.with_borrow_mut(|r| {
+        if r.0 == effect {
+            return;
+        }
+        r.1.store(true, Ordering::Relaxed);
+        let stop = Arc::new(AtomicBool::new(false));
+        *r = (effect, stop.clone());
+        lights::pretend_keyboard();
+        let (l, t) = (a.settings().lighting, &a.last);
+        let e = Effect::ALL[(effect as usize).min(Effect::ALL.len() - 1)];
+        if let Some(m) = e.hw_mode() {
+            lights::keyboard_effect(m, l.speed, l.brightness, l.direction, l.color);
+            return;
+        }
+        let mut g = l.glow.clone();
+        (g.brightness, g.color, g.speed) = (l.brightness, l.color, l.speed);
+        let (cfg, acer, shown, paused) = (Arc::new(Mutex::new(g)), Arc::default(), Arc::default(), Arc::default());
+        let (cl, gl) = t.stats.as_ref().map_or((40.0, 50.0), |s| (s.cpu_load, s.gpu_load));
+        let (ct, gt) = (t.sensors.cpu_temp, t.sensors.gpu_temp);
+        let live = crate::fx::Live { cpu_t: ct, gpu_t: gt, cpu_l: cl, gpu_l: gl, cpu_rpm: 3200.0, gpu_rpm: 3400.0, battery: 72, on_ac: true, charging: true, profile: t.effective_profile, app_palette: None };
+        std::thread::spawn(move || match e {
+            Effect::ScreenGlow => crate::glow::run(acer, cfg, stop, shown, paused),
+            Effect::Audio => crate::audio::run(acer, cfg, stop, shown, paused),
+            Effect::Thermal => crate::fx::thermal(acer, cfg, stop, shown, paused, Arc::new(Mutex::new([ct, gt, cl, gl]))),
+            Effect::AlbumArt => crate::fx::album(acer, cfg, stop, shown, paused),
+            _ => crate::fx::run(e, acer, cfg, stop, shown, paused, Arc::new(Mutex::new(live))),
+        });
+    });
+}
+
 // ---------------------------------------------------------------------- the keyboard light keys
 /// Waits for a key press: which 0 is the brighter key, 1 the dimmer one.
 pub fn teach(a: &mut App, which: u8) {

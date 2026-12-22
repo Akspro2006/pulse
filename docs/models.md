@@ -101,7 +101,7 @@ Columns:
 2. Some older models (2018 to 2020, e.g. PH315-53) have no Quiet / Balanced / Performance setting in firmware and use a Turbo button instead. Pulse greys the switch out there, except on the PH315-53 (note 3).
 3. On the PH315-53 (2020), which has no power modes, Pulse offers Balanced and Turbo: Turbo turns the fans up fully and switches on the firmware's own overclock, as the Linux kernel does. Other Predators of that age: not yet. The button switches Turbo on, and back to the mode before it.
 4. Most Nitro V and Nitro Lite keyboards have one colour (white or blue); a few Nitro V 16 / 17 SKUs have 4 zones. Some Nitro 5 SKUs are red-only. Pulse picks per laptop.
-5. Through the keyboard's own USB protocol ([firmware.md](firmware.md#per-key-keyboards)). Pulse draws the keyboard's own effects itself there. If the keyboard isn't one of the known USB ids, Pulse falls back to the firmware's 4 zones.
+5. Through the keyboard's own USB protocol ([firmware.md](firmware.md#per-key-keyboards)). Pulse draws every effect itself there, key by key. If the keyboard isn't one of the known USB ids, Pulse falls back to the firmware's 4 zones.
 6. The PH16-71's light bar, lid logos that the firmware answers for, and the USB lamps of newer Predators ([firmware.md](firmware.md#light-bars-and-lid-logo)). Other light bars: not yet.
 7. The key works through a firmware event that Pulse switches on (as Acer's service did). Tested on the AN515-58.
 8. Everything that doesn't depend on the model: game profiles, in-game overlay, frame rate (DirectX, Vulkan, OpenGL), game boost, session reports, weekly summary, cooling health, temperature alerts, notification flash, phone remote and Android app, Windows / Menu key lock, sticky keys, Windows power mode sync.

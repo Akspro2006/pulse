@@ -16,6 +16,7 @@ mod gpu;
 mod hid;
 mod hw;
 mod insights;
+mod keyart;
 mod keymap;
 mod keys;
 mod lights;
@@ -244,6 +245,8 @@ struct App {
     last: Telemetry,
     hist: History,
     keys: Rc<VecModel<KeyCap>>,
+    /// each key's colour now, on per-key keyboards
+    live_keys: Rc<VecModel<slint::Color>>,
     extras: extras::Extras,
     /// a keyboard light key is being taught until then
     teach_until: Option<Instant>,
@@ -1273,6 +1276,7 @@ fn open_window(a: &mut App) {
     let st = a.settings();
     fill_settings(&ui, &st);
     s.set_keys(ModelRc::from(a.keys.clone()));
+    s.set_live_keys(ModelRc::from(a.live_keys.clone()));
     s.set_sticky_keys(sys::sticky_keys_enabled());
     s.set_autostart(sys::autostart_enabled());
     s.set_accent(fcolor(a.accent_cur));
@@ -1377,6 +1381,7 @@ fn open_window(a: &mut App) {
             if moved {
                 set_shown(ui, a.shown);
             }
+            extras::show_live(a);
         });
     });
     a.ui = Some(ui);
@@ -2930,6 +2935,7 @@ notification events at: {}
         last: Telemetry::default(),
         hist: History::default(),
         keys: Rc::new(VecModel::from(key_layout(&[]))),
+        live_keys: Rc::new(VecModel::from(vec![slint::Color::from_rgb_u8(0, 0, 0); keyart::KEYS])),
         extras: Default::default(),
         teach_until: None,
         last_turbo: Instant::now() - Duration::from_secs(5),

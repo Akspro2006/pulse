@@ -126,11 +126,45 @@ fn targets(px: &[[f32; 3]], w: usize, h: usize, cfg: &GlowCfg) -> [[f32; 3]; 4] 
     out
 }
 
+/// The same for a per-key keyboard: each key takes the part of the screen it sits under.
+fn key_targets(px: &[[f32; 3]], w: usize, h: usize, cfg: &GlowCfg) -> crate::keyart::Frame {
+    let h_used = ((h as f32) * 0.95) as usize;
+    if cfg.single {
+        let (c, b) = strip_colour(&px[..h_used * w]);
+        return [finish_colour(c, b, cfg); crate::keyart::KEYS];
+    }
+    // a little wider than a key, so neighbours share some of the picture and blend
+    let (rx, ry) = (w as f32 / crate::keyart::WIDE * 0.9, h_used as f32 / 6.0 * 0.8);
+    let part = |at: f32, r: f32, n: usize| ((at * n as f32 - r).max(0.0) as usize, ((at * n as f32 + r).ceil() as usize).min(n));
+    let buf = std::cell::RefCell::new(Vec::new());
+    crate::keyart::draw(cfg.mirror, |x, y| {
+        let ((x0, x1), (y0, y1)) = (part(x, rx, w), part(y, ry, h_used));
+        let mut buf = buf.borrow_mut();
+        buf.clear();
+        for r in y0..y1 {
+            buf.extend_from_slice(&px[r * w + x0..r * w + x1]);
+        }
+        let (c, b) = strip_colour(&buf);
+        finish_colour(c, b, cfg)
+    })
+}
+
+/// Moves a colour towards its target: quicker the further it is.
+fn follow(cur: &mut [f32; 3], goal: &[f32; 3], base: f32) {
+    let diff = (0..3).map(|i| (goal[i] - cur[i]).abs()).fold(0.0, f32::max) / 255.0;
+    let a = (base + diff * 1.2).clamp(base, 0.9);
+    for i in 0..3 {
+        cur[i] += (goal[i] - cur[i]) * a;
+    }
+}
+
 /// Runs until `stop` is set. Writes zone colours to the keyboard and to `shown`.
 pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<AtomicBool>, shown: Arc<Mutex<Zones>>, paused: Arc<AtomicBool>) {
     let mut cap: Option<Capturer> = None;
     let mut target = [[0f32; 3]; 4];
     let mut smooth = [[0f32; 3]; 4];
+    let mut key_goal = [[0f32; 3]; crate::keyart::KEYS];
+    let mut key_now = key_goal;
     let mut sent = [[-999f32; 3]; 4];
     let frame = Duration::from_millis(33);
     let mut last_err_log = Instant::now() - Duration::from_secs(60);
@@ -168,7 +202,12 @@ pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<A
         }
         let k = cap.as_mut().unwrap();
         match k.grab(20) {
-            Ok(Some(px)) => target = targets(&px, k.small_w as usize, k.small_h as usize, &c),
+            Ok(Some(px)) => {
+                target = targets(&px, k.small_w as usize, k.small_h as usize, &c);
+                if crate::lights::has_keyboard() {
+                    key_goal = key_targets(&px, k.small_w as usize, k.small_h as usize, &c);
+                }
+            }
             Ok(None) => {}
             Err(_) => {
                 cap = None; // display mode change, UAC desktop, etc.
@@ -178,11 +217,13 @@ pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<A
         let base = [0.6, 0.35, 0.15][c.reaction.min(2) as usize];
         let mut changed = false;
         for z in 0..4 {
-            let diff = (0..3).map(|i| (target[z][i] - smooth[z][i]).abs()).fold(0.0, f32::max) / 255.0;
-            let a = (base + diff * 1.2).clamp(base, 0.9);
-            for i in 0..3 {
-                smooth[z][i] += (target[z][i] - smooth[z][i]) * a;
+            follow(&mut smooth[z], &target[z], base);
+        }
+        if crate::lights::has_keyboard() {
+            for (now, goal) in key_now.iter_mut().zip(&key_goal) {
+                follow(now, goal, base);
             }
+            crate::fx::send_keys(key_now, 1.0); // the brightness is in the colours already
         }
         // Caps Lock and microphone layers on top
         let out = crate::fx::layers(smooth);

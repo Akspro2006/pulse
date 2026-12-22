@@ -84,6 +84,8 @@ The **Graphics** button, on laptops that have something there:
 ### Drawn by Pulse
 The Lighting tab lists them under **Drawn by Pulse**; the keyboard's own effects are under **Built into the keyboard**.
 
+Each effect is drawn in two ways: as four zones on most laptops (described in this table), and key by key on [per-key keyboards](#on-per-key-keyboards).
+
 | Effect | What it does | Options |
 |---|---|---|
 | **Screen glow** | The keys follow the colours on screen, zone by zone, left to right. Vivid colours count more, dark scenes dim, letterbox bars and the taskbar are ignored | Reaction (Fast for games, Even, Slow for films), colour (True, Rich, Bold), keep keys lit in dark scenes, swap left and right, one colour for the whole keyboard |
@@ -100,12 +102,26 @@ The Lighting tab lists them under **Drawn by Pulse**; the keyboard's own effects
 | **Daylight** | Follows the clock: bright cool white at midday, warm amber in the evening, a dim ember glow at night | |
 | **Typing** | Each key press lights its part of the keyboard and spreads to the next zones in new colours, like a chain reaction. Pulse only notes which quarter of the keyboard was pressed, never which key, and keeps nothing | Rainbow or one colour; speed |
 
+#### On per-key keyboards
+Pulse works out a colour for every single key, 20 times a second:
+
+- **Screen glow**: each key follows the part of the screen it sits under, top to bottom as well as left to right.
+- **Audio**: an equaliser of 16 bands standing on the bottom row, with a white mark falling behind each peak. Pulse style: waves run outwards from the middle.
+- **Fire**: flames rise from the bottom row. **Aurora**: curtains of light that sway.
+- **Load meter** and **Battery**: the bar ends at a key instead of a quarter; charging light runs up to the level.
+- **Airflow**: streaks of air, each row with its own. **Power mode**: the new colour sweeps in at a slant.
+- **Typing**: rings spread in all directions. They start from a random spot in the quarter you pressed, since Pulse still never knows which key it was.
+- **Daylight**: a soft sun crosses the keys from morning to evening, and a few keys glimmer at night.
+- **Thermal**, **Album art** and **App colours**: smooth colour from key to key, with a slight slant.
+
+The window's keyboard shows the same colours, key by key. None of this has been seen on a real per-key laptop yet.
+
 ![Screen glow](pulse-glow.png)
 
 ### Layers
 Small signals on top of the lighting (the **Layers** button on the Lighting tab). They show over Static and every effect Pulse draws; the keyboard's own effects run without them.
-- **Microphone muted**: the right of the keyboard glows red while the default microphone is muted (on by default).
-- **Caps Lock**: the left of the keyboard turns white while Caps Lock is on.
+- **Microphone muted**: the right of the keyboard glows red while the default microphone is muted (on by default). On per-key keyboards only the eight keys at the top right.
+- **Caps Lock**: the left of the keyboard turns white while Caps Lock is on. On per-key keyboards only the Caps Lock key.
 - **Battery low**: two amber pulses at 20 % and three at 10 % on battery, with any effect (on by default).
 
 ### Also

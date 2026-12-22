@@ -3,6 +3,7 @@
 //! - Album art: colours from the cover of what's playing, flowing slowly across the keys
 
 use crate::glow::Zones;
+use crate::keyart;
 use crate::hw::Acer;
 use crate::settings::GlowCfg;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,12 +16,31 @@ pub type Readings = Arc<Mutex<[f32; 4]>>;
 /// Pulse's heat scale, tuned for LEDs (they wash out pale colours): ice blue, mint, amber, ember, magma.
 const HEAT: [[f32; 3]; 5] = [[0.0, 140.0, 255.0], [0.0, 255.0, 120.0], [255.0, 175.0, 0.0], [255.0, 55.0, 0.0], [255.0, 0.0, 70.0]];
 
-fn heat(t: f32, lo: f32, hi: f32) -> [f32; 3] {
+pub fn heat(t: f32, lo: f32, hi: f32) -> [f32; 3] {
     let x = ((t - lo) / (hi - lo).max(5.0)).clamp(0.0, 1.0) * 4.0;
     let i = (x.floor() as usize).min(3);
     let f = x - i as f32;
     let f = f * f * (3.0 - 2.0 * f); // smoothstep: no visible steps between colours
     std::array::from_fn(|k| HEAT[i][k] + (HEAT[i + 1][k] - HEAT[i][k]) * f)
+}
+
+/// Shows a frame drawn key by key, with the layers on top. Only on per-key keyboards, where
+/// the zones sent beside it go to the light bar, the tray icon and the phone.
+pub fn send_keys(mut f: keyart::Frame, bright: f32) {
+    for c in &mut f {
+        *c = scale(*c, bright);
+    }
+    for (i, c) in key_layers() {
+        f[i] = c;
+    }
+    crate::lights::keyboard_keys(f.map(|c| c.map(|v| v.round().clamp(0.0, 255.0) as u8)));
+}
+
+/// Caps Lock and the muted microphone, as single keys.
+pub fn key_layers() -> Vec<(usize, [f32; 3])> {
+    let t = LAYER_T0.get_or_init(Instant::now).elapsed().as_secs_f32();
+    let b = 0.65 + 0.35 * (t * 2.4).sin();
+    keyart::layers(CAPS_ON.load(Ordering::Relaxed), MIC_MUTED.load(Ordering::Relaxed).then_some([255.0 * b, 20.0 * b, 30.0 * b]))
 }
 
 fn send(acer: &Mutex<Option<Acer>>, shown: &Mutex<Zones>, zones: [[f32; 3]; 4], sent: &mut [[f32; 3]; 4]) {
@@ -104,6 +124,10 @@ pub fn thermal(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: A
             zones.reverse();
         }
         send(&acer, &shown, zones, &mut sent);
+        if crate::lights::has_keyboard() {
+            let h = keyart::Thermal { temps: (temps[0], temps[3]), range: (lo, hi), loads: (loads[0], loads[3]), breathe: g.thermal_breathe.then_some(phase[0]), alarm, clock };
+            send_keys(keyart::thermal(g.mirror, &h), bright);
+        }
         if let Some(rest) = frame.checked_sub(t0.elapsed()) {
             std::thread::sleep(rest);
         }
@@ -159,6 +183,9 @@ pub fn album(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc
             zones.reverse();
         }
         send(&acer, &shown, zones, &mut sent);
+        if crate::lights::has_keyboard() {
+            send_keys(keyart::flow(g.mirror, pal, p % 4.0, started.elapsed().as_secs_f32()), dim * bright);
+        }
         if let Some(rest) = frame.checked_sub(t0.elapsed()) {
             std::thread::sleep(rest);
         }
@@ -221,15 +248,15 @@ pub fn layers_active() -> bool {
     CAPS_ON.load(Ordering::Relaxed) || MIC_MUTED.load(Ordering::Relaxed)
 }
 
-fn mix(a: [f32; 3], b: [f32; 3], f: f32) -> [f32; 3] {
+pub fn mix(a: [f32; 3], b: [f32; 3], f: f32) -> [f32; 3] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * f)
 }
 
-fn scale(a: [f32; 3], k: f32) -> [f32; 3] {
+pub fn scale(a: [f32; 3], k: f32) -> [f32; 3] {
     a.map(|v| v * k)
 }
 
-fn hsv(h: f32, s: f32, v: f32) -> [f32; 3] {
+pub fn hsv(h: f32, s: f32, v: f32) -> [f32; 3] {
     let h = h.rem_euclid(360.0) / 60.0;
     let c = v * s;
     let x = c * (1.0 - (h % 2.0 - 1.0).abs());
@@ -294,6 +321,8 @@ fn local_hour() -> f32 {
 
 struct Spark {
     origin: f32,
+    /// where in that quarter its ring starts on a per-key keyboard: made up, not the key's place
+    at: (f32, f32),
     born: f32,
     hue: f32,
 }
@@ -324,6 +353,7 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
     let mut flame = [0.6f32; 4];
     let mut flame_goal = [0.6f32; 4];
     let mut flame_next = 0f32;
+    let mut burn = 0f32;
     // Typing
     let mut sparks: Vec<Spark> = Vec::new();
     let mut hits_seen: [u32; 4] = std::array::from_fn(|z| KEY_HITS[z].load(Ordering::Relaxed));
@@ -351,6 +381,8 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
             *c += (goal - *c) * (1.0 - (-dt / secs).exp());
             *c
         };
+        let per_key = crate::lights::has_keyboard();
+        let mut keys = None::<keyart::Frame>;
         let mut zones = [[0f32; 3]; 4];
         match effect {
             E::AppColors => {
@@ -371,6 +403,7 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
                     let wave = 0.9 + 0.1 * (clock * 0.7 + z as f32 * 1.1).sin();
                     zones[z] = scale(mix(p[(z + step) % 4], p[(z + step + 1) % 4], f), wave);
                 }
+                keys = per_key.then(|| keyart::flow(g.mirror, p, pos % 4.0, clock));
             }
             E::LoadMeter => {
                 let (l, t) = match g.meter_src {
@@ -392,6 +425,7 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
                 if peak > 3.0 {
                     zones[pz] = mix(zones[pz], [255.0, 255.0, 255.0], 0.35);
                 }
+                keys = per_key.then(|| keyart::meter(g.mirror, v / 100.0, peak / 100.0, c));
             }
             E::Battery => {
                 let pct = if lv.battery < 0 { 100.0 } else { lv.battery as f32 };
@@ -428,6 +462,8 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
                         zones[z] = mix(zones[z], [60.0, 255.0, 120.0], plug_flash);
                     }
                 }
+                let flow = lv.charging.then(|| (clock * 0.45 * speed).fract());
+                keys = per_key.then(|| keyart::battery(g.mirror, (pct / 100.0).max(0.04), scale(c, breathe), flow, plug_flash));
             }
             E::Aurora => {
                 let pal = AURORA[(g.aurora_palette as usize).min(3)];
@@ -443,6 +479,7 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
                     let v = 0.72 + 0.28 * (clock * 0.5 * speed + x * 2.1).sin().abs();
                     zones[z] = scale(mix(pal[i], pal[i + 1], f), v);
                 }
+                keys = per_key.then(|| keyart::aurora(g.mirror, &pal, clock * speed));
             }
             E::Fire => {
                 let heat_l = if g.fire_load { (lv.cpu_l / 100.0).clamp(0.0, 1.0) } else { 0.5 };
@@ -465,6 +502,8 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
                     };
                     zones[z] = scale(c, 0.45 + 0.55 * i);
                 }
+                burn += dt * rate;
+                keys = per_key.then(|| keyart::fire(g.mirror, burn, heat_l));
             }
             E::Airflow => {
                 let r = ease(&mut rpm, (lv.cpu_rpm + lv.gpu_rpm) / 2.0, 1.0);
@@ -472,6 +511,7 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
                     // fans stopped: a slow, faint breath
                     let b = 0.12 + 0.08 * (clock * 1.2).sin();
                     zones = [scale(user, b); 4];
+                    keys = per_key.then(|| keyart::draw(false, |x, y| scale(user, 0.12 + 0.08 * (clock * 1.2 - x * 2.0 - y).sin())));
                 } else {
                     // zones per second: about one at 2000 rpm, four at 6000
                     chase = (chase + dt * (r / 1700.0) * speed) % 5.0;
@@ -480,6 +520,7 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
                         let b = (-behind * 1.4).exp().max(0.07);
                         zones[z] = scale(user, b);
                     }
+                    keys = per_key.then(|| keyart::airflow(g.mirror, user, chase));
                 }
             }
             E::PowerMode => {
@@ -509,6 +550,7 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
                     }
                     zones[z] = scale(c, 0.9 + 0.1 * (clock * 0.8).sin());
                 }
+                keys = per_key.then(|| keyart::sweep(g.mirror, scale(from, 0.9), scale(mode_to, 0.9), sweep));
             }
             E::Daylight => {
                 let h = local_hour();
@@ -519,6 +561,7 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
                 for z in 0..4 {
                     zones[z] = scale(c, 0.94 + 0.06 * (clock * 0.3 + z as f32).sin());
                 }
+                keys = per_key.then(|| keyart::daylight(g.mirror, c, h, clock));
             }
             E::Typing => {
                 // new presses, per zone
@@ -534,7 +577,8 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
                             let (h, _, _) = rgb_to_hsv(user);
                             h + (rng.next() - 0.5) * 30.0
                         };
-                        sparks.push(Spark { origin: z as f32, born: clock, hue });
+                        let at = ((z as f32 + 0.25 + 0.5 * rng.next()) / 4.0, 0.25 + 0.5 * rng.next());
+                        sparks.push(Spark { origin: z as f32, at, born: clock, hue });
                     }
                 }
                 if sparks.len() > 40 {
@@ -566,6 +610,10 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
                 for z in 0..4 {
                     zones[z] = std::array::from_fn(|i| (rest[i] + acc[z][i]).min(255.0));
                 }
+                keys = per_key.then(|| {
+                    let r: Vec<keyart::Ring> = sparks.iter().map(|s| keyart::Ring { x: s.at.0, y: s.at.1, age: clock - s.born, hue: s.hue }).collect();
+                    keyart::rings(g.mirror, &r, rest, spread * 0.7)
+                });
             }
             _ => {}
         }
@@ -575,6 +623,9 @@ pub fn run(effect: crate::settings::Effect, acer: Arc<Mutex<Option<Acer>>>, cfg:
             zones.reverse();
         }
         send(&acer, &shown, zones, &mut sent);
+        if let Some(k) = keys {
+            send_keys(k, bright);
+        }
         if let Some(rest) = frame.checked_sub(t0.elapsed()) {
             std::thread::sleep(rest);
         }

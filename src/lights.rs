@@ -8,7 +8,8 @@
 
 use crate::hid::{self, Found, Hid};
 use crate::hw::Acer;
-use crate::keymap::{CELLS, Make, Scan, cell_of, cell_x, cell_zones};
+use crate::keyart::{KEYS, spots};
+use crate::keymap::{CELLS, Make, Scan, cell_keys};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
@@ -44,6 +45,8 @@ pub struct Have {
 enum Scene {
     /// four colours, at a brightness; `sharp`: each key its zone's colour, else blended
     Zones { brightness: u8, sharp: bool },
+    /// one of Pulse's effects, drawn for every key (`Want::keys`)
+    Keys,
     /// one of the firmware's own effects, drawn by Pulse here
     Effect { mode: u8, speed: u8, brightness: u8, direction: u8, rgb: [u8; 3] },
 }
@@ -51,6 +54,7 @@ enum Scene {
 struct Want {
     scene: Scene,
     zones: [[u8; 3]; 4],
+    keys: [[u8; 3]; KEYS],
     /// keys with a colour of their own, already dimmed
     painted: Vec<(Scan, [u8; 3])>,
     bar: LightCfg,
@@ -62,6 +66,7 @@ struct Want {
 static WANT: Mutex<Want> = Mutex::new(Want {
     scene: Scene::Zones { brightness: 100, sharp: false },
     zones: [[0; 3]; 4],
+    keys: [[0; 3]; KEYS],
     painted: Vec::new(),
     bar: LightCfg { mode: 0, color: [0; 3], brightness: 100 },
     logo: LightCfg { mode: 0, color: [0; 3], brightness: 100 },
@@ -108,6 +113,31 @@ pub fn keyboard_zone(zone: usize, rgb: [u8; 3]) {
     change(|w| w.zones[zone.min(3)] = rgb);
 }
 
+/// A frame of one of Pulse's effects: a colour for every key of the window's picture. The
+/// zones it also sets stay what the light bar and logo follow.
+pub fn keyboard_keys(keys: [[u8; 3]; KEYS]) {
+    change(|w| {
+        w.scene = Scene::Keys;
+        w.keys = keys;
+    });
+}
+
+/// What the per-key keyboard shows now, for the window's picture.
+pub fn keys_now() -> [[u8; 3]; KEYS] {
+    frame(&WANT.lock().unwrap(), seconds())
+}
+
+fn seconds() -> f32 {
+    static T0: OnceLock<Instant> = OnceLock::new();
+    T0.get_or_init(Instant::now).elapsed().as_secs_f32()
+}
+
+/// For the demo: act as if there were a per-key keyboard.
+pub fn pretend_keyboard() {
+    ON.store(true, Ordering::Relaxed);
+    KEYBOARD.store(true, Ordering::Relaxed);
+}
+
 /// The Static effect: hard edges between the zones, and keys with colours of their own.
 pub fn keyboard_static(painted: Vec<(Scan, [u8; 3])>) {
     change(|w| {
@@ -141,11 +171,13 @@ fn blend(z: &[[u8; 3]; 4], x: f32) -> Rgb {
     lerp(z[i].map(f32::from), z[i + 1].map(f32::from), p - i as f32)
 }
 
-/// The firmware's own effects as they look on a four-zone keyboard, at time t (seconds) and place x.
-fn effect_at(mode: u8, speed: u8, direction: u8, rgb: [u8; 3], t: f32, x: f32) -> Rgb {
+/// The firmware's own effects at time t (seconds) and a place (x, y), 0..1 from the top left.
+fn effect_at(mode: u8, speed: u8, direction: u8, rgb: [u8; 3], t: f32, (x, y): (f32, f32)) -> Rgb {
     let pace = 0.15 + 0.1 * speed.clamp(1, 9) as f32;
     let col = rgb.map(f32::from);
-    let x = if direction == 1 { x } else { -x };
+    let from_middle = ((x - 0.5).powi(2) * 4.0 + (y - 0.5).powi(2) * 0.4).sqrt();
+    // moving colours lean a little, which looks livelier than upright bars
+    let x = if direction == 1 { x } else { -x } + (y - 0.5) * 0.08;
     match mode {
         1 => col.map(|c| c * (0.5 - 0.5 * (t * pace * std::f32::consts::TAU).cos())),
         2 => wheel(t * pace * 0.35),
@@ -157,8 +189,7 @@ fn effect_at(mode: u8, speed: u8, direction: u8, rgb: [u8; 3], t: f32, x: f32) -
         }
         _ => {
             // from the middle outwards
-            let r = (x.abs() - 0.5).abs() * 2.0;
-            let d = (t * pace - r * 0.6).rem_euclid(1.0) - 0.5;
+            let d = (t * pace - from_middle * 0.6).rem_euclid(1.0) - 0.5;
             col.map(|c| c * (1.0 - (d.abs() * 2.8)).clamp(0.0, 1.0))
         }
     }
@@ -170,10 +201,11 @@ impl Scene {
     }
 
     /// The keyboard's colour at a place, for keys, bars and the logo.
-    fn at(&self, zones: &[[u8; 3]; 4], t: f32, x: f32) -> Rgb {
+    fn at(&self, zones: &[[u8; 3]; 4], t: f32, x: f32, y: f32) -> Rgb {
         let (c, b) = match *self {
             Scene::Zones { brightness, .. } => (blend(zones, x), brightness),
-            Scene::Effect { mode, speed, brightness, direction, rgb } => (effect_at(mode, speed, direction, rgb, t, x), brightness),
+            Scene::Keys => (blend(zones, x), 100),
+            Scene::Effect { mode, speed, brightness, direction, rgb } => (effect_at(mode, speed, direction, rgb, t, (x, y)), brightness),
         };
         c.map(|v| v * b.min(100) as f32 / 100.0)
     }
@@ -183,17 +215,27 @@ fn bytes(c: Rgb) -> [u8; 3] {
     c.map(|v| v.round().clamp(0.0, 255.0) as u8)
 }
 
-fn frame(w: &Want, make: Make, zones_of: &[usize; CELLS], t: f32) -> [[u8; 3]; CELLS] {
-    let mut f = std::array::from_fn(|c| match w.scene {
-        Scene::Zones { brightness, sharp: true } => bytes(w.zones[zones_of[c]].map(|v| v as f32 * brightness.min(100) as f32 / 100.0)),
-        s => bytes(s.at(&w.zones, t, cell_x(c))),
+/// The colour of every key in the window's picture.
+fn frame(w: &Want, t: f32) -> [[u8; 3]; KEYS] {
+    let spots = spots();
+    if w.scene == Scene::Keys {
+        return w.keys;
+    }
+    let mut f = std::array::from_fn(|i| match w.scene {
+        Scene::Zones { brightness, sharp: true } => bytes(w.zones[spots[i].zone].map(|v| v as f32 * brightness.min(100) as f32 / 100.0)),
+        s => bytes(s.at(&w.zones, t, spots[i].x, spots[i].y)),
     });
     for (scan, rgb) in &w.painted {
-        if let Some(c) = cell_of(*scan, make) {
-            f[c] = *rgb;
+        if let Some(i) = spots.iter().position(|s| s.scan == *scan) {
+            f[i] = *rgb;
         }
     }
     f
+}
+
+/// Far enough apart to be worth sending again.
+fn differs(a: &[[u8; 3]; CELLS], b: &[[u8; 3]; CELLS]) -> bool {
+    a.iter().flatten().zip(b.iter().flatten()).any(|(a, b)| a.abs_diff(*b) >= 2 || (*a == 0) != (*b == 0))
 }
 
 // ---------------------------------------------------------------------- the per-key keyboard
@@ -212,14 +254,14 @@ fn command(b: [u8; 7]) -> [u8; 9] {
 
 struct Keys {
     dev: Hid,
-    make: Make,
-    zones: [usize; CELLS],
+    /// which key of the picture each cell shows
+    cells: [usize; CELLS],
 }
 
 impl Keys {
     fn open(f: &Found) -> Result<Keys, String> {
         let make = if f.vid == 0x05AF { Make::Sunrex } else { Make::Chicony };
-        Ok(Keys { dev: Hid::open(f)?, make, zones: cell_zones(make) })
+        Ok(Keys { dev: Hid::open(f)?, cells: cell_keys(make) })
     }
 
     fn show(&self, f: &[[u8; 3]; CELLS]) -> Result<(), String> {
@@ -348,7 +390,7 @@ impl Lamps {
 fn extra(cfg: &LightCfg, scene: &Scene, zones: &[[u8; 3]; 4], t: f32, x: f32) -> Option<[u8; 3]> {
     let dim = |c: Rgb| bytes(c.map(|v| v * cfg.brightness.min(100) as f32 / 100.0));
     match cfg.mode {
-        1 => Some(dim(scene.at(zones, t, x))),
+        1 => Some(dim(scene.at(zones, t, x, 0.5))),
         2 => Some(dim(cfg.color.map(f32::from))),
         3 => Some([0; 3]),
         _ => None,
@@ -453,23 +495,25 @@ fn open_lamps(found: &[Found]) -> Vec<Lamps> {
 
 fn run(acer: AcerRef, mut keys: Option<Keys>, mut lamps: Vec<Lamps>, mut fw: Firmware) {
     const FRAME: Duration = Duration::from_millis(50);
-    let t0 = Instant::now();
     let lamps_there = lamps.len();
     let mut keys_sent: Option<([[u8; 3]; CELLS], Instant)> = None;
     let mut retry: Option<Instant> = None;
     loop {
         let began = Instant::now();
-        let t = t0.elapsed().as_secs_f32();
+        let t = seconds();
         let (view, cells, quit) = {
             let mut w = WANT.lock().unwrap();
             w.changed = false;
-            let cells = keys.as_ref().map(|k| frame(&w, k.make, &k.zones, t));
+            let cells = keys.as_ref().map(|k| {
+                let f = frame(&w, t);
+                k.cells.map(|i| f[i])
+            });
             (View { scene: w.scene, zones: w.zones, bar: w.bar, logo: w.logo }, cells, w.quit)
         };
         let mut failed = None;
         if let (Some(k), Some(c)) = (&keys, cells) {
             // sent again now and then: the keyboard drops a frame it has shown for long
-            let due = keys_sent.is_none_or(|(s, at)| s != c || at.elapsed() > Duration::from_secs(20));
+            let due = keys_sent.is_none_or(|(s, at)| differs(&s, &c) || at.elapsed() > Duration::from_secs(20));
             if due {
                 match k.show(&c) {
                     Ok(()) => keys_sent = Some((c, Instant::now())),
@@ -543,6 +587,7 @@ pub fn stop(thread: Option<JoinHandle<()>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keymap::cell_of;
 
     /// The frames written down in the protocol notes, checksums included.
     #[test]
@@ -565,14 +610,15 @@ mod tests {
     }
 
     fn want(scene: Scene) -> Want {
-        Want { scene, zones: [[200, 0, 0], [0, 200, 0], [0, 0, 200], [100, 100, 100]], painted: vec![(0x01, [1, 2, 3])], bar: LightCfg::default(), logo: LightCfg::default(), changed: false, quit: false }
+        Want { scene, keys: [[0; 3]; KEYS], zones: [[200, 0, 0], [0, 200, 0], [0, 0, 200], [100, 100, 100]], painted: vec![(0x01, [1, 2, 3])], bar: LightCfg::default(), logo: LightCfg::default(), changed: false, quit: false }
     }
 
     #[test]
     fn static_has_hard_edges_and_painted_keys() {
         let w = want(Scene::Zones { brightness: 50, sharp: true });
         for make in [Make::Sunrex, Make::Chicony] {
-            let f = frame(&w, make, &cell_zones(make), 0.0);
+            let f = frame(&w, 0.0);
+            let f = cell_keys(make).map(|i| f[i]);
             assert_eq!(f[cell_of(0x01, make).unwrap()], [1, 2, 3]);
             assert_eq!(f[cell_of(0x1E, make).unwrap()], [100, 0, 0]); // A
             assert_eq!(f[cell_of(0x4D, make).unwrap()], [50, 50, 50]); // number pad 6
@@ -583,7 +629,7 @@ mod tests {
     fn effects_stay_in_range() {
         for mode in 1..=5 {
             for i in 0..200 {
-                let c = effect_at(mode, 9, 1 + i as u8 % 2, [255, 128, 0], i as f32 * 0.13, i as f32 / 199.0);
+                let c = effect_at(mode, 9, 1 + i as u8 % 2, [255, 128, 0], i as f32 * 0.13, (i as f32 / 199.0, i as f32 % 7.0 / 6.0));
                 assert!(c.iter().all(|v| (0.0..=255.01).contains(v)), "{mode} {c:?}");
             }
         }

@@ -157,6 +157,8 @@ export global S {
     in-out property <bool> glow-keep-lit;
     in-out property <bool> glow-mirror;
     in property <[KeyCap]> keys;
+    // per-key keyboards: each key's colour now, in the order of `keys`
+    in property <[color]> live-keys;
 
     // single keys with colours of their own, on per-key keyboards
     in property <bool> key-lights;             // Pulse reaches every key of this keyboard
@@ -722,12 +724,13 @@ component Keyboard inherits Rectangle {
         y: -26px; height: root.height + 52px;
         background: @radial-gradient(circle, root.zcol[zz].transparentize(0.6) 0%, #00000000 68%);
     }
-    for k in S.keys : Rectangle {
+    for k[i] in S.keys : Rectangle {
         x: k.x * root.ux * 1px + 1.5px;
         y: k.y * root.uy * 1px + 1.5px;
         width: k.w * root.ux * 1px - 3px;
         height: k.h * root.uy * 1px - 3px;
-        property <color> kc: k.painted && S.effect == 0 && S.key-lights && !S.kb-idle-off ? k.colour.mix(#000, S.brightness / 100 * root.on(k.zone)) : root.zcol[k.zone];
+        property <color> kc: k.painted && S.effect == 0 && S.key-lights && !S.kb-idle-off ? k.colour.mix(#000, S.brightness / 100 * root.on(k.zone))
+            : S.key-lights && S.effect != 0 && !S.kb-idle-off ? S.live-keys[i].mix(#000, root.on(k.zone)) : root.zcol[k.zone];
         property <bool> wasd: (k.y == 1.8 && k.x == 2.5) || (k.y == 2.8 && (k.x == 1.75 || k.x == 2.75 || k.x == 3.75));
         border-radius: 3.5px;
         background: @linear-gradient(180deg, self.kc.transparentize(0.74) 0%, self.kc.transparentize(0.9) 100%);
@@ -1334,7 +1337,7 @@ component LightingPanel inherits Rectangle {
         }
         if S.effect == 6 : Rectangle {
             x: 0px; y: 0px; width: 732px; height: 210px;
-            Text { x: 0px; y: 72px; width: 320px; wrap: word-wrap; text: "The four zones follow the left, centre-left, centre-right and right of your screen."; color: S.haze; font-size: 13px; }
+            Text { x: 0px; y: 72px; width: 320px; wrap: word-wrap; text: S.key-lights ? "Every key follows the part of your screen it sits under." : "The four zones follow the left, centre-left, centre-right and right of your screen."; color: S.haze; font-size: 13px; }
             Text { x: 0px; y: 122px; text: "Reaction"; color: S.haze; font-size: 12.5px; }
             SlideSwitch { x: 0px; y: 142px; width: 300px; height: 36px; options: ["Fast", "Even", "Slow"]; index <=> S.glow-reaction; selected => { S.glow-changed(); } }
             Text { x: 340px; y: 0px; text: "Colour"; color: S.frost; font-size: 14px; }
@@ -1414,7 +1417,7 @@ component LightingPanel inherits Rectangle {
         }
         if S.effect == 14 : Rectangle {
             x: 0px; y: 0px; width: 732px; height: 210px;
-            Text { x: 0px; y: 66px; width: 310px; wrap: word-wrap; text: "Embers flicker across the keys, red to gold."; color: S.haze; font-size: 12.5px; }
+            Text { x: 0px; y: 66px; width: 310px; wrap: word-wrap; text: S.key-lights ? "Flames rise from the bottom row, gold to red." : "Embers flicker across the keys, red to gold."; color: S.haze; font-size: 12.5px; }
             Setting { x: 340px; y: 72px; width: 392px; label: "Burn with the CPU load"; note: "Brighter and faster as the CPU works harder";
                 Toggle { x: parent.width - self.width; y: 16px; checked <=> S.fire-load; toggled => { S.glow-changed(); } } }
         }
@@ -1732,9 +1735,9 @@ component LayersSheet inherits Sheet {
         text: "Small signals on top of your lighting. They show over Static and every effect Pulse draws; the keyboard's own effects (Wave, Neon...) run without them."; }
     VerticalLayout {
         x: 26px; y: 112px; width: 488px; spacing: 6px; alignment: start;
-        Setting { label: "Microphone muted"; note: "The right of the keyboard glows red while your mic is muted";
+        Setting { label: "Microphone muted"; note: S.key-lights ? "The keys at the top right glow red while your mic is muted" : "The right of the keyboard glows red while your mic is muted";
             Toggle { x: parent.width - self.width; y: 16px; checked <=> S.layer-mic; toggled => { S.extras-changed(); } } }
-        Setting { label: "Caps Lock"; note: "The left of the keyboard turns white while Caps Lock is on";
+        Setting { label: "Caps Lock"; note: S.key-lights ? "The Caps Lock key itself turns white while it is on" : "The left of the keyboard turns white while Caps Lock is on";
             Toggle { x: parent.width - self.width; y: 16px; checked <=> S.layer-caps; toggled => { S.extras-changed(); } } }
         Setting { label: "Battery low"; note: "Amber pulses at 20% and 10%, with any effect";
             Toggle { x: parent.width - self.width; y: 16px; checked <=> S.layer-battery; toggled => { S.extras-changed(); } } }

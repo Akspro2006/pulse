@@ -68,6 +68,40 @@ impl Band {
     }
 }
 
+/// Bands of the equaliser on per-key keyboards
+const EQ: usize = 16;
+
+/// Lets one band through (a two-pole band-pass).
+#[derive(Clone, Copy, Default)]
+struct Bp {
+    b: f32,
+    a1: f32,
+    a2: f32,
+    x1: f32,
+    x2: f32,
+    y1: f32,
+    y2: f32,
+}
+
+impl Bp {
+    fn new(hz: f32, rate: f32) -> Self {
+        let w = 2.0 * std::f32::consts::PI * (hz / rate).min(0.45);
+        let alpha = w.sin() / (2.0 * 2.6);
+        let a0 = 1.0 + alpha;
+        Bp { b: alpha / a0, a1: -2.0 * w.cos() / a0, a2: (1.0 - alpha) / a0, ..Default::default() }
+    }
+    fn step(&mut self, x: f32) -> f32 {
+        let y = self.b * (x - self.x2) - self.a1 * self.y1 - self.a2 * self.y2;
+        (self.x2, self.x1, self.y2, self.y1) = (self.x1, x, self.y1, y);
+        y
+    }
+}
+
+/// From 50 Hz to 12 kHz, evenly to the ear.
+fn eq_bank(rate: f32) -> [Bp; EQ] {
+    std::array::from_fn(|i| Bp::new(50.0 * 240f32.powf(i as f32 / (EQ - 1) as f32), rate))
+}
+
 fn hsv(h: f32, s: f32, v: f32) -> [f32; 3] {
     crate::glow::hsv_to_rgb(h.rem_euclid(1.0), s, v).map(|c| c * 255.0)
 }
@@ -77,6 +111,9 @@ pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<A
     let mut filt = [Lp::default(); 3];
     let mut bands = [Band::new(); 4];
     let mut whole = Band::new();
+    let mut eq = [Bp::default(); EQ];
+    let mut eq_bands = [Band::new(); EQ];
+    let mut eq_peaks = [0f32; EQ];
     let mut bass_avg = 0f32; // slow average of bass energy, for beats
     let mut beat = 0f32; // 1 on a beat, fading
     let mut since_beat = 1f32;
@@ -104,6 +141,7 @@ pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<A
             match Capture::open() {
                 Ok(c) => {
                     filt = [Lp::new(150.0, c.rate), Lp::new(800.0, c.rate), Lp::new(3000.0, c.rate)];
+                    eq = eq_bank(c.rate);
                     last_packet = Instant::now();
                     cap = Some(c);
                 }
@@ -120,6 +158,8 @@ pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<A
         // read everything that arrived since the last frame into band energies
         let mut energy = [0f32; 4];
         let mut n = 0usize;
+        let per_key = crate::lights::has_keyboard();
+        let mut eq_energy = [0f32; EQ];
         let mut failed = false;
         if let Some(c) = &mut cap {
             let got = c.read(&mut |x| {
@@ -129,6 +169,12 @@ pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<A
                 let b = [l1, l2 - l1, l3 - l2, x - l3];
                 for j in 0..4 {
                     energy[j] += b[j] * b[j];
+                }
+                if per_key {
+                    for (e, f) in eq_energy.iter_mut().zip(&mut eq) {
+                        let y = f.step(x);
+                        *e += y * y;
+                    }
                 }
                 n += 1;
             });
@@ -175,6 +221,7 @@ pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<A
             None => [hsv(0.965 + drift, 0.85, 1.0), hsv(0.085 + drift, 0.9, 1.0), hsv(0.54 + drift, 0.8, 1.0), hsv(0.75 + drift, 0.75, 1.0)],
         };
 
+        let mut keys = None;
         let mut zones = [[0f32; 3]; 4];
         match g.audio_style {
             1 => {
@@ -188,12 +235,20 @@ pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<A
                     let v = ripple[(z * 3).min(ripple.len() - 1)];
                     zones[z] = col.map(|c| c * (0.05 + 0.95 * v));
                 }
+                keys = per_key.then(|| crate::keyart::pulse(g.mirror, &ripple, col));
             }
             _ => {
                 // spectrum: bass left, treble right; a beat lifts the whole keyboard towards white
                 for z in 0..4 {
                     let v = 0.05 + 0.95 * lv[z];
                     zones[z] = std::array::from_fn(|i| (base[z][i] * v + 255.0 * beat * 0.22 * v).min(255.0));
+                }
+                if per_key {
+                    let levels: [f32; EQ] = std::array::from_fn(|i| eq_bands[i].step(if n > 0 { (eq_energy[i] / n as f32).sqrt() } else { 0.0 }, dt, gain));
+                    for (p, l) in eq_peaks.iter_mut().zip(&levels) {
+                        *p = (*p - dt * 0.7).max(*l);
+                    }
+                    keys = Some(crate::keyart::equaliser(g.mirror, &levels, &eq_peaks, &base, beat));
                 }
             }
         }
@@ -206,6 +261,15 @@ pub fn run(acer: Arc<Mutex<Option<Acer>>>, cfg: Arc<Mutex<GlowCfg>>, stop: Arc<A
                     zones[z][i] = zones[z][i] * (1.0 - idle_mix) + idle[i] * idle_mix;
                 }
             }
+        }
+        if let Some(mut k) = keys {
+            if idle_mix > 0.01 {
+                let idle = crate::keyart::draw(g.mirror, |x, y| crate::keyart::along(&base, x).map(|c| c * (0.10 + 0.08 * (t * 0.9 + x * 2.8 + y).sin())));
+                for (c, i) in k.iter_mut().zip(&idle) {
+                    *c = crate::fx::mix(*c, *i, idle_mix);
+                }
+            }
+            crate::fx::send_keys(k, bright);
         }
         if g.mirror {
             zones.reverse();
@@ -254,4 +318,30 @@ pub fn probe(secs: u64) -> String {
     }
     let rms = if samples > 0 { (sum / samples as f64).sqrt() } else { 0.0 };
     format!("audio: {} Hz, {samples} samples, rms {rms:.4}, peak {peak:.3}", c.rate)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tone lights its own part of the equaliser most.
+    #[test]
+    fn equaliser_bands() {
+        let rate = 48000.0;
+        for want in [1usize, 7, 13] {
+            let hz = 50.0 * 240f32.powf(want as f32 / 15.0);
+            let mut bank = eq_bank(rate);
+            let mut e = [0f32; EQ];
+            for i in 0..9600 {
+                let x = (i as f32 / rate * hz * std::f32::consts::TAU).sin();
+                for (e, f) in e.iter_mut().zip(&mut bank) {
+                    let y = f.step(x);
+                    *e += y * y;
+                }
+            }
+            let top = (0..EQ).max_by(|a, b| e[*a].total_cmp(&e[*b])).unwrap();
+            assert_eq!(top, want);
+            assert!(e[want] > 4.0 * e[(want + 3).min(15)]);
+        }
+    }
 }

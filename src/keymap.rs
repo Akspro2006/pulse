@@ -106,15 +106,22 @@ pub fn cell_of(scan: Scan, make: Make) -> Option<usize> {
     (c != 255).then_some(c as usize)
 }
 
-/// Each cell's zone: the one its key has in the window's picture, else by its column.
-pub fn cell_zones(make: Make) -> [usize; CELLS] {
-    let mut z = std::array::from_fn(|c| zone_at(cell_x(c)));
-    for k in picture() {
-        if let Some(c) = cell_of(k.scan, make) {
-            z[c] = k.zone;
+/// The key of the window's picture that each cell shows: its own, else the nearest.
+pub fn cell_keys(make: Make) -> [usize; CELLS] {
+    let spots = crate::keyart::spots();
+    let mut keys = std::array::from_fn(|c| {
+        // one make counts a column from the top, the other from the bottom
+        let row = if make == Make::Sunrex { c % 6 } else { 5 - c % 6 };
+        let (x, y) = (cell_x(c), (row as f32 + 0.5) / 6.0);
+        let far = |i: usize| ((spots[i].x - x) * 3.3).powi(2) + (spots[i].y - y).powi(2);
+        (0..spots.len()).min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap()
+    });
+    for (i, s) in spots.iter().enumerate() {
+        if let Some(c) = cell_of(s.scan, make) {
+            keys[c] = i;
         }
     }
-    z
+    keys
 }
 
 /// How far from the left a cell is, 0..1.
@@ -122,6 +129,7 @@ pub fn cell_x(cell: usize) -> f32 {
     ((cell / 6) as f32 / 20.0).min(1.0)
 }
 
+#[cfg(test)]
 /// Which of the four zones a place between left (0) and right (1) belongs to.
 pub fn zone_at(x: f32) -> usize {
     ((x * 4.0) as usize).min(3)
