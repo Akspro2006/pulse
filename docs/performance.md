@@ -47,7 +47,7 @@ and CPU the same way. CPU is a share of the whole processor (16 threads).
 | Window open, demo mode | **42 MB** working set, 13 MB private (Pulse 1.5: 176 MB / 99 MB) | Demo mode, window open, after it settles |
 | Window open and in front, everything moving | **1.6 to 2.2 % CPU** (Pulse 1.12.2: about 5 %) | Demo mode, four pages, 8 seconds each |
 | Reading the CPU and GPU load | **+4 MB** private (Pulse 1.12.2: +24 MB) | `pulse.exe --mem`: added memory after 20 readings |
-| Screen glow's capture | **+30 MB** private (Pulse 1.5: +49 MB) | Added memory when capture starts |
+| Screen glow's capture | **+18 MB** private (Pulse 1.12.2: +30 MB, Pulse 1.5: +49 MB) | Added memory when capture starts |
 | Phone remote and media controls | +13 MB working set, under 1 MB private | Added memory when started |
 | One keyboard colour update | **0.25 ms** (the Python / WMI prototype took 30 ms) | Timing the firmware call |
 | Reading all five sensors | **0.6 ms** | CPU and GPU temperature, system temperature, both fan speeds |
@@ -74,8 +74,8 @@ millisecond instead of tens of milliseconds, so reading every sensor once a seco
 measurable.
 
 **Screen glow works on the graphics card.** The screen is captured with DXGI Desktop
-Duplication, shrunk on the GPU (mipmaps) to a 120 × 67 grid, and only that grid is copied back
-to the CPU. The capture device is created single-threaded, without the driver's worker threads,
+Duplication, averaged on the GPU by a small shader straight into a 120 × 67 grid, and only that grid is
+copied back to the CPU. No full-size copy is made, which alone saves 11 MB. The capture device is created single-threaded, without the driver's worker threads,
 and released after 5 seconds of pause (for example while a full-screen game has exclusive
 access). Zone colours go to the keyboard only when they actually change.
 
