@@ -17,14 +17,14 @@ mod win;
 #[cfg(windows)]
 use win::Capture;
 #[cfg(windows)]
-pub use win::mic_muted;
+pub use win::{mic_muted, mute_mic};
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 use linux::Capture;
 #[cfg(target_os = "linux")]
-pub use linux::{ask_volume, mic_muted, speaker};
+pub use linux::{ask_volume, mic_muted, mute_mic, speaker};
 
 /// One-pole low-pass filter.
 #[derive(Clone, Copy, Default)]

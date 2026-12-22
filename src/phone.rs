@@ -181,7 +181,7 @@ fn state_json(a: &App) -> String {
             "nitro_state": a.nitro_state,
             "launch_key": launch_desc(&st),
             "learning": a.learn_until.is_some(),
-            "lock_popup": st.lock_popup,
+            "lock_popup": st.lock_popup, "wheel": st.wheel,
             "charge_sounds": st.charge_sounds, "charge_in": st.charge_in, "charge_out": st.charge_out, "charge_volume": st.charge_volume,
         },
     })
@@ -324,6 +324,12 @@ fn handle(a: &mut App, v: Value) {
             st.charge_out = int(&v, "charge_out").map_or(st.charge_out, crate::popups::sound);
             st.charge_volume = int(&v, "charge_volume").map_or(st.charge_volume, |x| x.clamp(0, 100) as u8);
         });
+    }
+    if let Some(x) = int(&v, "wheel") {
+        a.edit(|st| st.wheel = x.clamp(0, 2) as u8);
+        if let Some(ui) = &a.ui {
+            ui.global::<S>().set_wheel_mode(x.clamp(0, 2));
+        }
     }
     if let Some(plug) = flag(&v, "charge_try") {
         crate::popups::try_out(a, plug);

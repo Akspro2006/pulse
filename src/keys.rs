@@ -34,6 +34,10 @@ pub enum KeyEvent {
     Backlight(bool),
     /// The key taught as brighter (true) or dimmer, and its code
     LearnedLight(bool, u32),
+    /// Ctrl+Alt+W: the quick wheel
+    Wheel,
+    /// A key for the wheel while it is open (wheel::Key)
+    WheelKey(crate::wheel::Key),
     /// Caps (0), Num (1) or Scroll Lock (2) went on or off
     Lock(u8, bool),
 }
@@ -46,6 +50,55 @@ pub enum Shortcut {
 }
 
 pub static SHORTCUTS: AtomicBool = AtomicBool::new(true);
+/// The quick wheel is open: the arrows, Enter, Esc and 1 to 8 are its own until it closes.
+#[cfg(windows)]
+static WHEEL: AtomicBool = AtomicBool::new(false);
+/// Those of the wheel's keys that went down for the wheel: their release is kept from the game
+/// too, even after it closed. One bit each, see `wheel_bit`.
+#[cfg(windows)]
+static WHEEL_DOWN: AtomicU32 = AtomicU32::new(0);
+
+pub fn wheel_open(open: bool) {
+    #[cfg(windows)]
+    WHEEL.store(open, Relaxed);
+    #[cfg(not(windows))]
+    let _ = open; // its window has the focus and gets the keys itself
+}
+
+#[cfg(windows)]
+fn wheel_bit(vk: u32) -> u32 {
+    match vk {
+        0x25..=0x28 => 1 << (vk - 0x25),
+        0x0D => 1 << 4,
+        0x1B => 1 << 5,
+        _ => 1 << (6 + (vk - 0x31).min(8)),
+    }
+}
+
+/// A key of the wheel's: true to keep it from the app in front.
+#[cfg(windows)]
+fn for_the_wheel(k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL};
+    let Some(key) = crate::wheel::Key::from_vk(k.vkCode) else { return false };
+    let bit = wheel_bit(k.vkCode);
+    if !down {
+        return WHEEL_DOWN.fetch_and(!bit, Relaxed) & bit != 0;
+    }
+    if WHEEL_DOWN.load(Relaxed) & bit != 0 {
+        return true; // repeats while it is held
+    }
+    let held = |vk: u32| unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000 != 0;
+    // a key held since before the wheel opened stays the game's, and so do Ctrl and Alt combinations
+    if !WHEEL.load(Relaxed) || held(k.vkCode) || held(VK_CONTROL.0 as u32) || k.flags.0 & 0x20 != 0 {
+        return false;
+    }
+    WHEEL_DOWN.fetch_or(bit, Relaxed);
+    if let Some(tx) = TX.get() {
+        let _ = tx.send(KeyEvent::WheelKey(key));
+    }
+    true
+}
+
 #[cfg(windows)]
 static CAPS: AtomicBool = AtomicBool::new(false);
 /// Caps, Num and Scroll Lock being held down
@@ -268,6 +321,9 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 LOCK_HELD[which].store(false, Ordering::Relaxed);
             }
         }
+        if for_the_wheel(k, down) {
+            return LRESULT(1);
+        }
         if down && k.flags.0 & LLKHF_INJECTED_FLAG == 0 && crate::fx::TYPING_ON.load(Ordering::Relaxed) {
             let z = zone_of(k.scanCode, k.flags.0 & 1 != 0);
             crate::fx::KEY_HITS[z].fetch_add(1, Ordering::Relaxed);
@@ -321,9 +377,9 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     }
                 }
             }
-            // Ctrl+Alt+O overlay, P power mode, E effect, K lights (codes compared only, as
+            // Ctrl+Alt+O overlay, P power mode, E effect, K lights, W wheel (codes compared only, as
             // everywhere in this hook). The left Alt is required, so AltGr+E (€) etc. still type.
-            if down && matches!(k.vkCode, 0x4F | 0x50 | 0x45 | 0x4B) {
+            if down && matches!(k.vkCode, 0x4F | 0x50 | 0x45 | 0x4B | 0x57) {
                 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_LMENU, VK_SHIFT};
                 let held = |vk: u16| unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000 != 0;
                 if held(VK_CONTROL.0) && held(VK_LMENU.0) && !held(VK_SHIFT.0) {
@@ -332,6 +388,7 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                         _ if !SHORTCUTS.load(Ordering::Relaxed) => None,
                         0x50 => Some(KeyEvent::Shortcut(Shortcut::PowerMode)),
                         0x45 => Some(KeyEvent::Shortcut(Shortcut::Effect)),
+                        0x57 => Some(KeyEvent::Wheel),
                         _ => Some(KeyEvent::Shortcut(Shortcut::Lights)),
                     };
                     if let Some(ev) = ev {

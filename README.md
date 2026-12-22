@@ -56,7 +56,7 @@ profiles with an fps overlay, and a phone remote.
 | **Reversible** | Acer's app is switched off, not removed; uninstalling Pulse puts it back exactly as it was |
 | **Fan curves** | Draw a temperature-to-speed curve per fan, with a safety guard |
 | **Lighting Acer doesn't have** | 13 effects drawn by Pulse (Screen glow, Audio, Thermal, Typing, Aurora, Fire and more), effects you make and share yourself, a different effect on each quarter, night lighting, a game's keys lit up, layers, notification flash, presets |
-| **Games** | Per-game profiles, fps and 1 % low (DirectX, Vulkan, OpenGL), in-game overlay, game boost, session reports, throttle detector |
+| **Games** | A quick wheel on the NitroSense key, per-game profiles, fps and 1 % low (DirectX, Vulkan, OpenGL), in-game overlay, game boost, session reports, throttle detector |
 | **Phone remote** | Everything from your phone on the same Wi-Fi, plus an Android app with notifications, a widget and a quick-settings tile |
 | **Fast** | Window on screen in 0.08 s (NitroSense: 6.5 s, 11.7 s the first time) |
 | **Light** | 76 MB with the window open (NitroSense: 184 MB), 0.4 % CPU (NitroSense: 4.4 %) |
@@ -265,6 +265,7 @@ It:
 | Switch power mode | The switch at the top of the window, the tray menu, a game profile, or the phone |
 | See temperatures and switch modes quickly | Click the tray icon for the **quick panel**; double-click opens the window |
 | Show or hide the in-game overlay | `Ctrl` + `Alt` + `O` |
+| Change modes, sound, microphone or lights in a game | Press the **NitroSense key** in the game, or `Ctrl` + `Alt` + `W`, for the **quick wheel** |
 | Next power mode, next effect, lights off / on | `Ctrl` + `Alt` + `P`, `E` or `K` |
 | Change the keyboard brightness | The slider on the Lighting tab, or the keyboard's own Fn keys (Fn+F9 / F10 on the AN515-58) |
 | Close the window | The ✕ button; Pulse keeps running in the tray and frees the window's memory |
@@ -336,6 +337,7 @@ effects they support, with brightness.
 - **Game boost**: closes background apps you pick, the polite way, and reports the memory freed.
 - **Session reports** and a **weekly summary**; **cooling health** warns when the fans need cleaning.
 - **Throttle detector**: session reports say when the CPU or GPU slowed itself down from heat, for how long and by how much.
+- **Quick wheel** (NitroSense key in a game, or `Ctrl+Alt+W`): power mode, fans, sound, music, microphone, lights and overlay in a ring over the game, without leaving it.
 - **Shortcuts**: `Ctrl+Alt+P` next power mode, `Ctrl+Alt+E` next effect, `Ctrl+Alt+K` lights off / on.
 - **Quick panel** from the tray icon: temperatures, power mode, fans, effect and brightness in one click.
 
@@ -344,7 +346,8 @@ effects they support, with brightness.
 ### The NitroSense key
 Opens Pulse (PredatorSense key on Predators). With Acer's app switched off, the firmware stops
 reporting the key until someone asks for it; Pulse does that at start and after sleep, the way
-Acer's service did. **Teach the key** in Settings lets you pick another key instead.
+Acer's service did. **Teach the key** in Settings lets you pick another key instead. In a game it opens the
+quick wheel, and pressed again Pulse (Settings > Shortcuts changes that).
 
 ### Also
 - **Temperature alert**: the keyboard flashes red and the overlay shows why.
@@ -514,7 +517,7 @@ administrators, and so do Windows' graphics events used for fps.
   The setup adds its firewall rules, so Windows never asks: the local subnet is allowed on Private networks only, Public networks are blocked, and uninstalling removes both.
 - Screen glow reads a tiny shrunk copy of the screen on the graphics card to pick colours. Nothing is saved or sent.
 - The NitroSense key, the shortcuts and "Teach the key" compare key codes only. Typed keys are never recorded.
-  The lock key pop-up looks at Caps, Num and Scroll Lock only.
+  The lock key pop-up looks at Caps, Num and Scroll Lock only, and the quick wheel at its own keys while it is open.
   The Typing effect only counts which quarter of the keyboard a press was in, in memory, to light it; which key is never kept, logged or sent.
 - On Windows, everything Pulse keeps is in `%APPDATA%\Pulse` (settings, history, which apps drained the battery, log) and `C:\ProgramData\Pulse` (the backup of Acer's app).
 
@@ -567,6 +570,7 @@ APKs are signed with a debug key.
 | `src/model.rs` | Works out the laptop's keyboard, fans, power modes and Acer app |
 | `src/core.rs` | Background loop: sensors, fan curves, safety guard, lighting, profiles |
 | `src/glow.rs`, `audio.rs`, `fx.rs`, `media.rs` | Screen glow, Audio, Thermal and Album art lighting |
+| `src/wheel.rs` | The quick wheel (`wheel/draw.rs` paints it) |
 | `src/mixer.rs` | The effect mixer |
 | `src/battery.rs`, `src/sounds.rs` | Battery wear and drain; the charging sounds |
 | `src/popups.rs` | The lock key pop-up, and the window's side of those |

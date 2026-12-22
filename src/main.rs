@@ -46,6 +46,7 @@ mod stats;
 mod sys;
 #[cfg(windows)]
 mod uninstall;
+mod wheel;
 
 use crate::core::{Cmd, Shared, Telemetry};
 use crate::hw::{FanMode, Profile};
@@ -309,6 +310,8 @@ struct App {
     /// the lock-key pop-up, while it shows
     lock: Option<LockPopup>,
     lock_timer: Timer,
+    /// the quick wheel, while open
+    wheel: Option<wheel::Wheel>,
 }
 
 thread_local! {
@@ -453,6 +456,16 @@ fn launch_pressed() {
             return false;
         }
         a.last_launch = Instant::now();
+        if a.wheel.is_some() {
+            // a second press: Pulse itself
+            wheel::close(a);
+            open_window(a);
+            return false;
+        }
+        if wheel::wanted(a) {
+            wheel::open(a);
+            return false;
+        }
         true
     })
     .unwrap_or(false);
@@ -714,6 +727,7 @@ fn fill_settings(ui: &AppWindow, st: &Settings) {
     s.set_layer_caps(st.layer_caps);
     s.set_layer_battery(st.layer_battery);
     s.set_shortcuts_on(st.shortcuts);
+    s.set_wheel_mode(st.wheel as i32);
     s.set_tray_quick(st.tray_quick);
     s.set_overlay_corner(st.overlay_corner as i32);
     s.set_overlay_size(st.overlay_size as i32);
@@ -783,7 +797,7 @@ fn rules_edited(a: &mut App) {
 static OVERLAY_NEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn tell_core_visible(a: &App) {
-    let _ = a.tx.send(Cmd::Visible(a.ui.is_some() || a.overlay.is_some()));
+    let _ = a.tx.send(Cmd::Visible(a.ui.is_some() || a.overlay.is_some() || a.wheel.is_some()));
 }
 
 fn push_overlay(a: &App) {
@@ -840,6 +854,7 @@ fn extras_changed(a: &mut App) {
         st.game_keys = s.get_game_keys();
         st.game_color = from_color(s.get_game_color());
         st.shortcuts = s.get_shortcuts_on();
+        st.wheel = s.get_wheel_mode().clamp(0, 2) as u8;
         st.tray_quick = s.get_tray_quick();
         st.overlay_corner = s.get_overlay_corner().clamp(0, 3) as u8;
         st.overlay_size = s.get_overlay_size().clamp(0, 2) as u8;
@@ -1045,7 +1060,70 @@ fn place_overlay(o: &Overlay) {
     style_overlay(o.window(), OVERLAY_CORNER.load(Relaxed), OVERLAY_ALPHA.load(Relaxed));
 }
 
-/// Click-through, no focus, in a corner (4: bottom centre) of the screen the app in front is on.
+/// The quick wheel's window. Windows: over the game without its focus. Linux: like the quick
+/// panel, a window that takes the focus.
+fn new_wheel() -> Option<QuickWheel> {
+    let kind = if cfg!(windows) { &OVERLAY_NEXT } else { &QUICK_NEXT };
+    kind.store(true, std::sync::atomic::Ordering::Relaxed);
+    let made = QuickWheel::new();
+    kind.store(false, std::sync::atomic::Ordering::Relaxed);
+    made.ok()
+}
+
+/// In the middle of the screen. The mouse only counts where a pointer shows: a game that hides
+/// it keeps it in the middle, and a shot would be a click on the wheel.
+#[cfg(windows)]
+fn place_wheel(w: &QuickWheel) {
+    use windows::Win32::UI::WindowsAndMessaging::{CURSOR_SHOWING, CURSORINFO, GetCursorInfo};
+    let mut c = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
+    let pointer = unsafe { GetCursorInfo(&mut c) }.is_ok() && c.flags.0 & CURSOR_SHOWING.0 != 0;
+    w.set_mouse(pointer);
+    style_overlay(w.window(), if pointer { 5 } else { 6 }, 255);
+}
+
+#[cfg(target_os = "linux")]
+fn place_wheel(w: &QuickWheel) {
+    let Some(id) = x11_id(w.window()) else { return };
+    let sz = w.window().size();
+    desktop::x11::place_wheel(id, (sz.width, sz.height));
+}
+
+/// Windows can be put over the app in front.
+fn overlay_possible() -> bool {
+    #[cfg(target_os = "linux")]
+    return desktop::x11::there();
+    #[cfg(not(target_os = "linux"))]
+    true
+}
+
+/// Another app fills the whole screen, without a title bar: most likely a game.
+#[cfg(windows)]
+fn full_screen() -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    if nothing_in_front() {
+        return false;
+    }
+    unsafe {
+        let h = GetForegroundWindow();
+        let (mut r, mut mi) = (RECT::default(), MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() });
+        if GetWindowRect(h, &mut r).is_err() || !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
+            return false;
+        }
+        let m = mi.rcMonitor;
+        let title_bar = GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
+        !title_bar && r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn full_screen() -> bool {
+    desktop::x11::full_screen()
+}
+
+/// Click-through, no focus, in a corner (4: bottom centre, 6: middle; 5: middle, and takes
+/// clicks) of the screen the app in front is on.
 #[cfg(windows)]
 fn style_overlay(window: &slint::Window, corner: u8, alpha: u8) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -1060,7 +1138,8 @@ fn style_overlay(window: &slint::Window, corner: u8, alpha: u8) {
     };
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let want = (ex | (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize) & !(WS_EX_APPWINDOW.0 as isize);
+        let (through, no) = if corner == 5 { (0, WS_EX_TRANSPARENT.0) } else { (WS_EX_TRANSPARENT.0, 0) };
+        let want = (ex | (through | WS_EX_LAYERED.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize) & !((WS_EX_APPWINDOW.0 | no) as isize);
         if ex != want {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
         }
@@ -1071,8 +1150,8 @@ fn style_overlay(window: &slint::Window, corner: u8, alpha: u8) {
         if GetMonitorInfoW(mon, &mut mi).as_bool() {
             let sz = window.size();
             let m = (18.0 * window.scale_factor()) as i32;
-            let x = if corner == 4 { (mi.rcMonitor.left + mi.rcMonitor.right - sz.width as i32) / 2 } else if corner % 2 == 1 { mi.rcMonitor.left + m } else { mi.rcMonitor.right - sz.width as i32 - m };
-            let y = if corner == 4 { mi.rcMonitor.bottom - sz.height as i32 - m * 6 } else if corner >= 2 { mi.rcMonitor.bottom - sz.height as i32 - m } else { mi.rcMonitor.top + m };
+            let x = if corner >= 4 { (mi.rcMonitor.left + mi.rcMonitor.right - sz.width as i32) / 2 } else if corner % 2 == 1 { mi.rcMonitor.left + m } else { mi.rcMonitor.right - sz.width as i32 - m };
+            let y = if corner >= 5 { (mi.rcMonitor.top + mi.rcMonitor.bottom - sz.height as i32) / 2 } else if corner == 4 { mi.rcMonitor.bottom - sz.height as i32 - m * 6 } else if corner >= 2 { mi.rcMonitor.bottom - sz.height as i32 - m } else { mi.rcMonitor.top + m };
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
     }
@@ -2076,6 +2155,9 @@ fn wire(ui: &AppWindow) {
     s.on_lock_try(|| {
         with_app(|a| popups::lock(a, 0, true));
     });
+    s.on_wheel_try(|| {
+        with_app(wheel::open);
+    });
     s.on_mix_set(|z, e| {
         with_app(|a| popups::mix(a, z, e));
     });
@@ -2941,6 +3023,12 @@ notification events at: {}
                 keys::KeyEvent::LearnedLight(brighter, code) => {
                     with_app(|a| extras::taught(a, brighter, code));
                 }
+                keys::KeyEvent::Wheel => {
+                    with_app(wheel::toggle);
+                }
+                keys::KeyEvent::WheelKey(k) => {
+                    with_app(|a| wheel::key(a, k));
+                }
                 keys::KeyEvent::Lock(which, on) => {
                     with_app(|a| popups::lock(a, which, on));
                 }
@@ -3095,6 +3183,7 @@ notification events at: {}
         tray_click: Instant::now() - Duration::from_secs(5),
         lock: None,
         lock_timer: Timer::default(),
+        wheel: None,
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     with_app(|a| {
@@ -3217,6 +3306,24 @@ fn snapshot_mode(dir: std::path::PathBuf) {
                 });
             });
             Timer::single_shot(Duration::from_secs(4), || {
+                let _ = slint::quit_event_loop();
+            });
+            return;
+        }
+        // "PULSE_WHEEL_ONLY=path.bmp": the quick wheel, with part PULSE_WHEEL chosen
+        if let Some(v) = std::env::var_os("PULSE_WHEEL_ONLY") {
+            wheel::open(a);
+            if let Some(w) = &a.wheel {
+                w.ui.set_at(std::env::var("PULSE_WHEEL").ok().and_then(|n| n.parse().ok()).unwrap_or(0));
+            }
+            // no picture asked for: it stays, for trying its keys
+            let stay = !v.to_string_lossy().ends_with(".bmp");
+            Timer::single_shot(Duration::from_millis(if stay { 9000 } else { 1100 }), move || {
+                with_app(|a| {
+                    if let Some(buf) = a.wheel.as_ref().and_then(|w| w.ui.window().take_snapshot().ok()) {
+                        save_bmp(std::path::Path::new(&v), &buf);
+                    }
+                });
                 let _ = slint::quit_event_loop();
             });
             return;

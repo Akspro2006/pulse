@@ -200,6 +200,7 @@ fn client(mut s: UnixStream, tx: &Sender<KeyEvent>) {
                     "p" => Some(KeyEvent::Shortcut(Shortcut::PowerMode)),
                     "e" => Some(KeyEvent::Shortcut(Shortcut::Effect)),
                     "k" => Some(KeyEvent::Shortcut(Shortcut::Lights)),
+                    "w" => Some(KeyEvent::Wheel),
                     _ => None,
                 },
                 "k" => arg.parse::<u32>().ok().filter(|_| LEARNING.swap(false, Ordering::Relaxed)).map(|c| match LEARN_LIGHT.load(Ordering::Relaxed) {
@@ -333,6 +334,7 @@ impl Keys {
             25 if cfg.shortcuts => "p",
             18 if cfg.shortcuts => "e",
             37 if cfg.shortcuts => "k",
+            17 if cfg.shortcuts => "w",
             _ => "",
         };
         if combo && !which.is_empty() && value != 0 {

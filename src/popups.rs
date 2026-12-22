@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 /// How long the lock-key pop-up stays.
-const STAY: Duration = Duration::from_millis(1800);
+const STAY: Duration = Duration::from_millis(2000);
 
 /// Shows "Caps Lock on" for a moment. Another press while it is up changes it in place.
 pub fn lock(a: &mut App, which: u8, on: bool) {
@@ -18,17 +18,23 @@ pub fn lock(a: &mut App, which: u8, on: bool) {
     if !crate::desktop::x11::there() {
         return;
     }
-    if a.lock.is_none() {
+    let fresh = a.lock.is_none();
+    if fresh {
         // the attributes hook runs when the window object is made, so flag it around `new`
         OVERLAY_NEXT.store(true, Ordering::Relaxed);
         let made = LockPopup::new();
         OVERLAY_NEXT.store(false, Ordering::Relaxed);
         let Ok(w) = made else { return };
+        w.global::<S>().set_reduce_motion(!crate::sys::animations_enabled());
         a.lock = Some(w);
     }
     let w = a.lock.as_ref().unwrap();
+    if fresh || w.get_which() != which as i32 {
+        w.set_lit(!on); // as it was: the change is then seen
+    }
     w.set_which(which as i32);
     w.set_on(on);
+    w.set_down(true);
     let _ = w.show();
     place(w);
     for ms in [15u64, 60, 250] {
@@ -37,6 +43,12 @@ pub fn lock(a: &mut App, which: u8, on: bool) {
             if let Some(w) = w.upgrade() {
                 place(&w);
                 w.set_shown(true);
+                if ms == 60 {
+                    w.set_lit(on);
+                }
+                if ms == 250 {
+                    w.set_down(false);
+                }
             }
         });
     }

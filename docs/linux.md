@@ -93,7 +93,7 @@ Everything the Windows version does. Where Linux works differently:
 | Game profiles, game boost, session reports, app names and icons | The same. Windows games (Proton, Wine) go by their own `.exe` |
 | fps and 1 % low | Games on X11 or XWayland, which covers nearly all, Proton included. Not games that draw straight to Wayland, nor OpenGL with NVIDIA's driver on an X11 session |
 | In-game overlay, quick panel | The same; on Wayland they need XWayland, which every big desktop has |
-| Ctrl+Alt+P / E / K / O | The same, but the app in front gets the key press too |
+| Ctrl+Alt+P / E / K / W / O | The same, but the app in front gets the key press too |
 | Super and menu key lock, backlight off when idle | The same, through [the key helper](#the-key-helper) |
 | Notification flash | Any notification an app sends to the desktop |
 | Sticky Keys shortcut | GNOME, KDE, Cinnamon, MATE; hidden elsewhere |

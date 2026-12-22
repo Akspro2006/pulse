@@ -225,9 +225,9 @@ If you change the lighting by hand at night, yours stays until the next evening.
 | Keyboard light timeout | Off after 30 s without input |
 | **Laptop options** | USB charging while the laptop is off (never, or until the battery is at 30, 20 or 10 %), the start-up sound, and teaching the keyboard light keys. Shows only what your laptop has |
 | Start with Windows | In the tray at sign-in |
-| **Pop-ups and sounds** | **Lock key pop-up**: "Caps Lock on" for two seconds at the bottom of the screen when Caps, Num or Scroll Lock changes (on by default). It takes no clicks and no focus. **Charging sounds**: see below |
+| **Pop-ups and sounds** | **Lock key pop-up**: a key that presses down and lights up at the bottom of the screen for two seconds when Caps, Num or Scroll Lock changes, with what that means for typing (on by default). It takes no clicks and no focus. **Charging sounds**: see below |
 | Overlay, notification flash, alert temperature | As above |
-| Shortcuts | Keyboard shortcuts on or off; the tray icon opens the quick panel or the window |
+| Shortcuts | Keyboard shortcuts on or off; what the NitroSense key opens; the tray icon opens the quick panel or the window |
 
 ### Charging sounds
 Pulse plays a sound of its own when the charger goes in, and another when it comes out (on by default). There are six sets, Glass, Power up, Marimba, Arcade, Reactor and Soft, plus "No sound". The two moments are chosen separately, with a volume, and a click plays them.
@@ -244,6 +244,7 @@ Work everywhere, in games too. They need the left Alt key, so AltGr characters (
 | `Ctrl+Alt+P` | Next power mode; the keys flash its colour |
 | `Ctrl+Alt+E` | Next lighting effect |
 | `Ctrl+Alt+K` | Keyboard lights off, and back on at the brightness they had |
+| `Ctrl+Alt+W` | The [quick wheel](#the-quick-wheel) |
 | `Ctrl+Alt+O` | Show or hide the overlay |
 
 The **speaker button** in the title bar opens the laptop's audio app (DTS:X Ultra, Realtek Audio Console or Acer Purified Voice, whichever is installed).
@@ -255,6 +256,27 @@ firmware event, which Pulse switches on at start and after sleep, as Acer's serv
 **Teach the key** lets you use another key instead. Ordinary keys (letters, Win, Shift and so on)
 are refused, so a stray press can't take over a key you type with. Pulse compares key codes
 only; it never records what you type.
+
+### The quick wheel
+A ring in the middle of the screen, over the game, for the things worth changing mid-match: power
+mode, fans, overlay, sound, music, microphone, keyboard lights and effect. Bars on the rim show
+how far each is turned up, and two arcs around the middle the temperatures. Only what your laptop
+has is shown.
+
+- **Opening it**: the NitroSense key while an app is full screen or has a game profile, or
+  `Ctrl+Alt+W` anywhere. Pressing the key again in the wheel opens Pulse. Settings > Shortcuts
+  sets what the key opens: Pulse, the wheel in games, or always the wheel. (The key only reports
+  that it was pressed, never that it was let go, so "hold it down" isn't possible.)
+- **Using it**: ← → choose, ↑ ↓ or Enter change, 1 to 8 change a part at once, Esc closes. Where
+  a mouse pointer shows, hover, click and scroll work too. It closes by itself after six seconds.
+- **Windows**: the game keeps the focus. Only while the wheel is open, the arrows, Enter, Esc and
+  1 to 8 go to it and not to the game; every other key still reaches the game. In a game that
+  hides the pointer, clicks go to the game.
+- **Linux**: the wheel takes the focus while it is open, as Pulse's key helper never holds keys
+  back. It needs X11 or XWayland, and can't tell that a native Wayland app is full screen: give
+  the game a profile, or use the shortcut.
+- A game in exclusive full screen covers the wheel, as it does every overlay; use borderless or
+  windowed full screen.
 
 ## Tray
 

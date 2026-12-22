@@ -22,6 +22,9 @@ export struct MyFx { name: string, on: bool, colors: [color] }
 // what used the battery: an app, or (not app) the laptop itself
 export struct DrainApp { name: string, icon: image, app: bool, share: float, wh: float }
 
+// one part of the quick wheel: x and y are the middle of its slice
+export struct WheelItem { name: string, value: string, note: string, icon: int, tint: color, on: bool, x: float, y: float }
+
 export struct AppItem {
     exe: string,
     name: string,
@@ -217,6 +220,10 @@ export global S {
     out property <[string]> charge-names: ["Glass", "Power up", "Marimba", "Arcade", "Reactor", "Soft", "No sound"];
     callback popups-changed(int);              // 1, 2: also play the plug-in or unplug sound
     callback lock-try();
+
+    // ---- quick wheel
+    in-out property <int> wheel-mode: 1;       // the NitroSense key: 0 opens Pulse, 1 the wheel in games, 2 the wheel
+    callback wheel-try();
 
     // ---- battery health
     in-out property <bool> bat-open;
@@ -2221,9 +2228,9 @@ component OverlaySheet inherits Sheet {
 }
 
 component ShortcutsSheet inherits Sheet {
-    w: 560px; h: 456px;
+    w: 560px; h: 606px;
     dismiss => { S.shortcuts-open = false; }
-    Text { x: 26px; y: 22px; text: "Shortcuts and tray"; color: S.frost; font-size: 19px; font-weight: 600; }
+    Text { x: 26px; y: 22px; text: "Shortcuts"; color: S.frost; font-size: 19px; font-weight: 600; }
     Setting {
         x: 26px; y: 56px; width: 508px; label: "Keyboard shortcuts"; note: "Work everywhere, in games too";
         Toggle { x: parent.width - self.width; y: 16px; checked <=> S.shortcuts-on; toggled => { S.extras-changed(); } }
@@ -2232,20 +2239,31 @@ component ShortcutsSheet inherits Sheet {
         { keys: "Ctrl + Alt + P", what: "Next power mode (the keys flash its colour)" },
         { keys: "Ctrl + Alt + E", what: "Next lighting effect" },
         { keys: "Ctrl + Alt + K", what: "Keyboard lights off and back on" },
+        { keys: "Ctrl + Alt + W", what: "The quick wheel" },
         { keys: "Ctrl + Alt + O", what: "Show or hide the in-game overlay" },
     ] : Rectangle {
         x: 26px; y: 126px + i * 40px; width: 508px; height: 34px;
-        opacity: S.shortcuts-on || i == 3 ? 1 : 0.45;
+        opacity: S.shortcuts-on || i == 4 ? 1 : 0.45;
         Rectangle {
             x: 0px; width: 132px; height: 28px; y: 3px; border-radius: 6px; background: #0a1120; border-width: 1px; border-color: S.wire;
             Text { text: k.keys; color: S.frost; font-size: 13px; }
         }
         Text { x: 148px; text: k.what; color: S.haze; font-size: 13.5px; }
     }
-    Text { x: 26px; y: 292px; width: 508px; wrap: word-wrap; color: S.haze; font-size: 12.5px;
+    Rectangle { x: 26px; y: 362px; width: 508px; height: 1px; background: S.wire; }
+    Text { x: 26px; y: 376px; text: "The " + S.acer-app + " key opens"; color: S.frost; font-size: 15px; }
+    TextButton { x: root.w - self.width - 26px; y: 368px; label: "Show the wheel"; clicked => { S.wheel-try(); } }
+    SlideSwitch {
+        x: 26px; y: 410px; width: 508px; height: 38px;
+        options: ["Pulse", "Wheel in games", "Wheel"];
+        index <=> S.wheel-mode; selected => { S.extras-changed(); }
+    }
+    Text { x: 26px; y: 456px; text: S.wheel-mode == 0 ? "Ctrl + Alt + W still opens the wheel." : S.wheel-mode == 1 ? "In full-screen games the wheel, elsewhere Pulse. Press it again for Pulse." : "Press it again in the wheel and Pulse opens."; color: S.haze; font-size: 12.5px; }
+    Rectangle { x: 26px; y: 482px; width: 508px; height: 1px; background: S.wire; }
+    Text { x: 26px; y: 332px; width: 508px; wrap: word-wrap; color: S.haze; font-size: 12.5px;
         text: "Pulse only watches for these key combinations. It never records what you type."; }
     Setting {
-        x: 26px; y: 322px; width: 508px; label: "Quick panel from the tray"; note: "Clicking the tray icon opens a small panel; double-click opens Pulse";
+        x: 26px; y: 488px; width: 508px; label: "Quick panel from the tray"; note: "Clicking the tray icon opens a small panel; double-click opens Pulse";
         Toggle { x: parent.width - self.width; y: 16px; checked <=> S.tray-quick; toggled => { S.extras-changed(); } }
     }
     TextButton { x: root.w - self.width - 26px; y: root.h - 58px; label: "Done"; primary: true; clicked => { S.shortcuts-open = false; } }
@@ -2848,25 +2866,187 @@ export component LockPopup inherits Window {
     in property <int> which;           // 0 Caps, 1 Num, 2 Scroll
     in property <bool> on;
     in property <bool> shown;
+    in property <bool> lit;            // follows `on` a moment later, so the light is seen to change
+    in property <bool> down;           // the key is being pressed
     title: "Pulse lock keys";
     no-frame: true;
     always-on-top: true;
     background: transparent;
-    width: 224px; height: 60px;
+    width: 316px; height: 100px;
     default-font-family: "Bahnschrift";
+    property <float> glow: root.lit ? 1 : 0;
+    animate glow { duration: S.reduce-motion ? 0ms : 320ms; easing: ease-out; }
     Rectangle {
-        x: 0px; y: root.shown ? 0px : 10px; width: parent.width; height: 50px;
+        x: 0px; y: root.shown ? 0px : 12px; width: parent.width; height: 86px;
         opacity: root.shown ? 1 : 0;
-        animate opacity, y { duration: S.reduce-motion ? 0ms : 140ms; easing: ease-out; }
-        border-radius: 14px; background: #0c1322f4; border-width: 1px; border-color: root.on ? S.glacier.transparentize(0.35) : #ffffff24;
-        // the key, with its light
+        animate opacity { duration: S.reduce-motion ? 0ms : 140ms; easing: ease-out; }
+        animate y { duration: S.reduce-motion ? 0ms : 260ms; easing: ease-out-back; }
+        border-radius: 20px; background: #0c1322; border-width: 1px; border-color: S.wire.mix(S.glacier, 1 - root.glow * 0.45);
+        // the light the key throws on the card
+        Rectangle { x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px; border-radius: 19px; opacity: root.glow; background: @linear-gradient(90deg, #3fd0ff38 0%, #3fd0ff14 30%, #3fd0ff00 60%); }
+        // the key: its side, and the top that goes down when pressed
+        Rectangle { x: 17px; y: 18px; width: 54px; height: 53px; border-radius: 12px; background: #050912; }
         Rectangle {
-            x: 10px; y: 10px; width: 30px; height: 30px; border-radius: 7px;
-            background: root.on ? S.glacier.transparentize(0.75) : #1a2540; border-width: 1px; border-color: root.on ? S.glacier : S.wire;
-            Text { text: ["A", "1", "↕"][root.which]; color: root.on ? S.frost : S.haze; font-size: 16px; font-weight: 600; }
+            x: 17px; y: root.down ? 18px : 13px; width: 54px; height: 50px; border-radius: 12px;
+            animate y { duration: S.reduce-motion ? 0ms : 110ms; easing: ease-out; }
+            background: @linear-gradient(180deg, #24324f 0%, #18233b 100%);
+            border-width: 1.5px; border-color: S.wire.mix(S.glacier, 1 - root.glow);
+            Rectangle { border-radius: 12px; opacity: root.glow; background: #3fd0ff2e; }
+            Text {
+                text: root.which == 0 ? (root.on ? "A" : "a") : root.which == 1 ? (root.on ? "8" : "↑") : "↕";
+                color: S.haze.mix(#ffffff, 1 - root.glow); font-size: 25px; font-weight: 600;
+            }
+            Rectangle { x: parent.width - 13px; y: 7px; width: 6px; height: 6px; border-radius: 3px; background: #0a1120.mix(S.glacier, 1 - root.glow); }
         }
-        Text { x: 52px; text: ["Caps Lock", "Num Lock", "Scroll Lock"][root.which]; color: S.frost; font-size: 16px; }
-        Text { x: parent.width - self.width - 16px; text: root.on ? "On" : "Off"; color: root.on ? S.glacier : S.haze; font-size: 16px; font-weight: 600; }
+        Text { x: 90px; y: 18px; text: ["Caps Lock", "Num Lock", "Scroll Lock"][root.which]; color: S.frost; font-size: 19px; font-weight: 600; }
+        Text { x: parent.width - self.width - 20px; y: 18px; text: root.on ? "On" : "Off"; color: root.on ? S.glacier : S.haze; font-size: 19px; font-weight: 600; }
+        Text {
+            x: 90px; y: 47px; color: S.haze; font-size: 13.5px;
+            text: root.which == 0 ? (root.on ? "You type in CAPITALS" : "You type in small letters")
+                : root.which == 1 ? (root.on ? "The number pad types numbers" : "The number pad moves the cursor")
+                : (root.on ? "Arrow keys scroll the page" : "Arrow keys move the cursor");
+        }
+        // a line of light that runs out from under the key
+        Rectangle { x: 90px; y: 71px; width: parent.width - 110px; height: 3px; border-radius: 1.5px; background: S.wire.transparentize(0.4);
+            Rectangle { x: 0px; width: parent.width * root.glow; border-radius: 1.5px; background: S.glacier; }
+        }
+    }
+}
+
+// ======================================================================= quick wheel
+component WheelKey inherits Rectangle {
+    in property <string> t;
+    width: Math.max(22px, k.preferred-width + 12px); height: 22px; border-radius: 6px;
+    background: #1b2742; border-width: 1px; border-color: #3a4c74;
+    k := Text { text: root.t; color: S.frost; font-size: 12px; }
+}
+component WheelWord inherits Rectangle {
+    in property <string> t;
+    in property <bool> last;
+    width: k.preferred-width + (root.last ? 2px : 12px); height: 22px;
+    k := Text { x: 0px; text: root.t; color: S.haze; font-size: 12.5px; }
+}
+// Over the game: a ring of the things worth changing in the middle of a match. The keys
+// (arrows, Enter, 1 to 8) or the mouse; the middle says what is chosen.
+export component QuickWheel inherits Window {
+    in property <[WheelItem]> items;
+    in-out property <int> at;                  // the chosen part, -1 none
+    in property <bool> shown;
+    in property <bool> mouse: true;
+    in property <string> cpu;
+    in property <string> gpu;
+    out property <bool> focused: fs.has-focus;
+    pure callback part-at(float, float) -> int;
+    in property <image> ring;
+    callback moved();
+    callback turned();
+    changed at => { root.turned(); }
+    callback act(int);                         // 0 click, 1 up, -1 down
+    callback middle();
+    callback leave();
+    callback key(int);
+    title: "Pulse wheel";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: 520px; height: 568px;
+    default-font-family: "Bahnschrift";
+    forward-focus: fs;
+    property <WheelItem> now: root.items[Math.max(0, root.at)];
+    property <bool> in-middle: root.at == -1;
+    pure function picture(i: int) -> image {
+        if (i >= 100) { return S.mode-icon(i - 100); }
+        if (i == 0) { return @image-url("icons/fan.svg"); }
+        if (i == 1) { return @image-url("icons/keyboard.svg"); }
+        if (i == 2) { return @image-url("icons/sun.svg"); }
+        if (i == 3) { return @image-url("icons/mic.svg"); }
+        if (i == 4) { return @image-url("icons/mic_off.svg"); }
+        if (i == 5) { return @image-url("icons/speaker.svg"); }
+        if (i == 6) { return @image-url("icons/speaker_off.svg"); }
+        if (i == 7) { return @image-url("icons/play.svg"); }
+        if (i == 8) { return @image-url("icons/pause.svg"); }
+        return @image-url("icons/dashboard.svg");
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow) { root.key(37); }
+            else if (e.text == Key.UpArrow) { root.key(38); }
+            else if (e.text == Key.RightArrow) { root.key(39); }
+            else if (e.text == Key.DownArrow) { root.key(40); }
+            else if (e.text == Key.Return) { root.key(13); }
+            else if (e.text == Key.Escape) { root.key(27); }
+            else if (e.text.is-float()) { root.key(48 + e.text.to-float()); }
+            else { return reject; }
+            return accept;
+        }
+        Rectangle {
+            x: 0px; y: 0px; width: root.width; height: root.height;
+            opacity: root.shown ? 1 : 0;
+            animate opacity { duration: S.reduce-motion ? 0ms : 110ms; easing: ease-out; }
+            // the ring itself: wheel/draw.rs
+            Image { x: 0px; y: 0px; width: 520px; height: 520px; source: root.ring; }
+            for t[i] in root.items : Rectangle {
+                property <bool> chosen: i == root.at;
+                property <float> big: self.chosen ? 1 : 0;
+                animate big { duration: S.reduce-motion ? 0ms : 200ms; easing: ease-out-back; }
+                x: t.x * 1px - 44px + (t.x - 260) / 156 * 5px * self.big; y: t.y * 1px - 34px + (t.y - 260) / 156 * 5px * self.big;
+                width: 88px; height: 62px;
+                Image {
+                    x: (parent.width - self.width) / 2; y: 6px - 3px * parent.big; width: 28px + 6px * parent.big; height: self.width;
+                    source: root.picture(t.icon); colorize: parent.chosen ? #ffffff : t.on ? t.tint : S.haze;
+                }
+                Text {
+                    x: 0px; y: 42px; width: 88px; horizontal-alignment: center; overflow: elide;
+                    text: t.value; color: parent.chosen ? #ffffff : t.on ? S.frost : S.haze; font-size: 13px; font-weight: parent.chosen ? 600 : 400;
+                }
+            }
+            // on the hub: what is chosen, and how hot it is
+            Rectangle {
+                x: 163px; y: 163px; width: 194px; height: 194px;
+                if !root.in-middle : Rectangle {
+                    Text { x: 20px; y: 34px; width: 154px; horizontal-alignment: center; text: root.now.name; color: root.now.tint; font-size: 15px; }
+                    Text { x: 12px; y: 54px; width: 170px; horizontal-alignment: center; overflow: elide; text: root.now.value; color: #ffffff; font-size: 27px; font-weight: 600; }
+                    Text { x: 16px; y: 91px; width: 162px; horizontal-alignment: center; overflow: elide; text: root.now.note; color: S.frost.mix(S.haze, 0.35); font-size: 12.5px; }
+                }
+                if root.in-middle : Text { y: 62px; text: "Open Pulse"; color: #ffffff; font-size: 24px; font-weight: 600; }
+                for t[i] in [root.cpu, root.gpu] : Rectangle {
+                    x: i == 0 ? 36px : 98px; y: 122px; width: 60px; height: 44px;
+                    Text { y: 0px; text: t; color: #ffffff; font-size: 18px; }
+                    Text { y: 22px; text: i == 0 ? "CPU" : "GPU"; color: S.haze; font-size: 11.5px; }
+                }
+            }
+            // the keys that work it
+            Rectangle {
+                x: (parent.width - self.width) / 2; y: 526px; width: keys.preferred-width + 28px; height: 38px; border-radius: 19px;
+                background: #0c1322; border-width: 1px; border-color: S.wire;
+                keys := HorizontalLayout {
+                    x: 14px; y: 8px; height: 22px; spacing: 5px; alignment: start;
+                    WheelKey { t: "←"; } WheelKey { t: "→"; } WheelWord { t: "Choose"; }
+                    WheelKey { t: "↑"; } WheelKey { t: "↓"; } WheelWord { t: "Change"; }
+                    WheelKey { t: "Esc"; } WheelWord { t: "Close"; last: true; }
+                }
+            }
+        }
+        if root.mouse : TouchArea {
+            x: 0px; y: 0px; width: root.width; height: root.height;
+            mouse-cursor: pointer;
+            moved => { }
+            changed mouse-x => { root.point(self.mouse-x / 1px, self.mouse-y / 1px); }
+            changed mouse-y => { root.point(self.mouse-x / 1px, self.mouse-y / 1px); }
+            clicked => {
+                if (root.part-at(self.mouse-x / 1px, self.mouse-y / 1px) == -1) { root.middle(); }
+                else if (root.part-at(self.mouse-x / 1px, self.mouse-y / 1px) >= 0) { root.act(0); }
+                else { root.leave(); }
+            }
+            scroll-event(e) => {
+                if (e.delta-y != 0 && root.at >= 0) { root.act(e.delta-y > 0 ? 1 : -1); }
+                return accept;
+            }
+        }
+    }
+    function point(x: float, y: float) {
+        root.moved();
+        if (root.part-at(x, y) >= -1) { root.at = root.part-at(x, y); }
     }
 }
 

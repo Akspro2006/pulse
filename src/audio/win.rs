@@ -95,3 +95,20 @@ pub fn mic_muted() -> Option<bool> {
         })
     }
 }
+
+/// Mutes the microphone, or puts it back on: the one for calls and the default one, which may
+/// be two devices.
+pub fn mute_mic(mute: bool) {
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eCommunications, eConsole};
+    use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+    unsafe {
+        let Ok(en) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return };
+        for role in [eCommunications, eConsole] {
+            let vol = en.GetDefaultAudioEndpoint(eCapture, role).and_then(|d| d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None));
+            if let Ok(v) = vol {
+                let _ = v.SetMute(mute, std::ptr::null());
+            }
+        }
+    }
+}

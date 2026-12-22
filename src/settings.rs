@@ -338,6 +338,8 @@ pub struct Settings {
     pub light_keys: [u32; 2],
     /// This laptop's keyboard light keys were seen working
     pub light_keys_seen: bool,
+    /// The NitroSense key and the quick wheel: 0 opens Pulse, 1 the wheel in games, 2 always the wheel
+    pub wheel: u8,
     /// A small pop-up when Caps, Num or Scroll Lock changes
     pub lock_popup: bool,
     /// Pulse's sounds for the charger, instead of the system's (sounds::NAMES)
@@ -559,6 +561,7 @@ impl Default for Settings {
             gpu_codes_boot: 0,
             light_keys: [0; 2],
             light_keys_seen: false,
+            wheel: 1,
             lock_popup: true,
             charge_sounds: true,
             charge_in: 0,

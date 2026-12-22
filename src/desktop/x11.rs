@@ -17,9 +17,10 @@ pub struct X {
     atoms: HashMap<&'static str, Atom>,
 }
 
-const ATOMS: [&str; 12] = [
+const ATOMS: [&str; 13] = [
     "_NET_ACTIVE_WINDOW", "_NET_CLIENT_LIST", "_NET_CLIENT_LIST_STACKING", "_NET_WM_PID", "_NET_CLOSE_WINDOW", "_NET_WORKAREA",
     "_NET_WM_WINDOW_OPACITY", "_NET_WM_STATE", "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER", "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DESKTOP",
+    "_NET_WM_STATE_FULLSCREEN",
 ];
 
 impl X {
@@ -240,6 +241,33 @@ pub fn place_quick(w: u32, size: (u32, u32), margin: i32) {
         }
         x.message(w, "_NET_ACTIVE_WINDOW", [2, 0, 0, 0, 0]);
         Some(())
+    });
+}
+
+/// The app in front fills its screen (native Wayland windows don't show up here).
+pub fn full_screen() -> bool {
+    with(|x| {
+        let w = x.active()?;
+        Some(x.pid(w) != std::process::id() && x.numbers(w, "_NET_WM_STATE").contains(&x.atom("_NET_WM_STATE_FULLSCREEN")))
+    })
+    .unwrap_or(false)
+}
+
+/// The quick wheel: in the middle of the screen the app in front is on, with the focus.
+pub fn place_wheel(w: u32, size: (u32, u32)) {
+    with(|x| {
+        let front = x.active().filter(|a| *a != w).and_then(|a| x.rect(a)).map(|r| (r[0] + r[2] / 2, r[1] + r[3] / 2));
+        let m = match front.or_else(|| x.rect(w).map(|r| (r[0] + r[2] / 2, r[1] + r[3] / 2))) {
+            Some((px, py)) => x.monitor_at(px, py)?,
+            None => x.monitor_at(i32::MIN, 0)?,
+        };
+        let at = (m[0] + (m[2] - size.0 as i32) / 2, m[1] + (m[3] - size.1 as i32) / 2);
+        x.conn.configure_window(w, &ConfigureWindowAux::new().x(at.0).y(at.1).stack_mode(StackMode::ABOVE)).ok()?;
+        for s in ["_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER"] {
+            x.message(w, "_NET_WM_STATE", [1, x.atom(s), 0, 2, 0]);
+        }
+        x.message(w, "_NET_ACTIVE_WINDOW", [2, 0, 0, 0, 0]);
+        x.conn.flush().ok()
     });
 }
 

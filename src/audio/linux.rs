@@ -159,6 +159,15 @@ pub fn mic_muted() -> Option<bool> {
     MIXER.lock().unwrap().as_ref()?.mic_muted
 }
 
+/// Mutes the default microphone, or puts it back on.
+pub fn mute_mic(mute: bool) {
+    if pactl(&["set-source-mute", "@DEFAULT_SOURCE@", if mute { "1" } else { "0" }]).is_some() {
+        if let Some(m) = MIXER.lock().unwrap().as_mut() {
+            m.mic_muted = Some(mute);
+        }
+    }
+}
+
 /// Output volume (0-100) and mute.
 pub fn speaker() -> Option<(u8, bool)> {
     watch();
