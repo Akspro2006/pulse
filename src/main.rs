@@ -2965,6 +2965,16 @@ fn snapshot_mode(dir: std::path::PathBuf) {
             let s = ui.global::<S>();
             s.set_rules(rules_model(&sample));
             s.set_active_rule("valorant.exe".into());
+            // every setting, also those this machine lacks a part for
+            #[cfg(target_os = "linux")]
+            {
+                s.set_has_overlay(true);
+                s.set_has_sticky(true);
+                s.set_has_key_lock(true);
+                s.set_has_idle(true);
+                s.set_has_updates(true);
+                s.set_auto_update(true);
+            }
         }
     });
     let step = Rc::new(std::cell::Cell::new(0));

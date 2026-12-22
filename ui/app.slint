@@ -303,7 +303,8 @@ component SlideSwitch inherits Rectangle {
         Text {
             text: o;
             color: i == root.index ? S.night : (ta.has-hover ? S.frost : S.haze);
-            font-size: 14px; font-weight: i == root.index ? 600 : 400;
+            // Linux's usual fonts are wider
+            font-size: S.on-windows ? 14px : 13px; font-weight: i == root.index ? 600 : 400;
         }
         ta := TouchArea {
             mouse-cursor: pointer;
@@ -1166,7 +1167,7 @@ component LightingPanel inherits Rectangle {
     if S.kb-kind == 1 : Text { x: 0px; y: 70px; width: 320px; wrap: word-wrap; text: "This keyboard has one colour, so Pulse sets its brightness and effect."; color: S.haze; font-size: 12.5px; }
     if S.zoned : SlideSwitch {
         x: 0px; y: 0px; width: 330px; height: 36px;
-        options: ["Built into the keyboard", "Drawn by Pulse"];
+        options: [S.on-windows ? "Built into the keyboard" : "Built-in effects", "Drawn by Pulse"];
         index <=> root.group;
     }
     if S.zoned && root.group == 0 : Text {
@@ -1471,7 +1472,7 @@ component AutomatePanel inherits Rectangle {
             }
         }
         Setting {
-            y: 70px; width: parent.width; label: "Notification flash"; note: S.on-windows ? "Keys pulse on chat and Windows alerts" : "Keys pulse when an app shows a notification";
+            y: 70px; width: parent.width; label: "Notification flash"; note: S.on-windows ? "Keys pulse on chat and Windows alerts" : "Keys pulse on new notifications";
             Toggle { x: parent.width - self.width; y: 16px; checked <=> S.notify-flash; toggled => { S.automate-changed(); } }
             for c[i] in [#ffffff, #3fd0ff, #5ff0b8, #ff5aa0] : Rectangle {
                 x: parent.width - 156px + i * 24px; y: 18px; width: 18px; height: 18px; border-radius: 9px;
