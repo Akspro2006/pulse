@@ -1147,22 +1147,54 @@ fn new_wheel() -> Option<QuickWheel> {
     made.ok()
 }
 
-/// In the middle of the screen. The mouse only counts where a pointer shows: a game that hides
-/// it keeps it in the middle, and a shot would be a click on the wheel.
+/// Where the mouse pointer is, or None while it is hidden, as in most games.
 #[cfg(windows)]
-fn place_wheel(w: &QuickWheel) {
+fn pointer() -> Option<(i32, i32)> {
     use windows::Win32::UI::WindowsAndMessaging::{CURSOR_SHOWING, CURSORINFO, GetCursorInfo};
     let mut c = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
-    let pointer = unsafe { GetCursorInfo(&mut c) }.is_ok() && c.flags.0 & CURSOR_SHOWING.0 != 0;
-    w.set_mouse(pointer);
-    style_overlay(w.window(), if pointer { 5 } else { 6 }, 255);
+    let shows = unsafe { GetCursorInfo(&mut c) }.is_ok() && c.flags.0 & CURSOR_SHOWING.0 != 0;
+    shows.then_some((c.ptScreenPos.x, c.ptScreenPos.y))
+}
+
+/// Where the quick wheel opens: at the mouse.
+fn wheel_spot() -> Option<(i32, i32)> {
+    // dev: PULSE_SPOT=x,y stands for the mouse in a test copy
+    if settings::NO_SAVE.load(std::sync::atomic::Ordering::Relaxed)
+        && let Ok(v) = std::env::var("PULSE_SPOT")
+    {
+        return v.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
+    }
+    #[cfg(windows)]
+    return pointer();
+    #[cfg(target_os = "linux")]
+    return desktop::x11::pointer();
+}
+
+/// Top left of the wheel's window when its middle is to be at `spot`, moved just far enough
+/// to be whole inside `area` (left, top, right, bottom).
+fn around(spot: (i32, i32), size: (i32, i32), scale: f32, area: [i32; 4]) -> (i32, i32) {
+    let mid = (wheel::MID * scale).round() as i32;
+    ((spot.0 - mid).min(area[2] - size.0).max(area[0]), (spot.1 - mid).min(area[3] - size.1).max(area[1]))
+}
+
+/// Around `spot`, or in the middle of the screen. The mouse only counts where a pointer shows:
+/// a game that hides it keeps it in the middle, and a shot would be a click on the wheel.
+#[cfg(windows)]
+fn place_wheel(w: &QuickWheel, spot: Option<(i32, i32)>) {
+    let shows = pointer().is_some();
+    w.set_mouse(shows);
+    // twice: a screen with another scaling changes the window's size as it gets there
+    for _ in 0..2 {
+        style_overlay_at(w.window(), if shows { 5 } else { 6 }, 255, spot);
+    }
 }
 
 #[cfg(target_os = "linux")]
-fn place_wheel(w: &QuickWheel) {
+fn place_wheel(w: &QuickWheel, spot: Option<(i32, i32)>) {
     let Some(id) = x11_id(w.window()) else { return };
     let sz = w.window().size();
-    desktop::x11::place_wheel(id, (sz.width, sz.height));
+    let scale = w.window().scale_factor();
+    desktop::x11::place_wheel(id, (sz.width, sz.height), spot, |s, size, area| around(s, size, scale, area));
 }
 
 /// Windows can be put over the app in front.
@@ -1203,9 +1235,15 @@ fn full_screen() -> bool {
 /// clicks) of the screen the app in front is on.
 #[cfg(windows)]
 fn style_overlay(window: &slint::Window, corner: u8, alpha: u8) {
+    style_overlay_at(window, corner, alpha, None);
+}
+
+/// The same, or with the quick wheel around a point on whichever screen that is.
+#[cfg(windows)]
+fn style_overlay_at(window: &slint::Window, corner: u8, alpha: u8, spot: Option<(i32, i32)>) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::{COLORREF, HWND};
-    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
     use windows::Win32::UI::WindowsAndMessaging::*;
     let Some(hwnd) = window.with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as *mut _)),
@@ -1222,6 +1260,15 @@ fn style_overlay(window: &slint::Window, corner: u8, alpha: u8) {
         }
         let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA);
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if let Some(at) = spot {
+            let mon = MonitorFromPoint(windows::Win32::Foundation::POINT { x: at.0, y: at.1 }, MONITOR_DEFAULTTONEAREST);
+            if GetMonitorInfoW(mon, &mut mi).as_bool() {
+                let (sz, a) = (window.size(), mi.rcWork);
+                let (x, y) = around(at, (sz.width as i32, sz.height as i32), window.scale_factor(), [a.left, a.top, a.right, a.bottom]);
+                let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+            return;
+        }
         let fg = GetForegroundWindow();
         let mon = MonitorFromWindow(if fg.is_invalid() { hwnd } else { fg }, MONITOR_DEFAULTTOPRIMARY);
         if GetMonitorInfoW(mon, &mut mi).as_bool() {
@@ -1876,6 +1923,21 @@ fn step_brightness(a: &mut App, up: bool) {
 
 #[cfg(test)]
 mod tests {
+    /// The quick wheel around the mouse: whole on the screen in every corner, also on a second
+    /// screen to the left and at another scaling.
+    #[test]
+    fn wheel_stays_on_the_screen() {
+        use super::around;
+        let one = [0, 0, 1920, 1032];
+        assert_eq!(around((900, 500), (520, 568), 1.0, one), (640, 240));
+        assert_eq!(around((900, 500), (650, 710), 1.25, one), (575, 175));
+        assert_eq!(around((0, 0), (520, 568), 1.0, one), (0, 0));
+        assert_eq!(around((1919, 1079), (520, 568), 1.0, one), (1400, 464));
+        assert_eq!(around((-1920, 1300), (520, 568), 1.0, [-1920, 200, 0, 1280]), (-1920, 712));
+        // a screen too small for it: from its top left
+        assert_eq!(around((300, 300), (780, 852), 1.5, [0, 0, 1366, 768]), (0, 0));
+    }
+
     #[test]
     fn brightness_steps() {
         let walk = |from, up| std::iter::successors(Some(from), |b| Some(super::brightness_step(*b, up))).take(4).collect::<Vec<u8>>();

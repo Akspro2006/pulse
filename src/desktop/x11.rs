@@ -253,15 +253,37 @@ pub fn full_screen() -> bool {
     .unwrap_or(false)
 }
 
+/// Where the mouse pointer is. A Wayland desktop only tells X11 while the pointer is over an X11
+/// window, so there it counts only inside the window in front.
+pub fn pointer() -> Option<(i32, i32)> {
+    with(|x| {
+        let p = x.conn.query_pointer(x.root).ok()?.reply().ok()?;
+        let at = (p.root_x as i32, p.root_y as i32);
+        if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty()) {
+            let r = x.rect(x.active()?)?;
+            if at.0 < r[0] || at.0 >= r[0] + r[2] || at.1 < r[1] || at.1 >= r[1] + r[3] {
+                return None;
+            }
+        }
+        Some(at)
+    })
+}
+
 /// The quick wheel: in the middle of the screen the app in front is on, with the focus.
-pub fn place_wheel(w: u32, size: (u32, u32)) {
+pub fn place_wheel(w: u32, size: (u32, u32), spot: Option<(i32, i32)>, around: impl Fn((i32, i32), (i32, i32), [i32; 4]) -> (i32, i32)) {
     with(|x| {
         let front = x.active().filter(|a| *a != w).and_then(|a| x.rect(a)).map(|r| (r[0] + r[2] / 2, r[1] + r[3] / 2));
         let m = match front.or_else(|| x.rect(w).map(|r| (r[0] + r[2] / 2, r[1] + r[3] / 2))) {
             Some((px, py)) => x.monitor_at(px, py)?,
             None => x.monitor_at(i32::MIN, 0)?,
         };
-        let at = (m[0] + (m[2] - size.0 as i32) / 2, m[1] + (m[3] - size.1 as i32) / 2);
+        let at = match spot {
+            Some(s) => {
+                let m = x.monitor_at(s.0, s.1)?;
+                around(s, (size.0 as i32, size.1 as i32), [m[0], m[1], m[0] + m[2], m[1] + m[3]])
+            }
+            None => (m[0] + (m[2] - size.0 as i32) / 2, m[1] + (m[3] - size.1 as i32) / 2),
+        };
         x.conn.configure_window(w, &ConfigureWindowAux::new().x(at.0).y(at.1).stack_mode(StackMode::ABOVE)).ok()?;
         for s in ["_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER"] {
             x.message(w, "_NET_WM_STATE", [1, x.atom(s), 0, 2, 0]);

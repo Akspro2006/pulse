@@ -12,7 +12,8 @@ use crate::media::{self, Ask};
 use crate::settings::Settings;
 use crate::{App, QuickWheel, S, WheelItem, with_app};
 use slint::{Color, ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
-use draw::{HUB, IN, MID, OUT};
+pub use draw::MID;
+use draw::{HUB, IN, OUT};
 use std::f32::consts::{PI, TAU};
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::sync::mpsc::{Sender, channel};
@@ -229,12 +230,14 @@ pub fn open(a: &mut App) {
     });
     fill(a);
     let w = a.wheel.as_ref().unwrap();
+    // where the mouse is now: it may move on while the wheel opens
+    let spot = crate::wheel_spot();
     let _ = w.ui.show();
     for ms in [15u64, 80, 300] {
         let ui = w.ui.as_weak();
         Timer::single_shot(Duration::from_millis(ms), move || {
             if let Some(ui) = ui.upgrade() {
-                crate::place_wheel(&ui);
+                crate::place_wheel(&ui, spot);
                 ui.set_shown(true);
                 with_app(repaint);
             }

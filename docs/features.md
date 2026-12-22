@@ -268,6 +268,9 @@ has is shown.
   Pulse. Settings > Shortcuts sets what the key does: always Pulse, hold for the wheel, or always
   the wheel. (The key never says that it was let go, only that it is still down, so with "hold for
   the wheel" a tap opens Pulse after half a second, once it is clear that it isn't a hold.)
+- **Where it opens**: around the mouse pointer, on whichever screen that is. Near an edge or a
+  corner it moves in just far enough to be seen whole. In a game that hides the pointer, it opens
+  in the middle of the game's screen.
 - **Using it**: ← → choose, ↑ ↓ or Enter change, 1 to 8 change a part at once, Esc closes. Where
   a mouse pointer shows, hover, click and scroll work too. It closes by itself after six seconds.
 - **Windows**: the game keeps the focus. Only while the wheel is open, the arrows, Enter, Esc and
