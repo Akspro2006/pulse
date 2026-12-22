@@ -72,24 +72,24 @@ Columns:
 
 | Feature | N5-1C | N5 | N-new | NV | H300 | Neo | H16 | Tri | ALG | Linux |
 |---|---|---|---|---|---|---|---|---|---|---|
-| **Sensors**: CPU / GPU temperature, fan rpm | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | 6.14+ ⁹ |
-| **Fan modes**: Auto, Max, Custom | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | 6.19+, some models ⁹ |
-| Fan curves, safety guard | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | 6.19+, some models ⁹ |
+| **Sensors**: CPU / GPU temperature, fan rpm | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Untested ⁹ |
+| **Fan modes**: Auto, Max, Custom | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Untested ⁹ |
+| Fan curves, safety guard | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Untested ⁹ |
 | Each of 3+ fans on its own | n/a | n/a | n/a | n/a | n/a | n/a | Partial ¹ | n/a | n/a | n/a |
-| **Power modes**: Quiet, Balanced, Performance | Partial ² | **Tested** | Expected | Expected | Partial ² | Expected | Expected | Expected | Expected | Yes ¹⁰ |
+| **Power modes**: Quiet, Balanced, Performance | Partial ² | **Tested** | Expected | Expected | Partial ² | Expected | Expected | Expected | Expected | Untested ¹⁰ |
 | Predator Turbo and Eco modes | n/a | n/a | n/a | n/a | Not yet | Not yet | Not yet | Not yet | n/a | Not yet ¹¹ |
 | Turbo button | n/a | n/a | n/a | n/a | Not yet ³ | n/a | n/a | n/a | n/a | Kernel ¹¹ |
-| **4-zone keyboard**: static colours, firmware effects | n/a | **Tested** | Expected | Partial ⁴ | Expected | Expected | Partial ⁵ | Expected | Expected | Module ¹² |
+| **4-zone keyboard**: static colours, firmware effects | n/a | **Tested** | Expected | Partial ⁴ | Expected | Expected | Partial ⁵ | Expected | Expected | Untested ⁹ |
 | Per-key keyboard colours | n/a | n/a | n/a | n/a | n/a | n/a | Not yet ⁵ | Not yet ⁵ | n/a | Not yet |
-| One-colour keyboard: brightness, effects | Expected | Expected ⁴ | n/a | Expected | n/a | n/a | n/a | n/a | n/a | Module ¹² |
-| Screen glow, Audio, Thermal, Album art lighting | n/a | **Tested** | Expected | Partial ⁴ | Expected | Expected | Partial ⁵ | Expected | Expected | Thermal only ¹³ |
+| One-colour keyboard: brightness, effects | Expected | Expected ⁴ | n/a | Expected | n/a | n/a | n/a | n/a | n/a | Untested ⁹ |
+| Screen glow, Audio, Thermal, Album art lighting | n/a | **Tested** | Expected | Partial ⁴ | Expected | Expected | Partial ⁵ | Expected | Expected | Untested ⁹ ¹² |
 | Rear light bar, lid logo LEDs | n/a | n/a | n/a | n/a | Not yet ⁶ | Not yet ⁶ | Not yet ⁶ | Not yet ⁶ | n/a | Not yet |
-| NitroSense / PredatorSense key opens Pulse | Expected | Expected ⁷ | Expected | Expected | Expected | Expected | Expected | Expected | Expected | No ¹⁴ |
+| NitroSense / PredatorSense key opens Pulse | Expected | Expected ⁷ | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Untested ¹³ |
 | Switch off Acer's app, restore on uninstall | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | n/a |
 | CPU / GPU overclocking profiles | n/a | n/a | n/a | n/a | Not yet | Not yet | Not yet | Not yet | n/a | Not yet |
 | GPU mode / MUX switch | n/a | n/a | Not yet | n/a | n/a | Not yet | Not yet | n/a | n/a | Not yet |
 | USB charging when off, boot sound | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet | Not yet |
-| **Windows-side features** ⁸ | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Partial ¹³ |
+| **Windows-side features** ⁸ | Expected | **Tested** | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Yes ¹² |
 
 1. Helios 18 has three fans in two groups (CPU, GPU); Pulse controls the two groups, as the firmware exposes them.
 2. Some older models (2018 to 2020, e.g. PH315-53) have no Quiet / Balanced / Performance setting in firmware and use a Turbo button instead. Pulse greys the switch out there.
@@ -99,12 +99,11 @@ Columns:
 6. Predator light bars and logos use the firmware's LED methods (`SetGamingLED`, `SetGamingLEDBehavior`, `SetGamingLEDColor`); not wired up yet.
 7. The key works through a firmware event that Pulse switches on (as Acer's service did). On the AN515-58 the event and the switch are in place; confirming it end to end is in progress.
 8. Everything that doesn't depend on the model: game profiles, in-game overlay, frame rate (DirectX, Vulkan, OpenGL), game boost, session reports, weekly summary, cooling health, temperature alerts, notification flash, phone remote and Android app, Windows / Menu key lock, sticky keys, Windows power mode sync.
-9. **Linux column**: Pulse on Linux, any family, through the kernel's `acer-wmi` driver. **Untested** on real hardware; details and kernel versions in [linux.md](linux.md). Fan control needs Linux 6.19+ and a model acer-wmi enables it for (AN515-58, PH16-72, PHN16-72, PT14-51; ANV15-51 and AN16-41 from 7.4). Elsewhere the fan switch is greyed out.
-10. Through acer-wmi's platform profile: Linux 6.8+ on the first Predators, 6.14+ on the AN515-58, or any model with the `acer_wmi.predator_v4=1` option.
+9. **Linux column**: Pulse on Linux, any family. The same firmware calls as on Windows, through Pulse's own kernel driver; **nobody has run it on a laptop yet**. See [linux.md](linux.md).
+10. Through the kernel's platform profile (Linux 6.8+ on the first Predators, 6.14+ on the AN515-58, or any model with the `acer_wmi.predator_v4=1` option), else through Pulse's driver.
 11. The kernel maps Turbo and Eco to its `performance` and `low-power` profiles and handles the Turbo button itself. Pulse sets NitroSense's Performance (`balanced-performance`) and shows Turbo as Performance and Eco as Quiet.
-12. Needs the out-of-tree [acer-predator-turbo-and-rgb-keyboard-linux-module](https://github.com/JafarAkhondali/acer-predator-turbo-and-rgb-keyboard-linux-module) (`/dev/acer-gkbbl-*`). Mainline Linux has no keyboard colour control.
-13. On Linux: Thermal lighting, temperature alerts, history, session temperatures, cooling health and the phone remote work. Screen glow, Audio, Album art, the overlay, frame rate, game profiles, game boost, notification flash, and the Windows key / Sticky Keys / power-slider settings are hidden.
-14. On Linux the kernel driver owns the key and uses it to cycle power modes; Pulse follows the change.
+12. The parts that don't need the laptop are tested automatically on Ubuntu. The few differences from Windows are listed in [linux.md](linux.md#what-pulse-does-on-linux).
+13. The kernel takes this key and switches power modes with it; Pulse notices, puts the mode back and opens. It needs a kernel that does this on your model.
 
 ---
 

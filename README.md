@@ -2,7 +2,7 @@
 
 **Fans, power modes and keyboard lighting for Acer Nitro, Predator and ALG gaming laptops.**
 
-Pulse replaces NitroSense, PredatorSense and AcerSense with one small, fast Windows app. It opens
+Pulse replaces NitroSense, PredatorSense and AcerSense with one small, fast app for Windows and Linux. It opens
 with the laptop's NitroSense key, runs as administrator without a permission prompt every time,
 and opens in under a tenth of a second (NitroSense takes 6 to 12). On top of what Acer's apps do,
 it adds fan curves, keyboard lighting that follows your screen, music or temperatures, game
@@ -33,7 +33,7 @@ profiles with an fps overlay, and a phone remote.
 - [Using Pulse](#using-pulse)
 - [Features](#features)
 - [Supported laptops](#supported-laptops)
-- [Linux (untested)](#linux-untested)
+- [Linux](#linux)
 - [Performance](#performance)
 - [Phone remote and Android app](#phone-remote-and-android-app)
 - [Troubleshooting](#troubleshooting)
@@ -368,36 +368,30 @@ with the `machine:` line from `%APPDATA%\Pulse\pulse.log` and what works.
 
 ---
 
-## Linux (untested)
-
-Pulse also builds for Linux and controls the same laptops through the kernel's `acer-wmi` driver.
-**Nobody has run it on Linux hardware yet**: it is checked to compile, not tested on a laptop.
-What works depends on the kernel:
-
-| Feature | Needs |
-|---|---|
-| Temperatures and fan rpm | Linux 6.14+ |
-| Quiet / Balanced / Performance | acer-wmi's platform profile (6.14+ on the AN515-58; `acer_wmi.predator_v4=1` on unlisted models) |
-| Fan modes, curves, safety guard | Linux 6.19+ on a model with acer-wmi fan control (AN515-58, PH16-72, PHN16-72, PT14-51) |
-| Keyboard colours and effects | The out-of-tree [acer-gkbbl module](https://github.com/JafarAkhondali/acer-predator-turbo-and-rgb-keyboard-linux-module) |
-
-Screen glow, Audio and Album art lighting, the overlay and frame rate, game profiles, game boost,
-the NitroSense key and the Windows-only settings are hidden on Linux.
-
-Builds come from GitHub Actions (the `linux-support` branch's **Linux build** runs): a tarball
-and an AppImage. From the unpacked tarball, or a source checkout after `cargo build --release`:
+## Linux
 
 ```sh
-sudo ./install.sh                 # in the unpacked folder; from source: sudo packaging/linux/install.sh
-                                  # installs Pulse, a udev rule and the pulse-acer group: no root at run time
+curl -fsSL https://raw.githubusercontent.com/Akspro2006/pulse/main/install.sh | sh
 ```
 
-Then sign out and in once, and start **Pulse** from the app menu. If something is missing (the
-acer-wmi driver, the permissions), Pulse says what and gives the command on its first start.
-The AppImage runs as is; `sudo ./Pulse-x86_64.AppImage --install-permissions` sets up the
-permissions for it. Downloads, build dependencies, permissions,
-autostart (XDG autostart or the `pulse-acer.service` systemd user unit) and what each kernel
-version brings: **[docs/linux.md](docs/linux.md)**.
+One command installs Pulse on Ubuntu, Debian, Fedora, Arch, openSUSE and their relatives (64-bit
+Intel and AMD). Sign out and back in once, then open **Pulse** from the app menu.
+
+- **Every feature of the Windows version**: fans and curves, power modes, all lighting effects,
+  game profiles, overlay and fps, game boost, shortcuts, the NitroSense key, the phone remote.
+- **Updates itself**: once a day it installs a newer release, after checking its checksum.
+  Switch it off under Settings, "Auto-update".
+- **Never runs as root**: a small kernel driver makes the same firmware calls as on Windows, and
+  a separate locked-down service watches for the shortcuts, so Pulse never sees what you type.
+- **X11 and Wayland**: GNOME, KDE Plasma, Sway and Hyprland, and most others.
+
+> [!IMPORTANT]
+> **Nobody has run it on an Acer laptop with Linux yet.** Everything that doesn't need the laptop is
+> tested automatically; the fans, power modes, keyboard lighting and the NitroSense key are
+> not. If you try it, please [say how it went](https://github.com/Akspro2006/pulse/issues).
+
+A few things differ from Windows, such as fps in games that draw straight to Wayland. Those, the
+uninstall command, Secure Boot and troubleshooting: **[docs/linux.md](docs/linux.md)**.
 
 ---
 
@@ -507,7 +501,7 @@ Planned or wanted, roughly in order. Details of each, with what's known about th
 - [ ] Predator **Turbo** and **Eco** power modes, and the Turbo button on older Helios 300s
 - [ ] Predator **light bar and lid logo** lighting
 - [ ] **Per-key RGB** on Helios 16 / 18 and Triton 17 X (each key on its own, not just 4 zones)
-- [ ] **Linux** version (in progress)
+- [ ] **Linux** version: first reports from real laptops (it has every feature, see [Linux](#linux))
 - [ ] CPU / GPU overclocking profiles on Predators
 - [ ] GPU mode (MUX switch)
 - [ ] USB charging when off, boot sound
@@ -544,21 +538,23 @@ APKs are signed with a debug key.
 | Path | What |
 |---|---|
 | `src/main.rs` | Start-up modes, window, tray, overlay, single instance |
-| `src/hw.rs` | Sensors, fans, power modes, keyboard: `hw/win.rs` calls the Acer firmware interface ([docs/firmware.md](docs/firmware.md)), `hw/linux.rs` uses acer-wmi and the gkbbl device ([docs/linux.md](docs/linux.md)) |
+| `src/hw.rs` | Sensors, fans, power modes, keyboard: `hw/win.rs` calls the Acer firmware interface ([docs/firmware.md](docs/firmware.md)), `hw/linux.rs` makes the same calls through Pulse's own driver, or uses acer-wmi ([docs/linux.md](docs/linux.md)) |
 | `src/model.rs` | Works out the laptop's keyboard, fans, power modes and Acer app |
 | `src/core.rs` | Background loop: sensors, fan curves, safety guard, lighting, profiles |
 | `src/glow.rs`, `audio.rs`, `fx.rs`, `media.rs` | Screen glow, Audio, Thermal and Album art lighting |
-| `src/fps.rs` | Frame rate from Windows' DirectX and graphics-kernel events |
+| `src/fps.rs` | Frame rate: Windows' DirectX and graphics-kernel events, or the X server's Present events on Linux |
 | `src/insights.rs` | Session reports, weekly summary, cooling health |
-| `src/keys.rs` | Key hook (NitroSense key, Windows key lock, shortcuts) |
-| `src/sys.rs` | Install, start-up task, uninstall, NitroSense switch-off and restore (`sys/win.rs`); autostart on Linux (`sys/linux.rs`) |
+| `src/keys.rs` | Key hook (NitroSense key, Windows key lock, shortcuts); on Linux a separate key helper (`keys/linux.rs`) |
+| `src/desktop.rs` | Linux: the app in front, open windows, and placing the overlay, per desktop |
+| `src/sys.rs` | Install, start-up task, uninstall, NitroSense switch-off and restore (`sys/win.rs`); autostart, desktop settings and updates on Linux (`sys/linux.rs`) |
 | `src/stats.rs` | CPU / GPU load, clocks, memory, battery (`stats/win.rs`, `stats/linux.rs`) |
 | `src/setup.rs`, `src/uninstall.rs` | The setup and uninstall windows (Windows) |
 | `src/appinfo.rs` | Apps' names and icons for game profiles: from the exe (`appinfo/win.rs`) or the `.desktop` entry and icon theme (`appinfo/linux.rs`) |
-| `src/linux_check.rs` | Linux: the first-start help when acer-wmi or the permissions are missing |
+| `src/linux_check.rs` | Linux: the first-start help when the driver or the permissions are missing, and `pulse --check` |
 | `src/phone.rs`, `remote.rs`, `phone/index.html` | Phone remote: local web server and the phone page |
 | `ui/app.slint` | The window, overlay and setup UI ([Slint](https://slint.dev)) |
-| `packaging/linux/` | Linux install and uninstall scripts, udev rule, desktop entry and icons, systemd user unit, AppImage entry point |
+| `install.sh` | The one-command Linux install |
+| `packaging/linux/` | Linux installer, updater and uninstaller, the kernel driver, services, GNOME extension, menu entry and icons, AppImage entry point |
 | `android/` | Android app: a WebView around the phone page, with scanning and notifications |
 | `docs/` | Documentation and screenshots |
 

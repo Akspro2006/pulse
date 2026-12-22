@@ -1,33 +1,302 @@
 # Pulse on Linux
 
-> **Untested.** Nobody working on Pulse has run it on Linux hardware yet. The Linux backend was
-> written from the kernel sources and the RGB module's code, and it is checked to compile for
-> `x86_64-unknown-linux-gnu`, but it has never run on a laptop. If you try it, please report
-> what happens (see [Reporting](#reporting)).
+> **Not tried on an Acer laptop yet.** Pulse for Linux has every feature of the Windows version.
+> Everything that doesn't need the laptop itself is tested automatically on each change
+> (see [What is tested](#what-is-tested)). The parts that talk to the laptop (fans, power modes,
+> keyboard lighting, the NitroSense key) send the same firmware calls as Pulse on Windows, but
+> nobody has run them on a laptop with Linux. If you do, please [report](#reporting) what happens.
 
-Pulse on Linux controls the same Acer gaming laptops (Nitro, Nitro V, Predator, ALG) through what
-the Linux kernel offers, instead of calling the firmware itself as it does on Windows. So what
-works depends on your **kernel version**, your **model**, and one **optional out-of-tree module**
-for keyboard colours.
-
-- [What Linux offers for these laptops](#what-linux-offers-for-these-laptops)
+- [Install](#install)
+- [Updates](#updates)
 - [What Pulse does on Linux](#what-pulse-does-on-linux)
-- [Download](#download)
-- [Build](#build)
-- [Install and permissions](#install-and-permissions)
+- [What each part needs](#what-each-part-needs)
+- [Pulse's driver](#pulses-driver)
+- [The key helper](#the-key-helper)
+- [Wayland](#wayland)
+- [What gets installed](#what-gets-installed)
 - [First start: the help sheet](#first-start-the-help-sheet)
 - [Start at sign-in](#start-at-sign-in)
-- [Keyboard colours: the gkbbl module](#keyboard-colours-the-gkbbl-module)
+- [Build](#build)
+- [What is tested](#what-is-tested)
 - [Troubleshooting](#troubleshooting)
+- [What the kernel offers by itself](#what-the-kernel-offers-by-itself)
 - [Reporting](#reporting)
 
 ---
 
-## What Linux offers for these laptops
+## Install
 
-### Mainline `acer-wmi` driver
+```sh
+curl -fsSL https://raw.githubusercontent.com/Akspro2006/pulse/main/install.sh | sh
+```
 
-The kernel's own `acer-wmi` driver talks to the same `AcerGamingFunction` WMI interface Pulse uses
+Run it from your own account; it asks for your password through `sudo`. Then **sign out and back
+in once**, and open **Pulse** from the app menu.
+
+It downloads the latest release, checks it against the checksum published with it, installs the
+few packages Pulse uses, builds [Pulse's driver](#pulses-driver) for your kernel and puts
+everything in place ([list](#what-gets-installed)). It works on 64-bit Intel and AMD PCs with
+glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later, Arch, openSUSE Tumbleweed).
+
+You can read [the script](../install.sh) and [the installer it runs](../packaging/linux/install.sh)
+first. Options go after `sh -s --`, for example `... | sh -s -- --no-updates`:
+
+| Option | What |
+|---|---|
+| `--no-updates` | Don't set up auto-update |
+| `--no-driver` | Don't build Pulse's driver |
+| `--no-deps` | Don't install packages |
+
+To remove Pulse: `sudo /usr/local/lib/pulse-acer/uninstall.sh`. Your settings in
+`~/.config/pulse-acer` stay.
+
+**Other ways.** Each release also has `pulse-linux-x86_64.tar.gz` (unpack it and run
+`sudo ./install.sh`) and `Pulse-x86_64.AppImage`, which runs without being installed.
+`sudo ./Pulse-x86_64.AppImage --install` installs it properly; `--install-permissions` sets up only
+the permissions and the driver. An AppImage that isn't installed has no key helper and no
+auto-update.
+
+---
+
+## Updates
+
+An installed Pulse looks for a new release once a day and installs it, driver included. A
+running Pulse switches to the new version by itself once its window is closed and no game
+profile is on.
+
+- **Switch it off or on**: "Auto-update" at the bottom of Pulse's Settings. Switching it on also
+  checks at once.
+- **By hand**: `sudo /usr/local/lib/pulse-acer/pulse-acer-update`, or the install command again.
+- **What it did**: `journalctl -u pulse-acer-update`.
+
+It is a systemd timer (`pulse-acer-update.timer`) running as root, because Pulse itself has no
+right to replace its own program. A download is only installed if it matches the release's
+SHA-256 checksum. That protects against broken or altered downloads. It is not a signature:
+someone who took over the project's GitHub account could publish both. If you would rather decide
+on each update yourself, switch it off.
+
+---
+
+## What Pulse does on Linux
+
+Everything the Windows version does. Where Linux works differently:
+
+| Feature | On Linux |
+|---|---|
+| Fans, fan curves, safety guard, sensors | The same firmware calls, through [Pulse's driver](#pulses-driver) |
+| Power modes | Through the kernel's platform profile, so the desktop's power slider and Pulse agree; through Pulse's driver where the kernel has none |
+| Keyboard lighting, all effects | The same firmware calls, through Pulse's driver |
+| Screen glow | X11: reads the screen directly. Wayland: the desktop asks once whether Pulse may see the screen |
+| Audio, Album art, Typing, App colours and the rest | The same |
+| The NitroSense / PredatorSense key opens Pulse | The kernel takes this key and switches the power mode with it. Pulse notices, puts the mode back and opens. Turn "key opens Pulse" off in Settings to keep the kernel's behaviour. It needs a kernel that switches modes with the key on your model ([list](#what-the-kernel-offers-by-itself)) |
+| Game profiles, game boost, session reports, app names and icons | The same. Windows games (Proton, Wine) go by their own `.exe` |
+| fps and 1 % low | Games on X11 or XWayland, which covers nearly all, Proton included. Not games that draw straight to Wayland, nor OpenGL with NVIDIA's driver on an X11 session |
+| In-game overlay, quick panel | The same; on Wayland they need XWayland, which every big desktop has |
+| Ctrl+Alt+P / E / K / O | The same, but the app in front gets the key press too |
+| Super and menu key lock, backlight off when idle | The same, through [the key helper](#the-key-helper) |
+| Notification flash | Any notification an app sends to the desktop |
+| Sticky Keys shortcut | GNOME, KDE, Cinnamon, MATE; hidden elsewhere |
+| Match the desktop's power mode | GNOME's and KDE's slider (power-profiles-daemon or tuned) |
+| Audio button | Opens the desktop's sound settings |
+| Phone remote | The same. Allow TCP port 47821 from your home network if you use a firewall, e.g. `sudo ufw allow from 192.168.0.0/16 to any port 47821 proto tcp` |
+| Phone: lock, sleep, shut down, screen off | The same; screen off works on X11, GNOME, KDE, Hyprland and Sway |
+| Switching off Acer's app | There is none on Linux |
+
+Settings and the log are in `~/.config/pulse-acer/` (not `~/.config/pulse`, which is PulseAudio's).
+
+---
+
+## What each part needs
+
+The installer takes care of these on Debian, Ubuntu, Fedora, Arch, openSUSE and their relatives.
+On others, and on image-based systems (Silverblue, Bazzite), install them your system's way.
+
+| For | Needs | Debian / Ubuntu | Fedora | Arch |
+|---|---|---|---|---|
+| Audio lighting, volume, microphone layer | `parec`, `pactl` (they work with PipeWire too) | `pulseaudio-utils` | `pulseaudio-utils` | `libpulse` |
+| Screen glow on Wayland | `gst-launch-1.0` with the PipeWire plugin | `gstreamer1.0-tools` `gstreamer1.0-plugins-base` `gstreamer1.0-pipewire` | `gstreamer1` `gstreamer1-plugins-base` `pipewire-gstreamer` | `gstreamer` `gst-plugins-base` `gst-plugin-pipewire` |
+| Pulse's driver | DKMS and your kernel's headers | `dkms` `linux-headers-generic` | `dkms` `kernel-devel` | `dkms` `linux-headers` |
+| Shortcuts, Typing, key lock, auto-update | systemd | | | |
+| Tray icon | A tray for StatusNotifierItem; GNOME needs the AppIndicator extension | | | |
+
+---
+
+## Pulse's driver
+
+The kernel's own `acer-wmi` driver covers only some models and has no keyboard colours. So Pulse
+brings a small kernel driver, [`pulse_acer`](../packaging/linux/driver/pulse_acer.c) (about 150
+lines). It adds one device, `/dev/pulse-acer`, that passes a fixed list of calls to the laptop's
+firmware: read the sensors, read and set the fans, the power mode and the keyboard lighting.
+Anything else is refused by the driver itself. It works next to `acer-wmi` and changes nothing
+about it. Only the `pulse-acer` group can open the device.
+
+DKMS builds it for your kernel and again after each kernel update. The build log is
+`/usr/local/lib/pulse-acer/driver.log`.
+
+**Secure Boot.** With Secure Boot on, the laptop only loads drivers signed with a key it knows.
+DKMS signs the driver with a key made on your machine, which has to be enrolled once. The
+installer prints the command: `sudo mokutil --import ...`. Choose a password, restart, pick
+**Enroll MOK** on the blue screen and enter it.
+
+**Without the driver** Pulse uses what the kernel offers by itself
+([below](#what-the-kernel-offers-by-itself)), and keyboard colours through
+[JafarAkhondali's module](https://github.com/JafarAkhondali/acer-predator-turbo-and-rgb-keyboard-linux-module)
+if that is installed. Each control that isn't there is greyed out, and Pulse says why.
+
+---
+
+## The key helper
+
+The shortcuts, the Typing effect, the Super-key lock and "off when idle" need to know about key
+presses. On Linux a program can only see them with rights that would let it read everything you
+type. Pulse doesn't take those rights. A separate system service, `pulse-acer-keys`, watches the
+keyboard and tells Pulse only:
+
+- that one of Pulse's shortcuts was pressed;
+- while the Typing effect runs, which **quarter of the keyboard** a key was in;
+- that something was pressed or moved, at most twice a second;
+- while "Teach the key" listens, the code of a special key. Letters, digits, Enter, arrows and
+  the like never count.
+
+Nothing you type is kept, logged or passed on. The service has no network and no access to your
+files, and only the `pulse-acer` group can connect to it. Any program you run could connect too,
+and would learn the same four things and no more.
+
+---
+
+## Wayland
+
+- **Pulse's own windows** go through XWayland, because Wayland lets no program place its window,
+  which the overlay and the quick panel need. `PULSE_WAYLAND=1 pulse` uses Wayland directly,
+  without those two.
+- **Which app is in front** comes from the desktop: KDE Plasma (a small script Pulse gives KWin
+  while it runs), Sway and Hyprland (their own sockets), GNOME (the "Pulse" shell extension the
+  installer adds, for GNOME 45 and newer; it starts working after you sign out and in). On other
+  Wayland desktops Pulse sees only X11 apps, which includes nearly all games.
+- **Screen glow** uses the desktop's screen sharing: it asks once and shows its sharing icon
+  while the effect runs. If you said no, choose Screen glow again to be asked again.
+
+---
+
+## What gets installed
+
+| File | What |
+|---|---|
+| `/usr/local/bin/pulse` | Pulse. It runs as you, never as root |
+| `/usr/local/share/applications/pulse-acer.desktop`, icons | "Pulse" in the app menu |
+| the `pulse-acer` group | Created, and your account added to it |
+| `/etc/udev/rules.d/60-pulse-acer.rules`, `/usr/local/lib/pulse-acer/pulse-acer-perms` | Give the group access to Pulse's driver, the power mode and the kernel's fan files, and nothing else |
+| `/usr/src/pulse-acer-1.0`, `/etc/modules-load.d/pulse-acer.conf` | Pulse's driver, through DKMS |
+| `pulse-acer-keys.service`, `/etc/modules-load.d/pulse-acer-keys.conf` | The key helper |
+| `pulse-acer-update.service`, `.timer`, `.path`, `/usr/local/lib/pulse-acer/pulse-acer-update` | Auto-update |
+| `/var/lib/pulse-acer` | The auto-update switch |
+| `/usr/local/share/gnome-shell/extensions/pulse-acer@akspro2006.github.io` | The GNOME extension (does nothing on other desktops) |
+| `/usr/local/lib/systemd/user/pulse-acer.service` | Optional start at sign-in |
+
+---
+
+## First start: the help sheet
+
+When Pulse starts and can't control the laptop yet, its window opens with a sheet that says why
+and gives the one command that fixes it, with a Copy button. The same text goes to the terminal
+and the log. It comes back each start until the problem is gone.
+
+| Pulse finds | The sheet says |
+|---|---|
+| No way to the laptop's controls | Load Pulse's driver, or run the installer |
+| Controls it can't write to, and no `pulse-acer` group | Run the installer |
+| Controls it can't write to, and you aren't in the group | Join the group, sign out and in |
+| You're in the group, but this session is older | Sign out and back in |
+| Your session has the group, but the files weren't handed over | Run the permissions helper, or restart |
+
+---
+
+## Start at sign-in
+
+Either one, not both:
+
+- **Pulse's own switch** (Settings, "Start at sign-in") writes
+  `~/.config/autostart/pulse-acer.desktop`. It starts `pulse --tray` when you sign in to any
+  desktop that follows the XDG autostart spec. Run from the AppImage, the entry starts the
+  AppImage file, so keep it where it is.
+- **The systemd user unit**: `systemctl --user enable --now pulse-acer.service`. It also restarts
+  Pulse if it crashes. When the unit is installed, Pulse's switch enables and disables the unit
+  instead of writing an autostart entry, so Pulse never starts twice.
+
+Starting Pulse again while it runs (from the menu, say) opens the running Pulse's window. The two
+copies talk over a socket in `$XDG_RUNTIME_DIR`.
+
+---
+
+## Build
+
+Needs Rust (stable) and a C toolchain, plus the development files Slint's window system needs:
+fontconfig, xkbcommon, and Wayland and X11 libraries.
+
+```sh
+# Debian / Ubuntu
+sudo apt install build-essential pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev
+# Fedora
+sudo dnf install gcc pkgconf-pkg-config fontconfig-devel libxkbcommon-devel wayland-devel libX11-devel
+# Arch
+sudo pacman -S base-devel fontconfig libxkbcommon wayland libx11
+
+git clone https://github.com/Akspro2006/pulse
+cd pulse
+cargo build --release
+```
+
+The program is `target/release/pulse`. To try it without installing: `./target/release/pulse`.
+Controlling the laptop needs the permissions: `sudo packaging/linux/install.sh` installs your build with them.
+`./target/release/pulse --snapshot demo` shows the window with made-up readings, with no Acer
+laptop needed.
+
+Your own build doesn't update itself.
+
+---
+
+## What is tested
+
+On GitHub's Ubuntu machines, for every change
+([workflow](../.github/workflows/linux.yml)):
+
+| Tested | How |
+|---|---|
+| The install command, a damaged download, the updater, the uninstall | Run for real |
+| The driver builds and installs | Through DKMS on two kernels. The machine has no Acer firmware, so its calls are not run |
+| Shortcuts, Typing zones, what the key helper says and to whom | A virtual keyboard; the service as installed |
+| Screen glow, app in front, overlay position and click-through, fps, closing a window | A real X server and window manager |
+| Audio, volume, now playing and cover colours, notifications | A sound server, a stand-in player and notification |
+| App in front on Wayland | Sway, KDE Plasma and GNOME, without a screen |
+
+**Never tested**: anything on an Acer laptop, Hyprland, the desktops' screen-sharing question,
+the Super-key lock on a real keyboard, Secure Boot, and distributions other than Ubuntu.
+
+---
+
+## Troubleshooting
+
+`pulse --check` prints what each part of Pulse sees, and changes nothing.
+
+| What you see | What to do |
+|---|---|
+| "Pulse can't change the ..." | Your session may not have the group yet: run `id` and look for `pulse-acer`, sign out and in |
+| Fans or keyboard greyed out | Pulse's driver isn't loaded: `sudo modprobe pulse_acer` says why. "Key was rejected": see [Secure Boot](#pulses-driver) |
+| The driver didn't build | Read `/usr/local/lib/pulse-acer/driver.log`. Usually the headers for the running kernel are missing: update, restart, run the install command again |
+| Shortcuts or Typing do nothing | `systemctl status pulse-acer-keys` |
+| Audio lighting stays dark | `pactl info` must work; see [What each part needs](#what-each-part-needs) |
+| Screen glow stays dark on Wayland | Choose the effect again and allow the screen. `gst-inspect-1.0 pipewiresrc` must find the plugin |
+| Game profiles don't switch on GNOME | Sign out and in after installing, then `gnome-extensions info pulse-acer@akspro2006.github.io` |
+| Power mode jumps back | Another program manages it too (TLP, auto-cpufreq). Pulse notices the desktop's own service and stops touching its slider |
+| No tray icon on GNOME | Install the AppIndicator / KStatusNotifierItem extension. |
+| The AppImage doesn't start | `chmod +x` it. "FUSE" errors: install `libfuse2` (Debian / Ubuntu: `sudo apt install libfuse2`; on 24.04 `libfuse2t64`), or start it with `--appimage-extract-and-run`. |
+| The log | `~/.config/pulse-acer/pulse.log` |
+
+---
+
+## What the kernel offers by itself
+
+What Pulse uses when its own driver isn't installed. The kernel's own `acer-wmi` driver talks to the same `AcerGamingFunction` WMI interface Pulse uses
 on Windows (see [firmware.md](firmware.md)). Gaming features are switched on per model by a DMI
 quirk table, or by the `predator_v4` module option. The versions below were checked against
 the commit history of `drivers/platform/x86/acer-wmi.c` in Linus Torvalds' tree (the first
@@ -58,226 +327,9 @@ release tag that contains each change).
 `0` = full speed (the firmware's Turbo / Max fan mode), `1` = manual (the `pwmN` value),
 `2` = automatic. Fan 1 is the CPU fan, fan 2 the GPU fan.
 
-**The NitroSense / PredatorSense key** belongs to the kernel driver. It cycles the power mode
-(key code 5 since 6.8; key code 4 on Nitro models from 7.4), or toggles Turbo on models with a
-Turbo LED. It doesn't reach programs as a key press, so Pulse can't
-open its window with it on Linux. Pulse follows the power mode the key sets.
-
-**Keyboard colours:** mainline `acer-wmi` has **none**: no four-zone RGB, no effects, no
-brightness. That needs the out-of-tree module below.
-
-### Out-of-tree: `acer-predator-turbo-and-rgb-keyboard-linux-module`
-
-[github.com/JafarAkhondali/acer-predator-turbo-and-rgb-keyboard-linux-module](https://github.com/JafarAkhondali/acer-predator-turbo-and-rgb-keyboard-linux-module)
-is a patched copy of `acer-wmi` (module name `facer`) that adds two character devices:
-
-| Device | Write | What it does |
-|---|---|---|
-| `/dev/acer-gkbbl-0` | exactly 16 bytes: `[0]` mode (0 static, 1 breathing, 2 neon, 3 wave, 4 shifting, 5 zoom), `[1]` speed 1..9, `[2]` brightness 0..100, `[3]` 8 for wave else 0, `[4]` direction (1 right-to-left, 2 left-to-right), `[5..7]` red, green, blue, `[9]` = 1 | Keyboard effect and brightness (the firmware's `SetGamingKBBacklight`) |
-| `/dev/acer-gkbbl-static-0` | exactly 4 bytes: zone bit (`0x01` leftmost ... `0x08` rightmost), red, green, blue | One zone's colour (the firmware's `SetGamingRGBKB`) |
-
-These are the same bytes Pulse sends through WMI on Windows, so every lighting effect Pulse drives
-itself (Static, the firmware effects, Thermal) works the same way.
-
-Things to know about it:
-
-- It **replaces** `acer-wmi`: its installer unloads `acer_wmi` and loads `facer`. Being a fork, it
-  only has what mainline had when it was forked plus its own additions. It registers its own
-  platform profile on 6.14+, but it may not have mainline's newer hwmon or fan control. Check
-  what your kernel and the module each give before choosing. Pulse uses whatever is there.
-- It is built against your kernel's headers (DKMS-style), and needs signing with Secure Boot on.
-- It has its own Turbo handling for Predator models. It has no custom fan speeds.
-
-### Other projects
-
-[Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense) is another out-of-tree `acer-wmi`
-replacement for Nitro and Predator laptops. It exposes fan speed, keyboard and battery settings
-under its own sysfs paths. Pulse doesn't use it: its paths differ between forks, and its formats
-couldn't be verified for this release.
-
----
-
-## What Pulse does on Linux
-
-| Feature | Linux | Needs |
-|---|---|---|
-| CPU / GPU / system temperature, fan rpm | Yes | Linux 6.14+ (`acer` hwmon). Older kernels: CPU temperature from `coretemp` / `k10temp`, GPU from `amdgpu` / `nouveau`; no fan rpm. |
-| Power modes: Quiet, Balanced, Performance | Yes | A platform profile from acer-wmi (6.8+ on the first models, 6.14+ on the AN515-58, or `predator_v4=1`) |
-| Performance only on the charger, follows the mode key | Yes | |
-| Fan modes: Auto, Max, Custom, Curve, and the safety guard | Yes, where the kernel allows | Linux 6.19+ on a model with fan control (see above). Otherwise the fan switch is greyed out and the laptop runs its fans itself. |
-| Keyboard: Static zones, Breathing, Neon, Wave, Shifting, Zoom, Thermal | Yes | The gkbbl module (`/dev/acer-gkbbl-*`) |
-| Temperature alert (red keyboard flash) | Yes | The gkbbl module |
-| CPU / GPU load and clocks, memory, battery | Yes | NVIDIA: `libnvidia-ml.so.1` (comes with the driver). AMD: `amdgpu`. Read only while the GPU is awake. |
-| History, session reports' temperatures, cooling health | Yes | |
-| Phone remote | Yes | Allow TCP port 47821 from your home network in your firewall (e.g. `sudo ufw allow from 192.168.0.0/16 to any port 47821 proto tcp`) |
-| Tray icon | Yes | A tray that supports StatusNotifierItem (KDE, most others; GNOME needs the AppIndicator extension) |
-| Start at sign-in | Yes | Autostart entry or systemd user unit |
-| Screen glow, Audio, Album art lighting | **Hidden** | Screen and audio capture need per-desktop portals (Wayland asks every time) |
-| In-game overlay, frame rate | **Hidden** | Needs a click-through, never-focused window and frame timing (Windows: ETW) |
-| Game profiles, game boost | **Hidden** | Linux desktops don't tell other programs which window is in front. (The part that names apps is ready: Pulse reads an app's name and icon from its `.desktop` entry and the icon theme, PNG icons only.) |
-| NitroSense key opens Pulse | **Hidden** | The kernel driver owns the key |
-| Switch off Acer's app | **Hidden** | There is no Acer app on Linux |
-| Windows power slider sync, Sticky Keys, Windows key lock, audio app button | **Hidden** | Windows features |
-| Backlight off when idle | **Hidden** | Would need reading input devices; Pulse doesn't read your keyboard |
-| Notification flash | **Hidden** | No cross-desktop notification hook yet |
-
-Pulse greys out or hides each of these the same way it hides features a model doesn't have.
-The Settings tab names anything the hardware has but Pulse isn't allowed to change yet (for
-example "Pulse can't change the fans, power modes: install its udev rule").
-
-Settings and the log are in `~/.config/pulse-acer/` (`settings.json`, `pulse.log`). The name
-isn't `~/.config/pulse` because PulseAudio uses that folder.
-
-Pulse's window has the app id `pulse-acer`, the name of its menu entry, so docks and task
-switchers show its name and icon.
-
----
-
-## Download
-
-Every push to the `linux-support` branch is built on GitHub Actions (Ubuntu 22.04, so it runs
-on distributions with glibc 2.35 or newer). Open the latest **Linux build** run under the
-repository's Actions tab; its `pulse-linux-x86_64` artifact holds both downloads:
-
-| File | Use it to |
-|---|---|
-| `pulse-linux-x86_64.tar.gz` | Install Pulse: unpack it, then run `sudo ./install.sh` in the folder |
-| `Pulse-x86_64.AppImage` | Run Pulse without installing it: `chmod +x Pulse-x86_64.AppImage`, then start it. It needs FUSE 2 (`libfuse2` on Debian / Ubuntu); without it, start it with `--appimage-extract-and-run`. |
-
-Both hold the same program. It links only against glibc and fontconfig and loads the X11 or
-Wayland libraries every desktop has, so nothing else needs installing.
-
-The build also starts the program on a virtual screen and saves a picture of each page (the
-`screenshots` artifact), which shows it runs. It has no Acer laptop, so those pictures use
-sample readings.
-
----
-
-## Build
-
-Needs Rust (stable) and a C toolchain, plus the development files Slint's window system needs:
-fontconfig, xkbcommon, and Wayland and X11 libraries.
-
-```sh
-# Debian / Ubuntu
-sudo apt install build-essential pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev
-# Fedora
-sudo dnf install gcc pkgconf-pkg-config fontconfig-devel libxkbcommon-devel wayland-devel libX11-devel
-# Arch
-sudo pacman -S base-devel fontconfig libxkbcommon wayland libx11
-
-git clone https://github.com/Akspro2006/pulse
-cd pulse
-cargo build --release
-```
-
-The program is `target/release/pulse`. To try it without installing: `./target/release/pulse`.
-It reads the sensors without any setup, but changing modes needs the permissions below.
-`./target/release/pulse --snapshot demo` shows the window with made-up readings, with no Acer
-laptop needed.
-
----
-
-## Install and permissions
-
-Pulse never needs to run as root. The fans, power mode and keyboard are plain files in `/sys`
-and `/dev`. A udev rule gives a group, `pulse-acer`, write access to **exactly those files**, and
-your account joins that group. One script, `install.sh`, sets this up; run it with `sudo` from
-your own account (it adds that account to the group).
-
-| You have | Run |
-|---|---|
-| The tarball, unpacked | `sudo ./install.sh` in the unpacked folder |
-| The AppImage, and want Pulse installed | `sudo ./Pulse-x86_64.AppImage --install` |
-| The AppImage, and want to keep running it from where it is | `sudo ./Pulse-x86_64.AppImage --install-permissions` |
-| A source checkout | `cargo build --release` (as yourself), then `sudo packaging/linux/install.sh` |
-
-`--install-permissions` (and `install.sh --perms-only`) installs only the first three rows
-below: the rule, its helper and the group.
-
-| File | What |
-|---|---|
-| `/etc/udev/rules.d/60-pulse-acer.rules` | Runs the helper below when acer-wmi starts, and gives the gkbbl devices to the group |
-| `/usr/local/lib/pulse-acer/pulse-acer-perms` | Gives the `pulse-acer` group write access to `pwm1`, `pwm1_enable`, `pwm2`, `pwm2_enable` of the `acer` hwmon device and to acer-wmi's platform profile |
-| the `pulse-acer` group | Created, and your account added to it |
-| `/usr/local/bin/pulse` | Pulse |
-| `/usr/local/share/applications/pulse-acer.desktop` | "Pulse" in the app menu |
-| `/usr/local/share/icons/hicolor/{48x48,64x64,128x128,256x256}/apps/pulse-acer.png` | Its icon |
-| `/usr/local/lib/systemd/user/pulse-acer.service` | Optional user service (see below) |
-
-The script applies the rule at once (no reboot). **Sign out and back in once** so your session
-has the group. To remove everything again: `sudo ./uninstall.sh` (tarball),
-`sudo ./Pulse-x86_64.AppImage --uninstall`, or `sudo packaging/linux/uninstall.sh`. Your
-settings in `~/.config/pulse-acer` stay.
-
-Why not polkit? polkit is for running one privileged action on request. Pulse writes these files
-up to every second (fan curves, lighting effects), so a group with access to just these files is
-simpler and safer than a privileged helper.
-
----
-
-## First start: the help sheet
-
-When Pulse starts and can't control the laptop yet, it opens its window with a sheet that says
-why, and gives the one command that fixes it, with a Copy button. The same text goes to the
-terminal and the log (`first-run help:`). It comes back each start until the problem is gone.
-
-| Pulse finds | The sheet says | Command |
-|---|---|---|
-| No `acer` hwmon device, no acer-wmi platform profile and no gkbbl device, on a kernel older than 6.14 | Update the kernel: sensors need 6.14, power modes 6.8, fan control 6.19 | `uname -r` |
-| The same, with the `acer_wmi` (or `facer`) module not loaded | Load the module | `sudo modprobe acer_wmi` |
-| The same, with the module loaded | The model isn't in acer-wmi's list; `acer_wmi.predator_v4=1` may help (see above) | `cat /sys/class/dmi/id/product_name; uname -r` |
-| Files it can't write, and no `pulse-acer` group | Run the installer | `sudo .../install.sh`, or the AppImage's `--install-permissions`, for the copy that is running |
-| Files it can't write, and you aren't in the group | Join the group, sign out and in | `sudo usermod -aG pulse-acer <you>` |
-| You're in the group, but this session started before you joined | Sign out and back in | |
-| Your session has the group, but the files weren't handed over | Run the helper (or restart) | `sudo /usr/local/lib/pulse-acer/pulse-acer-perms` |
-
-A keyboard without the gkbbl module is not on this list: the Lighting tab explains that one.
-
----
-
-## Start at sign-in
-
-Either one, not both:
-
-- **Pulse's own switch** (Settings, "Start at sign-in") writes
-  `~/.config/autostart/pulse-acer.desktop`. It starts `pulse --tray` when you sign in to any
-  desktop that follows the XDG autostart spec. Run from the AppImage, the entry starts the
-  AppImage file, so keep it where it is.
-- **The systemd user unit**: `systemctl --user enable --now pulse-acer.service`. It also restarts
-  Pulse if it crashes. When the unit is installed, Pulse's switch enables and disables the unit
-  instead of writing an autostart entry, so Pulse never starts twice.
-
-Starting Pulse again while it runs (from the menu, say) opens the running Pulse's window. The two
-copies talk over a socket in `$XDG_RUNTIME_DIR`.
-
----
-
-## Keyboard colours: the gkbbl module
-
-1. Install the module following its README (it builds against your kernel headers, and unloads
-   `acer_wmi` in favour of `facer`).
-2. Check that `/dev/acer-gkbbl-0` and `/dev/acer-gkbbl-static-0` exist.
-3. If Pulse is already installed, run the installer again (or
-   `sudo udevadm trigger --sysname-match='acer-gkbbl*'`) so the devices get the group.
-4. Restart Pulse. The Lighting tab now shows the effects.
-
-Without the module, the Lighting tab says Pulse can't reach the keyboard, and the Fn backlight
-keys keep working as usual.
-
----
-
-## Troubleshooting
-
-| Problem | Check |
-|---|---|
-| "Pulse can't find your laptop's Acer controls" (help sheet), or "Acer gaming controls not found" (Settings) | `ls /sys/class/hwmon/*/name` and `cat` them: one should say `acer`. If none does, your kernel is older than 6.14 or your model isn't in acer-wmi's list. Try `acer_wmi.predator_v4=1` on the kernel command line, but not on a model that is already listed (see above). |
-| "One step left", "Sign out and back in" (help sheet), or "Pulse can't change the ..." (Settings) | The udev rule isn't active yet, or your session doesn't have the group: run `id` and look for `pulse-acer`, sign out and in, then `sudo /usr/local/lib/pulse-acer/pulse-acer-perms`. |
-| Fan switch greyed out | No `pwm1_enable` in the `acer` hwmon folder: needs Linux 6.19+ and a model with fan control in acer-wmi. |
-| Power mode jumps back | Something else manages the profile too (power-profiles-daemon, tuned, TLP). Pulse and they share the same setting; the last one to write wins. |
-| No tray icon on GNOME | Install the AppIndicator / KStatusNotifierItem extension. |
-| The AppImage doesn't start | `chmod +x` it. "FUSE" errors: install `libfuse2` (Debian / Ubuntu: `sudo apt install libfuse2`; on 24.04 `libfuse2t64`), or start it with `--appimage-extract-and-run`. |
-| The log | `~/.config/pulse-acer/pulse.log`: the `linux:` line lists what Pulse found, the `machine:` line what it decided. |
+**The NitroSense / PredatorSense key** cycles the power mode (key code 5 since 6.8; key code 4 on
+Nitro models from 7.4), or toggles Turbo on models with a Turbo LED. Pulse recognises it by a
+firmware event followed by a power mode change.
 
 ---
 
@@ -285,8 +337,9 @@ keys keep working as usual.
 
 Please open an issue at [github.com/Akspro2006/pulse/issues](https://github.com/Akspro2006/pulse/issues) with:
 
-- your model (`cat /sys/class/dmi/id/product_name`) and kernel (`uname -r`);
+- your model (`cat /sys/class/dmi/id/product_name`), distribution, desktop and kernel (`uname -r`);
+- the output of `pulse --check`;
 - the `linux:`, `machine:` and `self-check:` lines from `~/.config/pulse-acer/pulse.log`;
 - what works and what doesn't.
 
-Check a log for anything personal before posting it.
+Check them for anything personal before posting; `pulse --check` lists your open apps.
