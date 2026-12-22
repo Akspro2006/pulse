@@ -72,7 +72,7 @@ into each quarter of the keyboard.
 <td width="50%"><img src="docs/pulse-effect-maker.png" alt="The effect maker"></td>
 </tr>
 <tr>
-<td><img src="docs/pulse-learn.png" alt="A fan curve that Pulse is learning"></td>
+<td><img src="docs/close-curve.png" alt="A fan curve that Pulse is learning"></td>
 <td>
 
 ### Fans that learn
@@ -98,7 +98,7 @@ it got, and whether the laptop slowed itself down.
 [Games](docs/features.md#games)
 
 </td>
-<td><img src="docs/pulse-automate.png" alt="Game profiles"></td>
+<td><img src="docs/close-games.png" alt="Game profiles and the overlay"></td>
 </tr>
 <tr>
 <td><img src="docs/pulse-battery.png" alt="The battery page"></td>
