@@ -79,6 +79,7 @@ impl Quiet {
     pub fn set(&mut self, on: bool) {
         if let Some(h) = &self.home {
             silence(h, Path::new("/usr/share/sounds"), on);
+            touch(h);
             cinnamon(&h.with_file_name("pulse-acer-cinnamon-sounds"), on, &gsettings);
         }
     }
@@ -88,6 +89,15 @@ impl Quiet {
         None
     }
     pub fn over(&mut self) {}
+}
+
+/// The desktops' sound library remembers which file it played for an event, and looks again only
+/// when the date of the "sounds" folder itself is newer: a file made and removed there moves it.
+fn touch(own: &Path) {
+    let f = own.join(".pulse-acer");
+    if own.is_dir() && std::fs::write(&f, "").is_ok() {
+        let _ = std::fs::remove_file(f);
+    }
 }
 
 /// Runs `gsettings` and gives what it printed, if it worked.
@@ -201,11 +211,21 @@ mod tests {
         };
         let own = PathBuf::from(std::env::var_os("XDG_DATA_HOME").expect("a data folder of its own")).join("sounds");
         let all = || [c"power-plug", c"power-unplug", c"bell"].map(play);
+        // the library looks at the folder's date every ten seconds
+        let set = |on| {
+            std::thread::sleep(Duration::from_secs(2));
+            silence(&own, Path::new("/usr/share/sounds"), on);
+            touch(&own);
+            std::thread::sleep(Duration::from_secs(11));
+        };
         assert_eq!(all(), [0, 0, 0]);
-        silence(&own, Path::new("/usr/share/sounds"), true);
+        set(true);
         assert_eq!(all(), [-16, -16, 0]); // CA_ERROR_DISABLED, and only for the charger
-        silence(&own, Path::new("/usr/share/sounds"), false);
+        set(false);
         assert_eq!(all(), [0, 0, 0]);
+        set(true);
+        assert_eq!(all(), [-16, -16, 0]);
+        set(false);
     }
 
     #[test]
