@@ -247,7 +247,6 @@ jobs:
           sudo touch -d 2000-01-01 /usr/local/bin/pulse
           if sudo sh updater; then exit 1; fi
           test "$(date -r /usr/local/bin/pulse +%Y)" = 2000
-          kill %2
 
       - name: Sway
         if: always()
