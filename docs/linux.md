@@ -97,6 +97,7 @@ Everything the Windows version does. Where Linux works differently:
 | Notification flash | Any notification an app sends to the desktop |
 | Sticky Keys shortcut | GNOME, KDE, Cinnamon, MATE; hidden elsewhere |
 | Match the desktop's power mode | GNOME's and KDE's slider (power-profiles-daemon or tuned) |
+| Fn + keyboard light follows in the app | On models systemd's hardware database knows the keys of (AN515-58, AN16-42, PH315-52) |
 | Audio button | Opens the desktop's sound settings |
 | Phone remote | The same. Allow TCP port 47821 from your home network if you use a firewall, e.g. `sudo ufw allow from 192.168.0.0/16 to any port 47821 proto tcp` |
 | Phone: lock, sleep, shut down, screen off | The same; screen off works on X11, GNOME, KDE, Hyprland and Sway |
@@ -155,12 +156,13 @@ keyboard and tells Pulse only:
 - that one of Pulse's shortcuts was pressed;
 - while the Typing effect runs, which **quarter of the keyboard** a key was in;
 - that something was pressed or moved, at most twice a second;
+- that the keyboard light's own Fn keys were pressed;
 - while "Teach the key" listens, the code of a special key. Letters, digits, Enter, arrows and
   the like never count.
 
 Nothing you type is kept, logged or passed on. The service has no network and no access to your
 files, and only the `pulse-acer` group can connect to it. Any program you run could connect too,
-and would learn the same four things and no more.
+and would learn the same five things and no more.
 
 ---
 

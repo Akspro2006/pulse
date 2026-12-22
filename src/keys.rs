@@ -29,6 +29,8 @@ pub enum KeyEvent {
     Release(u32, u32, bool),
     /// Ctrl+Alt+P next power mode, Ctrl+Alt+E next effect, Ctrl+Alt+K lights on / off
     Shortcut(Shortcut),
+    /// Fn + keyboard light brighter (true) or dimmer
+    Backlight(bool),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -121,6 +123,25 @@ pub fn ordinary_key(vk: u32) -> bool {
         | 0xE2)          // <> on ISO keyboards
 }
 
+/// Fn + keyboard light keys send E0 6F (brighter) and E0 70 (dimmer). Models checked: AN515-58,
+/// AN16-42, PH315-52, PHN16-71. Some other Acer models send E0 6F for a dimmer *screen*, so
+/// elsewhere it counts only once E0 70 was seen, which those don't use.
+#[cfg(any(windows, test))]
+fn backlight_key(scan: u32, extended: bool, both: &AtomicBool) -> Option<bool> {
+    use std::sync::atomic::Ordering::Relaxed;
+    match (scan & 0xFF, extended) {
+        (0x70, true) => {
+            both.store(true, Relaxed);
+            Some(false)
+        }
+        (0x6F, true) if both.load(Relaxed) => Some(true),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+static BACKLIGHT_KEYS: AtomicBool = AtomicBool::new(false);
+
 #[cfg(windows)]
 unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code >= 0 {
@@ -138,6 +159,16 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         if down && k.flags.0 & LLKHF_INJECTED_FLAG == 0 && crate::fx::TYPING_ON.load(Ordering::Relaxed) {
             let z = zone_of(k.scanCode, k.flags.0 & 1 != 0);
             crate::fx::KEY_HITS[z].fetch_add(1, Ordering::Relaxed);
+        }
+        if k.flags.0 & LLKHF_INJECTED_FLAG == 0 && !ordinary_key(k.vkCode) {
+            if let Some(up) = backlight_key(k.scanCode, k.flags.0 & 1 != 0, &BACKLIGHT_KEYS) {
+                if down {
+                    if let Some(tx) = TX.get() {
+                        let _ = tx.send(KeyEvent::Backlight(up));
+                    }
+                }
+                return unsafe { CallNextHookEx(None, code, wp, lp) };
+            }
         }
         if k.flags.0 & LLKHF_INJECTED_FLAG == 0 {
             if LEARNING.load(Ordering::Relaxed) && !ordinary_key(k.vkCode) {
@@ -199,6 +230,10 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 #[cfg(windows)]
 pub fn start(tx: Sender<KeyEvent>) {
     let _ = TX.set(tx);
+    let product = &crate::model::get().product;
+    if ["AN515-58", "AN16-42", "PH315-52", "PHN16-71"].iter().any(|m| product.contains(m)) {
+        BACKLIGHT_KEYS.store(true, Ordering::Relaxed);
+    }
     std::thread::Builder::new()
         .name("keys".into())
         .spawn(|| unsafe {
@@ -219,7 +254,17 @@ pub fn start(tx: Sender<KeyEvent>) {
 
 #[cfg(test)]
 mod tests {
-    use super::zone_of;
+    use super::{backlight_key, zone_of};
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn keyboard_light_keys() {
+        let seen = AtomicBool::new(false);
+        assert_eq!(backlight_key(0x6F, true, &seen), None, "may be the screen's key");
+        assert_eq!(backlight_key(0x70, true, &seen), Some(false));
+        assert_eq!(backlight_key(0x6F, true, &seen), Some(true));
+        assert_eq!(backlight_key(0x70, false, &seen), None);
+    }
 
     #[test]
     fn keys_map_to_the_four_zones() {

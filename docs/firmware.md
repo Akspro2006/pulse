@@ -98,6 +98,14 @@ back on battery; Pulse shows the mode actually running.
 | 4 | Shifting |
 | 5 | Zoom |
 
+`GetGamingKBBacklight(1)` answers `[status, mode, speed, brightness, 0xFF, direction, ...]`: what
+was last set, **not** what the Fn keys changed since.
+
+**Fn + keyboard light** (Fn+F9 / F10 on the AN515-58) dims the light inside the keyboard's own
+controller. No WMI event is sent, but the keys do reach the system as scan codes `E0 70` (dimmer)
+and `E0 6F` (brighter). Pulse steps its own brightness on them and sets the result, which keeps
+the two in step. On some other Acer models `E0 6F` dims the screen instead.
+
 **Zone colour** with `SetGamingRgbKb(zone_mask | r << 8 | g << 16 | b << 24)`; zone masks
 `1, 2, 4, 8` from left to right (verified). A zone update takes about 0.25 ms, which is what
 lets Screen glow, Audio and Thermal run at 30 fps.

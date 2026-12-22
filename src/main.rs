@@ -1625,6 +1625,37 @@ fn step_effect(a: &mut App, dir: i32) -> Option<Effect> {
     Some(next)
 }
 
+/// The next of the five steps up or down from a brightness.
+fn brightness_step(now: u8, up: bool) -> u8 {
+    if up { (now / 20 + 1).min(5) * 20 } else { now.div_ceil(20).saturating_sub(1) * 20 }
+}
+
+/// Fn + keyboard light. The keyboard changes its light by itself but still reports the old
+/// level, so Pulse steps its own brightness and sets that: app and keyboard agree again. Set once
+/// and at once: a second write a moment later was visible as a flicker (AN515-58).
+fn step_brightness(a: &mut App, up: bool) {
+    if model::get().keyboard == model::Keyboard::None {
+        return;
+    }
+    let to = brightness_step(a.settings().lighting.brightness, up);
+    set_brightness(a, to);
+    if let Some(q) = &a.quick {
+        q.set_brightness(to as f32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn brightness_steps() {
+        let walk = |from, up| std::iter::successors(Some(from), |b| Some(super::brightness_step(*b, up))).take(4).collect::<Vec<u8>>();
+        assert_eq!(walk(47, true), [47, 60, 80, 100]);
+        assert_eq!(walk(47, false), [47, 40, 20, 0]);
+        assert_eq!(super::brightness_step(100, true), 100);
+        assert_eq!(super::brightness_step(0, false), 0);
+    }
+}
+
 /// Brightness from the quick panel or Ctrl+Alt+K.
 fn set_brightness(a: &mut App, to: u8) {
     a.edit(|s| s.lighting.brightness = to);
@@ -2701,6 +2732,9 @@ notification events at: {}
                         a.last_launch = Instant::now();
                         learned(a);
                     });
+                }
+                keys::KeyEvent::Backlight(up) => {
+                    with_app(|a| step_brightness(a, up));
                 }
                 keys::KeyEvent::Hardware(bytes) => {
                     let hex = bytes.iter().take(8).map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ");

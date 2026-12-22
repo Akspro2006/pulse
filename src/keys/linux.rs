@@ -154,6 +154,7 @@ fn client(mut s: UnixStream, tx: &Sender<KeyEvent>) {
                     None
                 }
                 "l" => Some(KeyEvent::Launch),
+                "b" => Some(KeyEvent::Backlight(arg == "1")),
                 "s" => match arg {
                     "o" => Some(KeyEvent::Overlay),
                     "p" => Some(KeyEvent::Shortcut(Shortcut::PowerMode)),
@@ -239,6 +240,9 @@ const R_CTRL: u16 = 97;
 const L_SHIFT: u16 = 42;
 const R_SHIFT: u16 = 54;
 const L_ALT: u16 = 56;
+/// KEY_KBDILLUMDOWN / UP: Fn + keyboard light, named per model by systemd's hardware database
+const KBD_DIMMER: u16 = 229;
+const KBD_BRIGHTER: u16 = 230;
 
 impl Keys {
     /// `value`: 1 down, 0 up, 2 repeating. Appends messages for Pulse to `out`; false: keep
@@ -249,6 +253,12 @@ impl Keys {
             if value == 0 { self.down.remove(&code) } else { self.down.insert(code) };
         }
         let press = value == 1;
+        if matches!(code, KBD_DIMMER | KBD_BRIGHTER) {
+            if value != 0 {
+                out.push_str(if code == KBD_BRIGHTER { "b 1\n" } else { "b 0\n" });
+            }
+            return true;
+        }
         if press && cfg.typing && (code as usize) < BTN_MISC {
             let (scan, ext) = set1(code);
             out.push_str(&format!("z {}\n", zone_of(scan, ext)));
@@ -619,6 +629,12 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_light_keys() {
+        let mut c = Config::parse("typing=1 learn=1");
+        assert_eq!(run(&mut c, &[(230, 1), (230, 2), (230, 0), (229, 1)]), ("b 1\nb 1\nb 0\n".into(), vec![true; 4]));
+    }
+
+    #[test]
     fn launch_key() {
         let mut c = Config::parse("launch=148 launchblock=1");
         let (out, pass) = run(&mut c, &[(148, 1), (148, 0)]);
@@ -660,7 +676,7 @@ mod tests {
         let mut w = mine.try_clone().unwrap();
         w.write_all(b"typing=1 shortcuts=1 launch=148 launchblock=0 blockwin=0 learn=0\n").unwrap();
         std::thread::sleep(Duration::from_millis(400));
-        for (c, v) in [(30, 1), (30, 0), (L_CTRL, 1), (L_ALT, 1), (24, 1), (24, 0), (L_ALT, 0), (L_CTRL, 0), (148, 1), (148, 0)] {
+        for (c, v) in [(30, 1), (30, 0), (L_CTRL, 1), (L_ALT, 1), (24, 1), (24, 0), (L_ALT, 0), (L_CTRL, 0), (148, 1), (148, 0), (229, 1), (229, 0)] {
             key(c, v);
         }
         let mut all = String::new();
@@ -669,7 +685,7 @@ mod tests {
             all += &String::from_utf8_lossy(&b[..n]);
         }
         let got = all.lines().filter(|l| *l != "a").collect::<Vec<_>>().join(",");
-        assert_eq!(got, "z 0,z 0,z 0,z 2,s o,z 1,l");
+        assert_eq!(got, "z 0,z 0,z 0,z 2,s o,z 1,l,b 0");
         assert!(all.lines().any(|l| l == "a"));
     }
 }

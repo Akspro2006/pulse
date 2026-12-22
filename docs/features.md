@@ -103,6 +103,7 @@ Small signals on top of the lighting (the **Layers** button on the Lighting tab)
 - **Battery low**: two amber pulses at 20 % and three at 10 % on battery, with any effect (on by default).
 
 ### Also
+- **Fn + keyboard light keys** (Fn+F9 / F10 on most models) move Pulse's brightness too, in steps of 20 %, so the app always shows what the keyboard does.
 - **Colours**: nine basic colours, nine recent colours (remembered), and a full colour mixer (hue, saturation, brightness, hex).
 - **Presets**: save the current lighting under a name; apply in one click from the Lighting tab or the phone. Game profiles can use a preset.
 - **Notification flash**: the keys pulse when a chat app flashes in the taskbar or a Windows notification appears (title changes don't count). Colour selectable.
