@@ -198,6 +198,46 @@ pub fn knows_light_keys() -> bool {
     EXPECTED.load(Relaxed)
 }
 
+/// The NitroSense / PredatorSense key opens Pulse without being taught: on a laptop of Acer's
+/// gaming lines, with Acer's app switched off.
+#[cfg(windows)]
+pub static APP_KEY_OPENS: AtomicBool = AtomicBool::new(false);
+static APP_KEY_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// The NitroSense key came in as a key press just now, so the firmware's news of the same press
+/// is no second one: it can come late enough to look like the key being held.
+pub fn app_key_heard() -> bool {
+    APP_KEY_AT.lock().unwrap().is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(900))
+}
+
+fn app_key_now() {
+    *APP_KEY_AT.lock().unwrap() = Some(std::time::Instant::now());
+}
+
+/// As a key press the NitroSense key is E0 75 on every Nitro and Predator whose code is known
+/// (AN515-58, AN16, ANV15, PHN16), with no key code of its own (0xFF).
+#[cfg(any(windows, test))]
+fn is_app_key(vk: u32, scan: u32, extended: bool) -> bool {
+    vk == 0xFF && scan & 0xFF == 0x75 && extended
+}
+
+/// Whether a key press opens Pulse. `taught`: key code and scan code of the key taught by hand
+/// (0: none); then only that one counts. `usual`: the NitroSense key counts untaught.
+#[cfg(any(windows, test))]
+fn opens_pulse(vk: u32, scan: u32, extended: bool, taught: (u32, u32), usual: bool) -> bool {
+    if taught.0 == 0 {
+        return usual && is_app_key(vk, scan, extended);
+    }
+    if taught.1 == 0 { vk == taught.0 } else { scan == taught.1 && (vk == taught.0 || !ordinary_vk(vk)) }
+}
+
+/// Newer models (some Nitro V, AN16 and PHN) report the key on a device of Acer's own instead,
+/// usage page 0x88: 81 FF after the report's number. Only that device is listened to.
+#[cfg(any(windows, test))]
+fn is_app_report(report: &[u8]) -> bool {
+    report.get(1..3) == Some(&[0x81, 0xFF])
+}
+
 /// Pulse gets to see special keys (always on Windows).
 #[cfg(windows)]
 pub fn available() -> bool {
@@ -212,8 +252,9 @@ const LLKHF_INJECTED_FLAG: u32 = 0x10;
 /// Keys every keyboard has (letters, digits, Win, Shift, arrows, F1-F12, punctuation...).
 /// While learning the NitroSense key these pass straight through, so a stray press can't
 /// turn an everyday key into the Pulse key.
-#[cfg(windows)]
-pub fn ordinary_key(vk: u32) -> bool {
+#[cfg(any(windows, test))]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn ordinary_vk(vk: u32) -> bool {
     matches!(vk,
         0x08..=0x2F      // backspace, tab, enter, shift/ctrl/alt, pause, caps, esc, space, page/home/end, arrows, ins/del
         | 0x30..=0x5A    // 0-9, A-Z
@@ -224,6 +265,11 @@ pub fn ordinary_key(vk: u32) -> bool {
         | 0xBA..=0xC0    // ; = , - . / `
         | 0xDB..=0xDF    // [ \ ] ' and OEM 8
         | 0xE2)          // <> on ISO keyboards
+}
+
+#[cfg(windows)]
+pub fn ordinary_key(vk: u32) -> bool {
+    ordinary_vk(vk)
 }
 
 /// Fn + keyboard light keys send E0 6F (brighter) and E0 70 (dimmer) on every Nitro and
@@ -271,13 +317,13 @@ enum WindowKey {
 /// The keyboard light keys and the NitroSense key share one key code (0xFF on the AN515-58),
 /// so the scan code has to match too.
 #[cfg(any(windows, test))]
-fn window_key_kind(vk: u32, scan: u32, extended: bool, launch: (u32, u32), seen: &AtomicBool) -> WindowKey {
-    if !ordinary_key(vk) {
+fn window_key_kind(vk: u32, scan: u32, extended: bool, launch: (u32, u32), usual: bool, seen: &AtomicBool) -> WindowKey {
+    if !ordinary_vk(vk) {
         if let Some(up) = taught_light(light_code(vk, scan, extended)).or_else(|| backlight_key(scan, extended, seen)) {
             return WindowKey::Backlight(up);
         }
     }
-    if launch.0 != 0 && vk == launch.0 && (launch.1 == 0 || launch.1 == scan) { WindowKey::Launch } else { WindowKey::Other }
+    if opens_pulse(vk, scan, extended, launch, usual) { WindowKey::Launch } else { WindowKey::Other }
 }
 
 /// A special key pressed while Pulse's window has the focus: these can reach the window
@@ -285,8 +331,13 @@ fn window_key_kind(vk: u32, scan: u32, extended: bool, launch: (u32, u32), seen:
 #[cfg(windows)]
 pub fn window_key(vk: u32, scan: u32, extended: bool) -> bool {
     let launch = (LAUNCH_VK.load(Ordering::Relaxed), LAUNCH_SCAN.load(Ordering::Relaxed));
-    match window_key_kind(vk, scan, extended, launch, &BACKLIGHT_KEYS) {
-        WindowKey::Launch => true,
+    match window_key_kind(vk, scan, extended, launch, APP_KEY_OPENS.load(Relaxed), &BACKLIGHT_KEYS) {
+        WindowKey::Launch => {
+            if is_app_key(vk, scan, extended) {
+                app_key_now();
+            }
+            true
+        }
         WindowKey::Backlight(up) => {
             // the hook, which runs first, may have handled this very press
             let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
@@ -361,21 +412,20 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
                 return LRESULT(1);
             }
-            let vk = LAUNCH_VK.load(Ordering::Relaxed);
             // by key code, or by the key's own scan code if Windows reports another code for it
-            let by_scan = launch_scan != 0 && k.scanCode == launch_scan && !ordinary_key(k.vkCode);
-            if (vk != 0 && k.vkCode == vk) || by_scan {
-                let scan = launch_scan;
-                if scan == 0 || scan == k.scanCode {
-                    if down {
-                        if let Some(tx) = TX.get() {
-                            let _ = tx.send(KeyEvent::Launch(crate::hold::heard()));
-                            let _ = tx.send(KeyEvent::Release(k.vkCode, k.scanCode, k.flags.0 & 1 != 0));
-                        }
+            let (taught, ext) = ((LAUNCH_VK.load(Relaxed), launch_scan), k.flags.0 & 1 != 0);
+            if opens_pulse(k.vkCode, k.scanCode, ext, taught, APP_KEY_OPENS.load(Relaxed)) {
+                if down {
+                    if is_app_key(k.vkCode, k.scanCode, ext) {
+                        app_key_now();
                     }
-                    if LAUNCH_BLOCK.load(Ordering::Relaxed) {
-                        return LRESULT(1);
+                    if let Some(tx) = TX.get() {
+                        let _ = tx.send(KeyEvent::Launch(crate::hold::heard()));
+                        let _ = tx.send(KeyEvent::Release(k.vkCode, k.scanCode, ext));
                     }
+                }
+                if LAUNCH_BLOCK.load(Ordering::Relaxed) {
+                    return LRESULT(1);
                 }
             }
             // Ctrl+Alt+O overlay, P power mode, E effect, K lights, W wheel (codes compared only, as
@@ -408,6 +458,41 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe { CallNextHookEx(None, code, wp, lp) }
 }
 
+/// Asks Windows for the reports of Acer's own key device, on a window nobody sees.
+#[cfg(windows)]
+unsafe fn listen_app_device() -> windows::core::Result<()> {
+    use windows::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_INPUTSINK, RegisterRawInputDevices};
+    unsafe {
+        let w = CreateWindowExW(WINDOW_EX_STYLE(0), windows::core::w!("STATIC"), None, WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None)?;
+        let d = RAWINPUTDEVICE { usUsagePage: 0x88, usUsage: 1, dwFlags: RIDEV_INPUTSINK, hwndTarget: w };
+        RegisterRawInputDevices(&[d], std::mem::size_of::<RAWINPUTDEVICE>() as u32)
+    }
+}
+
+#[cfg(windows)]
+unsafe fn app_report(lp: LPARAM) {
+    use windows::Win32::UI::Input::{GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTHEADER, RID_INPUT, RIM_TYPEHID};
+    // the header, two sizes, then the reports; u64s keep it aligned
+    let mut buf = [0u64; 64];
+    let mut len = std::mem::size_of_val(&buf) as u32;
+    let head = std::mem::size_of::<RAWINPUTHEADER>();
+    let got = unsafe { GetRawInputData(HRAWINPUT(lp.0 as *mut _), RID_INPUT, Some(buf.as_mut_ptr() as *mut _), &mut len, head as u32) };
+    if got == u32::MAX || (got as usize) < head + 8 {
+        return;
+    }
+    let raw = buf.as_ptr() as *const RAWINPUT;
+    let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, got as usize) };
+    if unsafe { (*raw).header.dwType } != RIM_TYPEHID.0 {
+        return;
+    }
+    if is_app_report(&bytes[head + 8..]) && LAUNCH_VK.load(Relaxed) == 0 && APP_KEY_OPENS.load(Relaxed) {
+        app_key_now();
+        if let Some(tx) = TX.get() {
+            let _ = tx.send(KeyEvent::Launch(crate::hold::heard()));
+        }
+    }
+}
+
 /// Starts the hook on its own thread (it needs a message loop; it blocks in GetMessage, 0 CPU).
 #[cfg(windows)]
 pub fn start(tx: Sender<KeyEvent>) {
@@ -421,8 +506,14 @@ pub fn start(tx: Sender<KeyEvent>) {
                 crate::log("keyboard hook failed");
                 return;
             }
+            if let Err(e) = listen_app_device() {
+                crate::log(&format!("Acer's key device: {e}"));
+            }
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                if msg.message == WM_INPUT {
+                    app_report(msg.lParam);
+                }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -432,7 +523,7 @@ pub fn start(tx: Sender<KeyEvent>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{WindowKey, backlight_key, window_key_kind, zone_of};
+    use super::{WindowKey, backlight_key, is_app_report, opens_pulse, window_key_kind, zone_of};
     use std::sync::atomic::AtomicBool;
 
     /// AN515-58: all three keys come as key code 0xFF; only the NitroSense key opens and closes Pulse.
@@ -440,13 +531,33 @@ mod tests {
     fn keys_in_pulses_window() {
         let seen = AtomicBool::new(true);
         let nitro = (0xFF, 0x75);
-        assert_eq!(window_key_kind(0xFF, 0x75, true, nitro, &seen), WindowKey::Launch);
-        assert_eq!(window_key_kind(0xFF, 0x70, true, nitro, &seen), WindowKey::Backlight(false));
-        assert_eq!(window_key_kind(0xFF, 0x6F, true, nitro, &seen), WindowKey::Backlight(true));
-        assert_eq!(window_key_kind(0xFF, 0x33, true, nitro, &seen), WindowKey::Other);
+        assert_eq!(window_key_kind(0xFF, 0x75, true, nitro, false, &seen), WindowKey::Launch);
+        assert_eq!(window_key_kind(0xFF, 0x70, true, nitro, false, &seen), WindowKey::Backlight(false));
+        assert_eq!(window_key_kind(0xFF, 0x6F, true, nitro, false, &seen), WindowKey::Backlight(true));
+        assert_eq!(window_key_kind(0xFF, 0x33, true, nitro, false, &seen), WindowKey::Other);
+        // nothing taught: the key counts by itself, unless Acer's app keeps it
+        assert_eq!(window_key_kind(0xFF, 0x75, true, (0, 0), true, &seen), WindowKey::Launch);
+        assert_eq!(window_key_kind(0xFF, 0x75, true, (0, 0), false, &seen), WindowKey::Other);
         // known by its key code only: still never a keyboard light key
-        assert_eq!(window_key_kind(0xFF, 0x75, true, (0xFF, 0), &seen), WindowKey::Launch);
-        assert_eq!(window_key_kind(0xFF, 0x70, true, (0xFF, 0), &seen), WindowKey::Backlight(false));
+        assert_eq!(window_key_kind(0xFF, 0x75, true, (0xFF, 0), false, &seen), WindowKey::Launch);
+        assert_eq!(window_key_kind(0xFF, 0x70, true, (0xFF, 0), false, &seen), WindowKey::Backlight(false));
+    }
+
+    #[test]
+    fn what_opens_pulse() {
+        // untaught: only E0 75 without a key code; never number pad 5 (75 in decimal is another key)
+        assert!(opens_pulse(0xFF, 0x75, true, (0, 0), true));
+        for (vk, scan, ext) in [(0xFF, 0x75, false), (0x4B, 0x75, true), (0xFF, 0x70, true), (0xFF, 0x59, true)] {
+            assert!(!opens_pulse(vk, scan, ext, (0, 0), true), "{vk:#x} {scan:#x}");
+        }
+        // another key taught: that one, and no longer the NitroSense key
+        assert!(opens_pulse(0xB7, 0x21, true, (0xB7, 0x21), true));
+        assert!(opens_pulse(0xFF, 0x21, true, (0xB7, 0x21), true), "same key, other code");
+        assert!(!opens_pulse(0x46, 0x21, false, (0xB7, 0x21), true), "a letter with that scan code");
+        assert!(!opens_pulse(0xFF, 0x75, true, (0xB7, 0x21), true));
+        assert!(opens_pulse(0xB7, 0, false, (0xB7, 0), true));
+        // Acer's own key device
+        assert!(is_app_report(&[4, 0x81, 0xFF, 0]) && !is_app_report(&[4, 0x85, 0xFF]) && !is_app_report(&[4, 0x81]) && !is_app_report(&[4, 0x81, 0]));
     }
 
     #[test]
@@ -463,11 +574,11 @@ mod tests {
         // a code no test above uses: the taught keys are shared by all tests
         super::set_light_keys([super::light_code(0xFF, 0x77, true), super::light_code(0xE9, 0, false)]);
         let seen = AtomicBool::new(false);
-        assert_eq!(window_key_kind(0xFF, 0x77, true, (0xFF, 0x75), &seen), WindowKey::Backlight(true));
-        assert_eq!(window_key_kind(0xE9, 0, false, (0, 0), &seen), WindowKey::Backlight(false));
+        assert_eq!(window_key_kind(0xFF, 0x77, true, (0xFF, 0x75), false, &seen), WindowKey::Backlight(true));
+        assert_eq!(window_key_kind(0xE9, 0, false, (0, 0), false, &seen), WindowKey::Backlight(false));
         assert_eq!(super::taught_light(0), None);
         super::set_light_keys([0; 2]);
-        assert_eq!(window_key_kind(0xFF, 0x77, true, (0xFF, 0x75), &seen), WindowKey::Other);
+        assert_eq!(window_key_kind(0xFF, 0x77, true, (0xFF, 0x75), false, &seen), WindowKey::Other);
     }
 
     #[test]

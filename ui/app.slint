@@ -2724,6 +2724,8 @@ export component AppWindow inherits Window {
 export component Tray inherits SystemTrayIcon {
     // Pulse's own icon until the live one is drawn: Windows can't make a tray icon without an image
     in property <image> tray-image: @image-url("icons/app.png");
+    in property <bool> shown: true;             // Linux: once the desktop's tray is there
+    visible: shown;
     in property <int> profile;
     in property <bool> has-eco;
     in property <bool> has-quiet: true;

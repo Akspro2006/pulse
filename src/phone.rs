@@ -550,6 +550,7 @@ fn handle(a: &mut App, v: Value) {
     if let Some(on) = flag(&v, "autostart") {
         match sys::set_autostart(on) {
             Ok(()) => {
+                a.edit(|st| st.autostart_set = true);
                 crate::autostart_is(on);
                 if let Some(ui) = &a.ui {
                     ui.global::<S>().set_autostart(on);

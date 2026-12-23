@@ -52,6 +52,16 @@ impl Profile {
     pub fn name(self) -> &'static str {
         ["Quiet", "Balanced", "Performance", "Turbo", "Eco"][self.index() as usize]
     }
+    /// This mode, or the one closest to it where the laptop doesn't have it (`modes` empty:
+    /// nothing is known).
+    pub fn nearest(self, modes: &[Profile]) -> Profile {
+        match self {
+            p if modes.is_empty() || modes.contains(&p) => p,
+            Profile::Eco => Profile::Quiet,
+            Profile::Turbo => Profile::Performance,
+            p => p,
+        }
+    }
     /// The mode's colour, tuned for LEDs.
     pub fn colour(self) -> [u8; 3] {
         [[90, 110, 255], [0, 200, 255], [255, 60, 25], [255, 0, 90], [0, 255, 110]][self.index() as usize]

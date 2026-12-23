@@ -21,9 +21,11 @@ fn signal_show() -> bool {
     c.write_all(b"show\n").is_ok()
 }
 
-/// True if this is the only Pulse; otherwise the running one opens its window.
+/// True if this is the only Pulse; otherwise the running one opens its window, unless this one
+/// was only meant for the tray (started twice at sign-in).
 pub(crate) fn single_instance() -> bool {
-    if signal_show() {
+    let running = if std::env::args().any(|a| a == "--tray") { UnixStream::connect(socket_path()).is_ok() } else { signal_show() };
+    if running {
         return false;
     }
     let path = socket_path();
@@ -79,6 +81,41 @@ pub(crate) fn close_other_pulses(same_path_too: bool) {
             }
         }
     }
+}
+
+/// The installer adds the person to the pulse-acer group, but programs only get a new group
+/// after a fresh sign-in, and often not before a restart: the desktop's own helper processes
+/// outlive a sign-out. `sg` starts Pulse with it right away. Only for the installed Pulse, and
+/// only if that works without a password.
+pub(crate) fn join_group() {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const MARK: &str = "PULSE_JOINED";
+    if std::env::var_os(MARK).is_some() || !crate::sys::installed_copy() || !crate::linux_check::group_waiting() {
+        return;
+    }
+    let group = crate::linux_check::GROUP;
+    let works = Command::new("sg").args([group, "-c", "true"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+    if !works {
+        crate::log("this session doesn't have the pulse-acer group yet: restart the laptop");
+        return;
+    }
+    crate::log("this session doesn't have the pulse-acer group yet: starting with it");
+    let tray = if std::env::args().any(|a| a == "--tray") { " --tray" } else { "" };
+    let e = Command::new("sg").args([group, "-c", &format!("exec {}{tray}", crate::sys::INSTALLED)]).env(MARK, "1").exec();
+    crate::log(&format!("sg: {e}"));
+}
+
+/// Pulse crashed: starts it again in the tray, so the NitroSense key keeps working. Not if it
+/// had only just started, which would go round in circles.
+pub(crate) fn start_again(since: std::time::Instant) {
+    use std::os::unix::process::CommandExt;
+    if !crate::sys::installed_copy() || since.elapsed() < Duration::from_secs(60) {
+        return;
+    }
+    let mut c = std::process::Command::new("sh");
+    c.args(["-c", &format!("sleep 5; exec {} --tray", crate::sys::INSTALLED)]);
+    let _ = c.process_group(0).spawn();
 }
 
 /// The program file was replaced since this Pulse started (by the updater or the installer).

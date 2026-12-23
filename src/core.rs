@@ -251,7 +251,7 @@ impl Core {
                 s.fan_gpu = g;
             }
             if let Some(p) = pr {
-                s.profile = p;
+                s.profile = p.nearest(crate::model::modes());
             }
             s.save();
             drop(s);
@@ -760,7 +760,7 @@ impl Core {
         if crate::acpi::KEY_OPENS_PULSE.load(Ordering::Relaxed) && crate::acpi::just_pressed() {
             return;
         }
-        let Some(now) = self.hw(|a| a.profile()).flatten() else { return };
+        let Some(now) = self.hw(|a| a.profile()).flatten().map(|p| p.nearest(crate::model::modes())) else { return };
         if now == self.effective_profile {
             return;
         }

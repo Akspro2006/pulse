@@ -1,7 +1,8 @@
 //! Linux: the NitroSense / PredatorSense key.
 //!
-//! The kernel's acer-wmi driver keeps this key: it cycles the power mode and tells programs
-//! nothing about a key. But the kernel does announce every firmware (WMI) event, without its
+//! It reaches the laptop twice. On most models it is an ordinary key press, which keys/linux.rs
+//! sees. And the firmware tells the kernel's acer-wmi driver, which cycles the power mode and
+//! tells programs nothing about a key. But the kernel does announce every firmware (WMI) event, without its
 //! contents, over netlink. A WMI event with the power mode changing right after it, and not by
 //! Pulse, is that key. With "key opens Pulse" on, Pulse puts the power mode back and opens its
 //! window, as on Windows; with it off, the key keeps switching power modes and Pulse follows.

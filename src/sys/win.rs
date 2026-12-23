@@ -325,9 +325,14 @@ pub fn cleanup_leftovers() {
 }
 
 // ---------------------------------------------------------------- NitroSense takeover
-// NitroSense starts two ways: the Predator Service (PSSvc) is started by the firmware event
-// the NitroSense key sends, and the "NitroSense" task runs PSLauncher at sign-in.
-// Switching NitroSense off disables both and closes its processes. All of it is reversible.
+// NitroSense up to 4 starts two ways: the Predator Service (PSSvc) is started by the firmware
+// event the NitroSense key sends, and the "NitroSense" task runs PSLauncher at sign-in.
+// NitroSense 5 (Nitro V, 2023 and newer models) has no PSSvc. Its services come as Windows
+// drivers: AASSvc ("Acer Agent Service", which hears the key and opens the app) and
+// AcerLightingService, both from predatorservice.inf, and ASMSvc from sysmonitorservice.inf,
+// AcerSense's twin of it. Its task is "NitroSenseLauncher".
+// Switching NitroSense off disables them and closes its processes. All of it is reversible.
+// Acer Care Center, Quick Access and the rest of Acer's services are left alone.
 fn run(cmd: &str, args: &[&str]) -> String {
     Command::new(cmd)
         .args(args)
@@ -338,8 +343,8 @@ fn run(cmd: &str, args: &[&str]) -> String {
 }
 
 /// Services of Acer's control apps: the Predator Service (PSSvc) that NitroSense and
-/// PredatorSense share, plus any service AcerSense or a later app installs under
-/// Program Files\Acer\*Sense*.
+/// PredatorSense shared, those of version 5, plus any service AcerSense or a later app installs
+/// under Program Files\Acer\*Sense*.
 fn acer_services() -> Vec<String> {
     let mut out = vec!["PSSvc".to_string()];
     unsafe {
@@ -371,9 +376,17 @@ fn acer_services() -> Vec<String> {
     out
 }
 
+/// Version 5 of Acer's apps: its services sit in Windows' driver store. `path` is lowercase.
+fn is_sense5_path(path: &str) -> bool {
+    path.contains(r"\predatorservice.inf_") || path.contains(r"\sysmonitorservice.inf_")
+}
+
 /// A service binary of NitroSense, PredatorSense or AcerSense (AcerSense lives in
 /// Program Files\Acer\XSense on some models). `path` is lowercase.
 fn is_acer_app_path(path: &str) -> bool {
+    if is_sense5_path(path) {
+        return true;
+    }
     let vendor = path.contains(r"\acer\") || path.contains("predator") || path.contains("nitro");
     let app = path.contains("sense") || path.contains("pssvc") || path.contains("psagent");
     vendor && app
@@ -404,8 +417,83 @@ pub fn nitrosense_installed() -> bool {
     !acer_services().is_empty() || !acer_tasks().is_empty()
 }
 
+/// Every running process of Acer's app: number, file name, and when it started (as FILETIME).
+fn sense_processes() -> Vec<(u32, String, u64)> {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    use windows::Win32::System::Threading::*;
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snap, &mut e).is_ok();
+        while more {
+            let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+            let name = String::from_utf16_lossy(&e.szExeFile[..n]);
+            let pid = e.th32ProcessID;
+            let known = ACER_PROCESSES.iter().any(|p| p.eq_ignore_ascii_case(&name));
+            // version 5's helpers have everyday names (OpenRGB.exe): only the copies in its own folder
+            if known || name.starts_with("Acer") || name.eq_ignore_ascii_case("OpenRGB.exe") {
+                if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                    let mut buf = [0u16; 1024];
+                    let mut len = buf.len() as u32;
+                    let path = match QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len) {
+                        Ok(()) => String::from_utf16_lossy(&buf[..len as usize]).to_lowercase(),
+                        Err(_) => String::new(),
+                    };
+                    let (mut start, mut a, mut b, mut c) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+                    let _ = GetProcessTimes(p, &mut start, &mut a, &mut b, &mut c);
+                    let _ = CloseHandle(p);
+                    if known || is_sense5_path(&path) {
+                        out.push((pid, name, (start.dwHighDateTime as u64) << 32 | start.dwLowDateTime as u64));
+                    }
+                }
+            }
+            more = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    out
+}
+
+/// The NitroSense key was pressed and Pulse has it: if Acer's app opens for the same press
+/// after all (a version with yet another way to hear the key), it is closed again, and what
+/// starts it is switched off once more. An app that was open before is left alone.
+pub fn keep_sense_closed() {
+    static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering::Relaxed;
+    if WATCHING.swap(true, Relaxed) {
+        return;
+    }
+    let pressed = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+    let pressed = (pressed.dwHighDateTime as u64) << 32 | pressed.dwLowDateTime as u64;
+    std::thread::spawn(move || {
+        let mut came = false;
+        for _ in 0..16 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            for (pid, name, start) in sense_processes() {
+                // FILETIME counts tenths of a microsecond: up to half a second before the press
+                if start + 5_000_000 >= pressed {
+                    crate::log(&format!("{name} opened with the key: closing it"));
+                    run("taskkill", &["/F", "/PID", &pid.to_string()]);
+                    came = true;
+                }
+            }
+        }
+        if came {
+            crate::log(&format!("Acer's services: {}", acer_services().join(", ")));
+            disable_nitrosense();
+        }
+        WATCHING.store(false, Relaxed);
+    });
+}
+
 pub fn nitrosense_disabled() -> bool {
     let s = acer_services();
+    if s.is_empty() {
+        let t = acer_tasks();
+        return !t.is_empty() && t.iter().all(|(_, on)| !on);
+    }
     !s.is_empty() && s.iter().all(|svc| run("sc", &["qc", svc]).contains("DISABLED"))
 }
 
@@ -430,16 +518,21 @@ fn acer_tasks() -> Vec<(String, bool)> {
         .collect()
 }
 
+/// Whether `list` in the backup has this service or task.
+fn recorded(list: &serde_json::Value, name: &str) -> bool {
+    list.as_array().into_iter().flatten().any(|v| v["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name)))
+}
+
 /// Records how Acer's app was set up, once: services' start types and whether they ran,
 /// and which sign-in tasks were on. Something already off when first recorded is taken
 /// to be an earlier Pulse's doing, and recorded as Acer's own default (on demand / on).
+/// What a newer Pulse finds in addition is added to the record.
 fn save_backup() {
     let f = backup_file();
-    if f.exists() {
-        return;
-    }
+    let old: serde_json::Value = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let services: Vec<serde_json::Value> = acer_services()
         .iter()
+        .filter(|svc| !recorded(&old["services"], svc))
         .map(|svc| {
             let qc = run("sc", &["qc", svc]);
             let start = qc
@@ -449,15 +542,22 @@ fn save_backup() {
                 .and_then(|v| v.split_whitespace().next())
                 .and_then(|v| v.parse::<u32>().ok())
                 .unwrap_or(3);
-            let start = if start == 4 { 3 } else { start };
+            // Pulse up to 1.12.4 only ever switched off PSSvc's kind: others were off before Pulse
+            let start = if start == 4 && !is_sense5_path(&qc.to_lowercase()) { 3 } else { start };
             let delayed = qc.contains("(DELAYED)");
             let running = run("sc", &["query", svc]).contains("RUNNING");
             serde_json::json!({ "name": svc, "start": start, "delayed": delayed, "running": running })
         })
         .collect();
-    let tasks: Vec<serde_json::Value> = acer_tasks().into_iter().map(|(name, _on)| serde_json::json!({ "name": name, "enabled": true })).collect();
+    let tasks: Vec<serde_json::Value> =
+        acer_tasks().into_iter().filter(|(name, _)| !recorded(&old["tasks"], name)).map(|(name, _on)| serde_json::json!({ "name": name, "enabled": true })).collect();
+    if services.is_empty() && tasks.is_empty() && f.exists() {
+        return;
+    }
+    let all = |was: &serde_json::Value, new: Vec<serde_json::Value>| was.as_array().cloned().unwrap_or_default().into_iter().chain(new).collect::<Vec<_>>();
+    let all = serde_json::json!({ "services": all(&old["services"], services), "tasks": all(&old["tasks"], tasks) });
     let _ = std::fs::create_dir_all(f.parent().unwrap());
-    let _ = std::fs::write(&f, serde_json::to_string_pretty(&serde_json::json!({ "services": services, "tasks": tasks })).unwrap());
+    let _ = std::fs::write(&f, serde_json::to_string_pretty(&all).unwrap());
 }
 
 pub fn disable_nitrosense() {
@@ -469,8 +569,8 @@ pub fn disable_nitrosense() {
     for (t, _) in acer_tasks() {
         run("schtasks", &["/Change", "/TN", &t, "/DISABLE"]);
     }
-    for im in ACER_PROCESSES {
-        run("taskkill", &["/F", "/IM", im]);
+    for (pid, _, _) in sense_processes() {
+        run("taskkill", &["/F", "/PID", &pid.to_string()]);
     }
 }
 
@@ -504,10 +604,12 @@ pub fn restore_nitrosense() {
         let _ = std::fs::remove_file(&f);
     } else {
         for svc in acer_services() {
-            run("sc", &["config", &svc, "start=", "demand"]);
+            // version 5's start with Windows; PSSvc is started by the key
+            let start = if is_sense5_path(&run("sc", &["qc", &svc]).to_lowercase()) { "auto" } else { "demand" };
+            run("sc", &["config", &svc, "start=", start]);
         }
-        for t in ACER_TASKS {
-            run("schtasks", &["/Change", "/TN", t, "/ENABLE"]);
+        for (t, _) in acer_tasks() {
+            run("schtasks", &["/Change", "/TN", &t, "/ENABLE"]);
         }
     }
 }
@@ -601,5 +703,43 @@ pub fn foreground_exe() -> Option<String> {
         let exe = path.file_name().map(|n| n.to_string_lossy().to_lowercase())?;
         crate::appinfo::remember(&exe, &full);
         Some(exe)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Service paths as seen on real laptops, lower case as `acer_services` compares them.
+    #[test]
+    fn which_services_are_the_app() {
+        for p in [
+            r"c:\program files\acer\nitrosense service\pssvc.exe",
+            r"c:\program files (x86)\acer\xsense service\acersenseagent.exe",
+            // NitroSense 5 (Nitro V, AN16, ...)
+            r"\systemroot\system32\driverstore\filerepository\predatorservice.inf_amd64_269fd3cb3a95f72c\acercentralservice.exe",
+            r"c:\windows\system32\driverstore\filerepository\predatorservice.inf_amd64_269fd3cb3a95f72c\acerlightingservice.exe",
+            r"c:\windows\system32\driverstore\filerepository\sysmonitorservice.inf_amd64_9a721f842c75068a\x64\acersystemcentralservice.exe",
+        ] {
+            assert!(is_acer_app_path(p), "{p}");
+        }
+        // Care Center, Quick Access, device info and the store helpers stay on
+        for p in [
+            r"c:\windows\system32\acerccagent.exe",
+            r"c:\windows\system32\acerqaagent.exe",
+            r"c:\windows\system32\acerdeviceinfo\acerdeviceinfoagentservice.exe",
+            r"c:\windows\system32\driverstore\filerepository\acerservicecomponent.inf_amd64_c9ec0382fd426cdf\acerservicewrapper.exe",
+            r"c:\windows\system32\driverstore\filerepository\acerdeviceenablingservicecomponent.inf_amd64_0a9a6f50fc73b215\adesv2svc.exe",
+            r"c:\program files\windowsapps\somethingelse\sense.exe",
+        ] {
+            assert!(!is_acer_app_path(p), "{p}");
+        }
+    }
+
+    #[test]
+    fn the_backup_grows_but_never_changes() {
+        let old = serde_json::json!({ "services": [{ "name": "PSSvc", "start": 3 }], "tasks": [] });
+        assert!(recorded(&old["services"], "pssvc") && !recorded(&old["services"], "AASSvc"));
+        assert!(!recorded(&old["tasks"], "NitroSense") && !recorded(&serde_json::Value::Null["services"], "PSSvc"));
     }
 }

@@ -1,7 +1,9 @@
-# Names the keyboard light keys (Fn + the keys with a lit keyboard on them) on every Nitro and
-# Predator, so the system and Pulse see them. systemd's own list knows some models already.
+# Names the NitroSense / PredatorSense key and the keyboard light keys (Fn + the keys with a lit
+# keyboard on them) on every Nitro and Predator, so the system and Pulse see them. systemd's own
+# list knows some models already.
 # "!": these keys report no release, so the system adds one.
 evdev:atkbd:dmi:bvn*:bvr*:bd*:svnAcer*:pnNitro*:*
 evdev:atkbd:dmi:bvn*:bvr*:bd*:svnAcer*:pnPredator*:*
+ KEYBOARD_KEY_f5=!prog1
  KEYBOARD_KEY_ef=!kbdillumup
  KEYBOARD_KEY_f0=!kbdillumdown

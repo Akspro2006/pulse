@@ -464,6 +464,10 @@ fn launch_pressed(at: Instant) {
     }
     with_app(|a| match a.nitro.press(at) {
         hold::Is::First => {
+            #[cfg(windows)]
+            if a.settings().replace_nitrosense {
+                sys::keep_sense_closed();
+            }
             a.launch_opened = false;
             if a.wheel.is_some() {
                 // pressed in the wheel: Pulse itself
@@ -2431,6 +2435,7 @@ fn wire(ui: &AppWindow) {
             let want = ui.global::<S>().get_autostart();
             match sys::set_autostart(want) {
                 Ok(()) => {
+                    a.edit(|st| st.autostart_set = true);
                     autostart_is(want);
                     a.toast(match (want, cfg!(windows)) {
                         (true, true) => "Pulse will start with Windows",
@@ -2655,6 +2660,8 @@ fn learned(a: &mut App) {
 fn apply_nitrosense(replace: bool) {
     #[cfg(target_os = "linux")]
     acpi::KEY_OPENS_PULSE.store(replace, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(windows)]
+    keys::APP_KEY_OPENS.store(replace && model::get().family != model::Family::Other, std::sync::atomic::Ordering::Relaxed);
     std::thread::spawn(move || {
         let installed = sys::nitrosense_installed();
         if installed {
@@ -3049,11 +3056,20 @@ notification events at: {}
         if std::env::var_os("PULSE_NO_SETUP").is_some() {
             take_over_other_copies();
         }
+        if !dev_snapshot {
+            linux_app::join_group();
+        }
         if !dev_snapshot && !single_instance() {
             return;
         }
         if !dev_snapshot {
-            std::panic::set_hook(Box::new(|info| log(&format!("crashed: {info}"))));
+            let since = Instant::now();
+            std::panic::set_hook(Box::new(move |info| {
+                log(&format!("crashed: {info}"));
+                if std::thread::current().name() == Some("main") {
+                    linux_app::start_again(since);
+                }
+            }));
         }
     }
     log("Pulse starting");
@@ -3111,8 +3127,8 @@ notification events at: {}
     }
     #[cfg(not(windows))]
     let _ = (setup, setup_preview);
-    // the NitroSense / PredatorSense key arrives as a firmware event (see hw::enable_hotkeys),
-    // so no keyboard key is bound to it by default
+    // the NitroSense / PredatorSense key arrives as a firmware event (see hw::enable_hotkeys), a
+    // key press or a report of Acer's own key device (keys.rs), depending on the model
     let (mut settings, existed) = Settings::load();
     // a snapshot without admin rights shows sample data only: no "access denied" line
     let (acer, hw_error) = match hw::Acer::open() {
@@ -3140,6 +3156,10 @@ notification events at: {}
     // a one-colour keyboard has only Static and Breathing
     if machine.keyboard == model::Keyboard::SingleColour && !matches!(settings.lighting.effect, Effect::Static | Effect::Breathing) {
         settings.lighting.effect = Effect::Static;
+    }
+    // a mode saved while Pulse still took it for one this laptop has
+    if acer.is_some() {
+        settings.profile = settings.profile.nearest(&machine.features.modes);
     }
     keys::LAUNCH_VK.store(settings.launch_vk, std::sync::atomic::Ordering::Relaxed);
     keys::LAUNCH_SCAN.store(settings.launch_scan, std::sync::atomic::Ordering::Relaxed);
@@ -3250,8 +3270,11 @@ notification events at: {}
                             }
                             a.nitro.skip(Instant::now());
                         });
-                    } else if with_app(|a| a.settings().launch_hw == sig).unwrap_or(false) {
-                        launch_pressed(hold::heard());
+                    } else if with_app(|a| a.settings().launch_hw == sig || a.settings().launch_hw == [0x07, 0x05] && sig == [0x07, 0x04] && !model::has_turbo_button()).unwrap_or(false) {
+                        // the same press may have come from the keyboard already
+                        if !keys::app_key_heard() {
+                            launch_pressed(hold::heard());
+                        }
                     } else {
                         #[cfg(windows)]
                         if sig == [0x07, 0x04] {
@@ -3297,6 +3320,20 @@ notification events at: {}
     let tray = Tray::new().expect("tray");
     tray.set_fan_control(model::get().fan_control);
     let has = |p| model::modes().contains(&p);
+    #[cfg(target_os = "linux")]
+    if !dev_snapshot {
+        // an icon offered before the desktop's tray is up would never be shown
+        tray.set_shown(false);
+        std::thread::spawn(|| {
+            let since = Instant::now();
+            while !sys::tray_ready() {
+                std::thread::sleep(Duration::from_secs(if since.elapsed().as_secs() < 90 { 1 } else { 15 }));
+            }
+            let _ = slint::invoke_from_event_loop(|| {
+                with_app(|a| a.tray.set_shown(true));
+            });
+        });
+    }
     tray.set_has_eco(has(Profile::Eco));
     tray.set_has_quiet(has(Profile::Quiet));
     tray.set_has_performance(has(Profile::Performance));
@@ -3387,6 +3424,20 @@ notification events at: {}
         let replace = with_app(|a| a.settings().replace_nitrosense).unwrap_or(false);
         std::thread::spawn(sys::cleanup_leftovers);
         apply_nitrosense(replace);
+    }
+    #[cfg(target_os = "linux")]
+    if snapshot.is_none() && sys::installed_copy() {
+        let chosen = with_app(|a| {
+            let was = a.settings().autostart_set;
+            if !was {
+                a.edit(|st| st.autostart_set = true);
+            }
+            was
+        });
+        std::thread::spawn(move || {
+            sys::first_autostart(chosen.unwrap_or(true));
+            autostart_is(sys::autostart_enabled());
+        });
     }
     if snapshot.is_some() {
         settings::NO_SAVE.store(true, std::sync::atomic::Ordering::Relaxed);

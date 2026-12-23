@@ -8,7 +8,7 @@
 //!   - the interface is there but Pulse may not write to it:
 //!       - the installer never ran (no "pulse-acer" group),
 //!       - the person isn't in the group,
-//!       - they joined but this session started before that (sign out and in),
+//!       - they joined but this session started before that (restart),
 //!       - they have the group but the files weren't handed over yet (run the helper).
 
 use std::ffi::CStr;
@@ -145,6 +145,11 @@ fn account_in(g: &GroupInfo, user: &str) -> bool {
     }
 }
 
+/// The account has been added to the group, but this process doesn't have it yet.
+pub fn group_waiting() -> bool {
+    group(GROUP).is_some_and(|g| !process_has(g.gid) && account_in(&g, &user_name()))
+}
+
 /// How to run the installer for the copy of Pulse that is running: the AppImage's own
 /// switch, the install.sh next to the program (unpacked download), or the source tree's.
 pub fn install_command() -> String {
@@ -176,21 +181,21 @@ fn no_access(what: &str) -> Help {
         return Help {
             title: "One step left: let Pulse change the settings".into(),
             body: lead
-                + "Pulse never runs as root. Its installer adds a udev rule that lets the pulse-acer group change just those files, and adds you to the group. Run it once, then sign out and back in:",
+                + "Pulse never runs as root. Its installer adds a udev rule that lets the pulse-acer group change just those files, and adds you to the group. Run it once, then open Pulse again:",
             command: install_command(),
         };
     };
     if !account_in(&g, &user) {
         return Help {
             title: "Join the pulse-acer group".into(),
-            body: lead + "Pulse's permissions are installed, but your account isn't in the pulse-acer group. Add it with the command below, then sign out and back in:",
+            body: lead + "Pulse's permissions are installed, but your account isn't in the pulse-acer group. Add it with the command below, then restart the laptop:",
             command: format!("sudo usermod -aG {GROUP} {user}"),
         };
     }
     if !process_has(g.gid) {
         return Help {
-            title: "Sign out and back in".into(),
-            body: lead + "Your account is in the pulse-acer group, but this session started before it joined. Sign out and back in (or restart) and Pulse can change them.",
+            title: "Restart the laptop once".into(),
+            body: lead + "Your account is in the pulse-acer group, but this session started before it joined. Restart the laptop and Pulse can change them. (Signing out and in is often not enough.)",
             command: String::new(),
         };
     }

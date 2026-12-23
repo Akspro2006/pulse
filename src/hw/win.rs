@@ -214,7 +214,7 @@ impl Acer {
     }
 
     /// The power modes this laptop takes, gentlest first (empty: none).
-    pub fn modes(&self) -> Vec<Profile> {
+    pub fn modes(&self, _predator: bool) -> Vec<Profile> {
         if self.profile().is_none() {
             return Vec::new();
         }

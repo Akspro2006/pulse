@@ -139,7 +139,7 @@ impl Acer {
     /// Asks the firmware what this laptop has. Reads only.
     pub fn features(&self, product: &str) -> Features {
         let predator = product.to_uppercase().contains("PREDATOR");
-        let mut f = Features { modes: self.modes(), ..Default::default() };
+        let mut f = Features { modes: self.modes(predator), ..Default::default() };
         if f.modes.is_empty() && product.contains("PH315-53") && self.read(M_GET_LED, 1).is_some_and(|v| v & 0xFF == 0) {
             f.old_turbo = true;
             f.modes = vec![Profile::Balanced, Profile::Turbo];

@@ -421,7 +421,7 @@ impl Acer {
     }
 
     /// The power modes this laptop takes, gentlest first (empty: none).
-    pub fn modes(&self) -> Vec<Profile> {
+    pub fn modes(&self, predator: bool) -> Vec<Profile> {
         if self.profile().is_none() {
             return Vec::new();
         }
@@ -432,10 +432,7 @@ impl Acer {
         if self.choices.is_empty() {
             return usual();
         }
-        [Profile::Eco, Profile::Quiet, Profile::Balanced, Profile::Performance, Profile::Turbo]
-            .into_iter()
-            .filter(|p| self.choices.iter().any(|c| profile_named(c, &self.choices) == Some(*p)))
-            .collect()
+        believable(&self.choices, self.fw_modes(), predator)
     }
 
     /// Pulse goes along with a power mode something else chose (the desktop's slider, the key).
@@ -489,6 +486,24 @@ impl Acer {
     }
 }
 
+/// The modes the laptop really has. Many kernels offer all five on every Nitro and Predator
+/// (all before 6.14, and the newest again), also Eco and Turbo where the firmware has neither.
+/// So the firmware's own list decides, `fw`, which takes Pulse's driver to read. Without it, a
+/// Nitro offered all five is taken to have the usual three.
+fn believable(choices: &[String], fw: Option<Vec<Profile>>, predator: bool) -> Vec<Profile> {
+    let offered: Vec<Profile> = [Profile::Eco, Profile::Quiet, Profile::Balanced, Profile::Performance, Profile::Turbo]
+        .into_iter()
+        .filter(|p| choices.iter().any(|c| profile_named(c, choices) == Some(*p)))
+        .collect();
+    let extra = |p: &Profile| matches!(p, Profile::Eco | Profile::Turbo);
+    let real: Vec<Profile> = match fw {
+        Some(fw) => offered.iter().copied().filter(|p| fw.contains(p)).collect(),
+        None if offered.len() == 5 && !predator => offered.iter().copied().filter(|p| !extra(p)).collect(),
+        None => offered.clone(),
+    };
+    if real.is_empty() { offered } else { real }
+}
+
 /// acer-wmi calls the firmware's Performance "balanced-performance" and its Turbo
 /// "performance", its Eco "low-power". With only one of a pair there, it is the plain mode.
 fn profile_named(n: &str, choices: &[String]) -> Option<Profile> {
@@ -526,6 +541,28 @@ mod tests {
         let names = |c: &[String]| c.iter().filter_map(|n| profile_named(n, c)).collect::<Vec<_>>();
         assert_eq!(names(&all), [Profile::Eco, Profile::Quiet, Profile::Balanced, Profile::Performance, Profile::Turbo]);
         assert_eq!(names(&three), [Profile::Quiet, Profile::Balanced, Profile::Performance]);
+    }
+
+    /// AN515-58: the kernel offers all five, the firmware has three.
+    #[test]
+    fn no_eco_or_turbo_where_the_laptop_has_none() {
+        let v = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let all = v(&["low-power", "quiet", "balanced", "balanced-performance", "performance"]);
+        let three = vec![Profile::Quiet, Profile::Balanced, Profile::Performance];
+        assert_eq!(believable(&all, Some(three.clone()), false), three);
+        // before the driver answers
+        assert_eq!(believable(&all, None, false), three);
+        assert_eq!(believable(&all, None, true).len(), 5);
+        // a kernel that asked the firmware is believed; so is a firmware that has Turbo
+        let four = v(&["quiet", "balanced", "balanced-performance", "performance"]);
+        assert_eq!(believable(&four, None, false).last(), Some(&Profile::Turbo));
+        let fw = vec![Profile::Quiet, Profile::Balanced, Profile::Performance, Profile::Turbo];
+        assert_eq!(believable(&all, Some(fw.clone()), false), fw);
+        // nothing in common: the kernel's word
+        assert_eq!(believable(&v(&["balanced"]), Some(vec![Profile::Eco]), false), [Profile::Balanced]);
+        assert_eq!(Profile::Turbo.nearest(&three), Profile::Performance);
+        assert_eq!(Profile::Eco.nearest(&three), Profile::Quiet);
+        assert_eq!(Profile::Turbo.nearest(&fw), Profile::Turbo);
     }
 
     #[test]

@@ -9,6 +9,7 @@
 #   --no-deps      don't install packages (sound and screen tools, DKMS)
 #   --no-driver    don't build Pulse's kernel driver
 #   --no-updates   don't set up auto-update
+#   --no-autostart don't start Pulse at sign-in (its Settings has the same switch)
 #   --update       what the updater runs: new files only, nothing asked
 #
 # Untested on real hardware: please report what happens (docs/linux.md, "Reporting").
@@ -21,7 +22,7 @@ LIB=$PREFIX/lib/pulse-acer
 STATE=/var/lib/pulse-acer
 UNITS=/etc/systemd/system
 DRIVER=1.1
-PERMS_ONLY=0 DEPS=1 DRV=1 UPDATES=1 UPDATE=0
+PERMS_ONLY=0 DEPS=1 DRV=1 UPDATES=1 UPDATE=0 AUTOSTART=1
 
 for a in "$@"; do
 	case "$a" in
@@ -29,9 +30,10 @@ for a in "$@"; do
 	--no-deps) DEPS=0 ;;
 	--no-driver) DRV=0 ;;
 	--no-updates) UPDATES=0 ;;
+	--no-autostart) AUTOSTART=0 ;;
 	--update) UPDATE=1 DEPS=0 ;;
 	-h | --help)
-		sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+		sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
 		exit 0
 		;;
 	*)
@@ -118,7 +120,7 @@ else
 	echo "Run this with sudo from your own account, so it can add you to the $GROUP group;"
 	echo "or add yourself: sudo usermod -aG $GROUP <your user name>"
 fi
-# names for the keyboard light keys
+# names for the NitroSense key and the keyboard light keys
 install -Dm644 "$HERE/61-pulse-acer.hwdb" /etc/udev/hwdb.d/61-pulse-acer.hwdb
 systemd-hwdb update 2>/dev/null || udevadm hwdb --update 2>/dev/null || true
 udevadm control --reload 2>/dev/null || true
@@ -214,13 +216,34 @@ if [ "$PERMS_ONLY" -eq 0 ]; then
 fi
 [ "$UPDATE" -eq 0 ] || exit 0
 
+# ---- Pulse starts at sign-in, as on Windows. Only the first time: later Pulse's own switch
+# (Settings, "Start at sign-in") decides. src/sys/linux.rs writes the same entry.
+if [ "$PERMS_ONLY" -eq 0 ] && [ -n "$WHO" ] && [ "$WHO" != root ]; then
+	su "$WHO" -s /bin/sh -c '
+		c=${XDG_CONFIG_HOME:-$HOME/.config}
+		f=$c/autostart/pulse-acer.desktop
+		[ ! -e "$c/pulse-acer/settings.json" ] && [ ! -e "$f" ] || exit 0
+		mkdir -p "$c/autostart" && cat >"$f"
+		[ "$1" -eq 1 ] || echo "Hidden=true" >>"$f"' sh "$AUTOSTART" <<-'EOS' || true
+		[Desktop Entry]
+		Type=Application
+		Name=Pulse
+		Comment=Fans, power modes and keyboard lighting
+		Exec="/usr/local/bin/pulse" --tray
+		Icon=pulse-acer
+		Terminal=false
+		X-GNOME-Autostart-enabled=true
+	EOS
+fi
+
 echo
 if [ "$PERMS_ONLY" -eq 0 ]; then
 	echo "Pulse is installed: open \"Pulse\" from your app menu."
+	[ "$AUTOSTART" -eq 0 ] || echo "  - It starts by itself when you sign in; its Settings can switch that off."
 else
 	echo "Pulse's permissions are installed. Pulse itself stays where it is."
 fi
-[ "$JOINED" -eq 0 ] || echo "  - Sign out and back in once first, so your session may control the laptop."
+[ "$JOINED" -eq 0 ] || echo "  - Restart the laptop once: some parts only let Pulse in after that."
 [ "$ACER" -eq 1 ] || echo "  - This doesn't look like an Acer laptop, so the fans and keyboard can't be controlled."
 if [ -f "$UNITS/pulse-acer-update.timer" ]; then
 	echo "  - It updates itself once a day; switch that off in Pulse's settings."

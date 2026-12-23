@@ -1,7 +1,7 @@
 //! Linux integration (the Linux side of sys.rs).
 //!
 //! Start-up is an XDG autostart entry (~/.config/autostart/pulse-acer.desktop), or the systemd
-//! user unit from packaging/linux when that is installed. Sticky Keys and sound settings are
+//! user unit from packaging/linux under window managers that start no such entries. Sticky Keys and sound settings are
 //! the desktop's own; the power slider is power-profiles-daemon's (what GNOME and KDE show).
 //! There is no Acer app to switch off here.
 
@@ -10,6 +10,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 const UNIT: &str = "pulse-acer.service";
+/// Where packaging/linux/install.sh puts Pulse.
+pub const INSTALLED: &str = "/usr/local/bin/pulse";
 
 fn config_dir() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
@@ -113,13 +115,32 @@ pub fn set_sticky_keys(on: bool) {
 }
 
 // ---------------------------------------------------------------- start-up
-/// "Start at sign-in": the autostart entry is there, or the systemd user unit is enabled.
+/// "Start at sign-in": the autostart entry is there and on, or the systemd user unit is enabled.
 pub fn autostart_enabled() -> bool {
-    autostart_file().exists() || unit_enabled()
+    std::fs::read_to_string(autostart_file()).is_ok_and(|e| entry_on(&e)) || unit_enabled()
 }
 
-/// Writes (or removes) the autostart entry. With the systemd user unit installed, enables or
-/// disables that instead, so Pulse never starts twice.
+/// Desktops switch an autostart entry off by marking it, not by removing it.
+fn entry_on(entry: &str) -> bool {
+    !entry.lines().map(|l| l.replace(' ', "").to_lowercase()).any(|l| l == "hidden=true" || l == "x-gnome-autostart-enabled=false")
+}
+
+/// Desktops that start what is in ~/.config/autostart. Bare window managers don't.
+fn desktop_autostarts(current: &str) -> bool {
+    const KNOWN: [&str; 16] = [
+        "GNOME", "KDE", "XFCE", "X-CINNAMON", "CINNAMON", "MATE", "LXQT", "LXDE", "BUDGIE", "PANTHEON", "UNITY", "DEEPIN", "DDE", "ENLIGHTENMENT", "COSMIC", "UKUI",
+    ];
+    current.split([':', ';']).any(|d| KNOWN.iter().any(|k| d.trim().eq_ignore_ascii_case(k)))
+}
+
+/// systemd only starts the unit on desktops that tell it when they are up: GNOME, KDE and few
+/// others. On the rest (Xfce, MATE, most window managers) an enabled unit does nothing.
+fn unit_would_start() -> bool {
+    unit_installed() && systemctl_user(&["is-active", "graphical-session.target"]).as_deref() == Some("active")
+}
+
+/// Writes or removes the autostart entry, which every full desktop starts. Under a bare window
+/// manager the systemd user unit does it where it can. Never both, so Pulse never starts twice.
 pub fn set_autostart(at_sign_in: bool) -> Result<(), String> {
     let file = autostart_file();
     if !at_sign_in {
@@ -127,24 +148,64 @@ pub fn set_autostart(at_sign_in: bool) -> Result<(), String> {
         if unit_enabled() {
             systemctl_user(&["disable", UNIT]);
         }
-        return Ok(());
+        return if autostart_enabled() { Err("the autostart entry couldn't be removed".into()) } else { Ok(()) };
     }
-    if unit_installed() {
-        let _ = std::fs::remove_file(&file);
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    if !desktop_autostarts(&desktop) && unit_would_start() {
         systemctl_user(&["enable", UNIT]);
-        return if unit_enabled() { Ok(()) } else { Err(format!("systemctl --user enable {UNIT} failed")) };
+        if unit_enabled() {
+            let _ = std::fs::remove_file(&file);
+            return Ok(());
+        }
     }
     // an AppImage runs from a temporary mount: start the AppImage file itself
     let exe = match std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_file()) {
         Some(img) => img,
-        None => std::env::current_exe().map_err(|e| e.to_string())?,
+        // (after an update, until Pulse restarts: "/usr/local/bin/pulse (deleted)")
+        None => PathBuf::from(std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy().trim_end_matches(" (deleted)")),
     };
-    let entry = format!(
+    std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::write(&file, autostart_entry(&exe)).map_err(|e| e.to_string())?;
+    if unit_enabled() {
+        systemctl_user(&["disable", UNIT]);
+    }
+    Ok(())
+}
+
+/// packaging/linux/install.sh writes the same one.
+fn autostart_entry(exe: &std::path::Path) -> String {
+    format!(
         "[Desktop Entry]\nType=Application\nName=Pulse\nComment=Fans, power modes and keyboard lighting\nExec=\"{}\" --tray\nIcon=pulse-acer\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
         exe.display()
-    );
-    std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
-    std::fs::write(&file, entry).map_err(|e| e.to_string())
+    )
+}
+
+/// The installed Pulse, not an AppImage or a build of one's own.
+pub fn installed_copy() -> bool {
+    std::env::current_exe().is_ok_and(|p| p == std::path::Path::new(INSTALLED))
+}
+
+/// Once per person: the installed Pulse starts at sign-in, as the setup on Windows has it.
+/// Switched off after that, it stays off (also by the installer's --no-autostart, or in the
+/// desktop's own list: then the entry is there, marked off). An enabled unit that this desktop never starts
+/// becomes an autostart entry.
+pub fn first_autostart(chosen: bool) {
+    let stuck = unit_enabled() && !unit_would_start();
+    if stuck || !chosen && !autostart_file().exists() && !unit_enabled() {
+        match set_autostart(true) {
+            Ok(()) => crate::log("start at sign-in: switched on"),
+            Err(e) => crate::log(&format!("start at sign-in: {e}")),
+        }
+    }
+}
+
+/// Whether the desktop has somewhere to put a tray icon right now. At sign-in it often
+/// doesn't yet, and an icon offered too early is never shown.
+pub fn tray_ready() -> bool {
+    const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+    let Some(bus) = crate::desktop::session_bus() else { return false };
+    let there = zbus::blocking::fdo::DBusProxy::new(&bus).ok().and_then(|d| d.name_has_owner(WATCHER.try_into().ok()?).ok()).unwrap_or(false);
+    there && zbus::blocking::Proxy::new(&bus, WATCHER, "/StatusNotifierWatcher", WATCHER).is_ok_and(|p| p.get_property::<bool>("IsStatusNotifierHostRegistered").unwrap_or(false))
 }
 
 // ---------------------------------------------------------------- rights
@@ -285,4 +346,33 @@ pub fn set_auto_update(on: bool) -> std::io::Result<()> {
         _ => {}
     }
     std::fs::write(dir.join("check-now"), "")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn autostart_entries() {
+        let e = autostart_entry(std::path::Path::new(INSTALLED));
+        assert!(e.contains("\nExec=\"/usr/local/bin/pulse\" --tray\n") && entry_on(&e));
+        // switched off in GNOME's, KDE's or Xfce's own list
+        assert!(!entry_on(&e.replace("enabled=true", "enabled=false")));
+        assert!(!entry_on(&(e + "Hidden=true\n")));
+        // the installer writes the very same entry
+        let sh = include_str!("../../packaging/linux/install.sh");
+        for l in autostart_entry(std::path::Path::new(INSTALLED)).lines() {
+            assert!(sh.contains(l), "{l}");
+        }
+    }
+
+    #[test]
+    fn which_desktops_start_entries() {
+        for d in ["GNOME", "ubuntu:GNOME", "KDE", "XFCE", "X-Cinnamon", "MATE", "LXQt", "Budgie:GNOME"] {
+            assert!(desktop_autostarts(d), "{d}");
+        }
+        for d in ["", "sway", "Hyprland", "i3", "niri"] {
+            assert!(!desktop_autostarts(d), "{d}");
+        }
+    }
 }

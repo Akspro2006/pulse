@@ -142,14 +142,28 @@ pub fn start(tx: Sender<KeyEvent>) {
     });
 }
 
+/// KEY_PROG1: what the NitroSense / PredatorSense key is called, by systemd's hardware database
+/// for some models and by packaging/linux/61-pulse-acer.hwdb for the rest.
+const APP_KEY: u32 = 148;
+
+/// The key that opens Pulse: the one taught by hand, else the NitroSense key itself, unless
+/// that is left to switch power modes.
+fn launch_key(taught: u32, opens_pulse: bool) -> u32 {
+    match taught {
+        0 if opens_pulse => APP_KEY,
+        k => k,
+    }
+}
+
 /// What Pulse wants watched, as one line.
 fn wanted() -> String {
     let on = |b: &AtomicBool| b.load(Ordering::Relaxed) as u8;
+    let launch = launch_key(LAUNCH_VK.load(Ordering::Relaxed), crate::acpi::KEY_OPENS_PULSE.load(Ordering::Relaxed));
     format!(
         "typing={} shortcuts={} launch={} launchblock={} blockwin={} learn={} lightup={} lightdown={}\n",
         on(&crate::fx::TYPING_ON),
         on(&SHORTCUTS),
-        LAUNCH_VK.load(Ordering::Relaxed),
+        launch,
         on(&LAUNCH_BLOCK),
         on(&BLOCK_WIN),
         on(&LEARNING),
@@ -193,7 +207,12 @@ fn client(mut s: UnixStream, tx: &Sender<KeyEvent>) {
                     }
                     None
                 }
-                "l" => Some(KeyEvent::Launch(crate::hold::heard())),
+                "l" => {
+                    if matches!(LAUNCH_VK.load(Ordering::Relaxed), 0 | APP_KEY) {
+                        super::app_key_now();
+                    }
+                    Some(KeyEvent::Launch(crate::hold::heard()))
+                }
                 "b" => Some(KeyEvent::Backlight(arg == "1")),
                 "s" => match arg {
                     "o" => Some(KeyEvent::Overlay),
@@ -701,6 +720,12 @@ mod tests {
         assert_eq!((out.as_str(), pass), ("l\nl\n", vec![false; 3]));
         // a letter can't be asked for
         assert_eq!(Config::parse("launch=30").launch, 0);
+        // nothing taught: the NitroSense key itself, unless it is left to switch power modes
+        assert_eq!([launch_key(0, true), launch_key(0, false), launch_key(202, true)], [APP_KEY, 0, 202]);
+        assert!(!ordinary(APP_KEY as u16));
+        // it reports no release: the next press counts all the same
+        let mut c = Config::parse(&format!("launch={APP_KEY}"));
+        assert_eq!(run(&mut c, &[(148, 1), (148, 2), (148, 1), (148, 0)]).0, "l\nl\nl\n");
     }
 
     /// The real thing, on a machine with /dev/uinput (GitHub Actions, as root): makes a

@@ -334,16 +334,75 @@ fn friendly(product: &str, family: Family) -> String {
     }
 }
 
+/// Whether a firmware event 07 04 is a button of its own: Turbo on Predators, the power mode key
+/// on Nitros that have Turbo. On the rest it is the NitroSense key (as Linux's acer-wmi has it).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn has_turbo_button() -> bool {
+    let m = get();
+    m.product.to_uppercase().contains("PREDATOR") || m.features.modes.contains(&Profile::Turbo)
+}
+
+/// What Acer's app is called on this laptop: the one that is installed, else the one its family
+/// comes with. The settings key alone says little: setups leave AcerSense's behind on a Nitro V,
+/// which has NitroSense.
+fn which_app(packages: &[String], oem: Option<&'static str>, family: Family) -> &'static str {
+    let usual = match family {
+        Family::PredatorHelios | Family::PredatorHeliosNeo | Family::PredatorTriton => "PredatorSense",
+        Family::Nitro | Family::NitroV | Family::NitroLite => "NitroSense",
+        Family::Alg => "AcerSense",
+        Family::Other => oem.unwrap_or("NitroSense"),
+    };
+    let there = |app: &str| packages.iter().any(|p| p.to_lowercase().contains(&app.to_lowercase()));
+    if there(usual) {
+        return usual;
+    }
+    ["NitroSense", "PredatorSense", "AcerSense"].into_iter().find(|a| there(a)).unwrap_or(usual)
+}
+
+#[cfg(not(windows))]
+fn installed_packages() -> Vec<String> {
+    Vec::new()
+}
+
+/// Names of the Store apps on this laptop, e.g. "ULICTekInc.NitroSenseforNotebook_5.0.1327.0_x64__...":
+/// those that came with it, and those people added.
+#[cfg(windows)]
+fn installed_packages() -> Vec<String> {
+    const STORE: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Appx\\AppxAllUserStore";
+    let mut out = reg_keys(&format!("{STORE}\\Applications"));
+    for user in reg_keys(STORE).into_iter().filter(|k| k.starts_with("S-1-")) {
+        out.extend(reg_keys(&format!("{STORE}\\{user}")));
+    }
+    out
+}
+
+/// The keys right under one in HKEY_LOCAL_MACHINE.
+#[cfg(windows)]
+fn reg_keys(path: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut k = HKEY::default();
+    unsafe {
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, &HSTRING::from(path), Some(0), KEY_READ, &mut k).is_err() {
+            return out;
+        }
+        for i in 0.. {
+            let mut name = [0u16; 256];
+            let mut len = name.len() as u32;
+            if RegEnumKeyExW(k, i, Some(windows::core::PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None).is_err() {
+                break;
+            }
+            out.push(String::from_utf16_lossy(&name[..len as usize]));
+        }
+        let _ = RegCloseKey(k);
+    }
+    out
+}
+
 fn detect(acer: Option<&Acer>) -> Machine {
     let product = product_name();
     let family = family_of(&product);
     let oem = acer_oem_key();
-    let acer_app = match (oem.as_ref().map(|o| o.0), family) {
-        (Some(app), _) => app,
-        (None, Family::PredatorHelios | Family::PredatorHeliosNeo | Family::PredatorTriton) => "PredatorSense",
-        (None, Family::NitroV | Family::NitroLite | Family::Alg) => "AcerSense",
-        _ => "NitroSense",
-    };
+    let acer_app = which_app(&installed_packages(), oem.as_ref().map(|o| o.0), family);
 
     // 1. Acer's own per-model settings
     let mut keyboard = None;
@@ -418,6 +477,25 @@ fn detect(acer: Option<&Acer>) -> Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_app_that_is_installed() {
+        let v = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let five = v(&["Microsoft.Paint_1.0_x64__8wekyb3d8bbwe", "ULICTekInc.NitroSenseforNotebook_5.0.1327.0_x64__nt9dgb7efx6bt"]);
+        // a Nitro V, whatever settings key a setup left behind
+        for oem in [None, Some("AcerSense"), Some("NitroSense")] {
+            assert_eq!(which_app(&five, oem, Family::NitroV), "NitroSense");
+            assert_eq!(which_app(&[], oem, Family::NitroV), "NitroSense");
+        }
+        assert_eq!(which_app(&v(&["AcerIncorporated.AcerSenseforNotebook_5.1"]), None, Family::NitroLite), "AcerSense");
+        assert_eq!(which_app(&v(&["AcerIncorporated.PredatorSenseV30_3.0.3198.0_neutral"]), None, Family::PredatorHelios), "PredatorSense");
+        assert_eq!(which_app(&[], None, Family::PredatorHeliosNeo), "PredatorSense");
+        assert_eq!(which_app(&[], None, Family::Alg), "AcerSense");
+        assert_eq!(which_app(&[], Some("AcerSense"), Family::Other), "AcerSense");
+        assert_eq!(family_of("Nitro ANV15-51"), Family::NitroV);
+        #[cfg(windows)]
+        println!("here: {:?}", installed_packages().into_iter().filter(|p| p.to_lowercase().contains("sense")).collect::<Vec<_>>());
+    }
 
     #[test]
     fn acer_model_names() {

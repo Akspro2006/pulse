@@ -350,6 +350,8 @@ pub struct Settings {
     pub charge_in: u8,
     pub charge_out: u8,
     pub charge_volume: u8,
+    /// Linux: "Start at sign-in" was switched on once, or decided by the person
+    pub autostart_set: bool,
 }
 
 /// Set in demo/snapshot runs so sample changes never reach the real settings file.
@@ -571,6 +573,7 @@ impl Default for Settings {
             charge_in: 0,
             charge_out: 0,
             charge_volume: 70,
+            autostart_set: false,
         }
     }
 }
