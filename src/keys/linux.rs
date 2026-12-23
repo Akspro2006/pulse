@@ -714,7 +714,7 @@ mod tests {
     }
 
     #[test]
-    fn launch_key() {
+    fn the_key_that_opens_pulse() {
         let mut c = Config::parse("launch=148 launchblock=1");
         let (out, pass) = run(&mut c, &[(148, 1), (148, 2), (148, 0)]);
         assert_eq!((out.as_str(), pass), ("l\nl\n", vec![false; 3]));
