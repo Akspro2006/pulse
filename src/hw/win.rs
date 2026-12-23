@@ -232,9 +232,10 @@ impl Acer {
         self.call32(M_GET_RGB_KB, 1).is_ok_and(|v| v & 0xFF == 0)
     }
 
-    /// The firmware answers a read of the keyboard backlight settings.
-    pub fn backlight_answer(&self) -> bool {
-        self.exec(M_GET_KB_BACKLIGHT, &[0u8; 4]).is_ok()
+    /// Whether the firmware knows the keyboard's light settings: it answers the question for them
+    /// with 0 first. Where only the Fn key sets the light it answers too, with an error number.
+    pub fn backlight_answer(&self) -> Option<bool> {
+        self.exec(M_GET_KB_BACKLIGHT, &1u32.to_le_bytes()).ok().map(|o| o[0] == 0)
     }
 
     /// Fan modes and speeds can be set (always, through the WMI interface).

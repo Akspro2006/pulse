@@ -208,7 +208,7 @@ pub fn push(a: &App) {
     s.set_has_clocks(x.clocks);
     s.set_usb_charging(x.usb);
     s.set_boot_sound(x.boot_sound);
-    s.set_has_light_keys(model::get().keyboard != model::Keyboard::None && keys::available());
+    s.set_has_light_keys(model::get().keyboard.settable() && keys::available());
     s.set_light_keys(light_keys_text(&st).into());
     let (text, bad) = clocks_text(a);
     s.set_clocks_now(text.into());

@@ -105,6 +105,8 @@ struct Core {
     batt_warned: u8,
     /// Layers (Caps Lock, mic) as last drawn on Static
     layers_drawn: (bool, bool),
+    /// The keyboard's own "off when idle", as last set (only for a keyboard its own key sets)
+    own_timeout: Option<bool>,
     /// NVIDIA clock offsets Pulse set last
     clocks: (i32, i32),
     clocks_error: String,
@@ -133,6 +135,7 @@ pub fn spawn(sh: Arc<Shared>, first_run: bool, on_tel: impl Fn(Telemetry) + Send
                 monitor: None,
                 visible: false,
                 kb_off: false,
+                own_timeout: None,
                 guard_active: false,
                 power: stats::power(),
                 effective_profile: Profile::Balanced,
@@ -281,6 +284,7 @@ impl Core {
     }
 
     fn apply_all(&mut self) {
+        self.own_timeout = None;
         // the NitroSense key only reports once the firmware is told an Acer key app runs
         let r = self.sh.acer.lock().unwrap().as_mut().map(|a| a.enable_hotkeys());
         match r {
@@ -470,7 +474,7 @@ impl Core {
 
     /// Pulses the keyboard in one colour, then puts the lighting back as it was.
     fn flash(&mut self, col: [u8; 3], pulses: u8) {
-        if self.kb_off || self.sh.acer.lock().unwrap().is_none() {
+        if self.kb_off || !crate::model::get().keyboard.settable() || self.sh.acer.lock().unwrap().is_none() {
             return;
         }
         self.glow_paused.store(true, Ordering::Relaxed);
@@ -595,7 +599,7 @@ impl Core {
             return; // idle timeout keeps the backlight off until the next input
         }
         match crate::model::get().keyboard {
-            crate::model::Keyboard::None => return,
+            crate::model::Keyboard::None | crate::model::Keyboard::OwnKey => return,
             crate::model::Keyboard::SingleColour => {
                 // one colour: only the firmware's own effects and brightness mean anything
                 self.stop_glow();
@@ -725,6 +729,17 @@ impl Core {
                 return 0;
             }
             GetTickCount().wrapping_sub(li.dwTime)
+        }
+    }
+
+    /// Where Pulse can't dim the keyboard, the laptop does "off when idle" itself.
+    fn set_own_timeout(&mut self, on: bool) {
+        if self.own_timeout == Some(on) {
+            return;
+        }
+        self.own_timeout = Some(on);
+        if let Some(Err(e)) = self.hw(|a| a.set_light_timeout(on)) {
+            crate::log(&format!("keyboard light off when idle: {e}"));
         }
     }
 
@@ -888,8 +903,10 @@ impl Core {
         let mut next_poll = Instant::now();
         let mut next_idle = Instant::now();
         let mut last_wall = SystemTime::now();
+        let m = crate::model::get();
+        let (dims, own) = (m.keyboard.settable(), m.keyboard == crate::model::Keyboard::OwnKey && m.features.light_timeout);
         loop {
-            let s_timeout = self.sh.settings.lock().unwrap().backlight_timeout;
+            let s_timeout = dims && self.sh.settings.lock().unwrap().backlight_timeout;
             let now = Instant::now();
             let mut wake = next_poll;
             if s_timeout {
@@ -934,7 +951,10 @@ impl Core {
             }
             let now = Instant::now();
             let s = self.settings();
-            if s.backlight_timeout && now >= next_idle {
+            if own {
+                self.set_own_timeout(s.backlight_timeout);
+            }
+            if s_timeout && s.backlight_timeout && now >= next_idle {
                 self.check_idle(&s);
                 next_idle = now + Duration::from_millis(if self.kb_off { 150 } else { 1000 });
             } else if !s.backlight_timeout && self.kb_off {

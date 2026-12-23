@@ -42,6 +42,7 @@ What Pulse does with it:
 | 4-zone RGB keyboard | Every lighting effect, zone colours, Screen glow, Audio, Thermal, Album art |
 | Per-key RGB keyboard | The same, and every key can be painted in its own colour |
 | One-colour keyboard (white, red or blue) | Static and Breathing with brightness; colour and zone controls are hidden |
+| One-colour keyboard that only its own key sets (Nitro V) | The Lighting tab says so and has "Backlight off when idle"; no brightness or effects |
 | No keyboard light Pulse can control | The Lighting tab says so; the Fn backlight keys still work |
 | No power-mode setting | The mode switch is greyed out |
 | Turbo or Eco | They join the mode switch |
@@ -85,7 +86,7 @@ Columns:
 | Turbo button | n/a | n/a | n/a | n/a | Expected ³ | n/a | n/a | Expected | n/a | Kernel ¹¹ |
 | **4-zone keyboard**: static colours, firmware effects | n/a | **Tested** | Expected | Partial ⁴ | Expected | Expected | Expected ⁵ | Expected | Expected | Untested ⁹ |
 | Per-key keyboard colours | n/a | n/a | n/a | n/a | n/a | n/a | Expected ⁵ | Expected ⁵ | n/a | Untested ⁹ |
-| One-colour keyboard: brightness, effects | Expected | Expected ⁴ | n/a | Expected | n/a | n/a | n/a | n/a | n/a | Untested ⁹ |
+| One-colour keyboard: brightness, effects | Expected | Expected ⁴ | n/a | Not possible ¹⁸ | n/a | n/a | n/a | n/a | n/a | Untested ⁹ |
 | Effects drawn by Pulse, your own effects, Mix | n/a | **Tested** | Expected | Partial ⁴ | Expected | Expected | Expected ⁵ | Expected | Expected | Untested ⁹ ¹² |
 | Light bar, lid logo | n/a | n/a | n/a | n/a | Partial ⁶ | Partial ⁶ | Expected ⁶ | Partial ⁶ | n/a | Untested ⁹ |
 | NitroSense / PredatorSense key opens Pulse | Expected | **Tested** ⁷ | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Untested ¹³ |
@@ -114,6 +115,7 @@ Columns:
 15. Any laptop with an NVIDIA GPU whose driver allows clock offsets; some models' drivers don't. Off until you switch it on.
 16. Only where the firmware answers with a value Pulse knows. The values come from other owners' reports; see [firmware.md](firmware.md#settings).
 17. With the two key codes the AN515-58 uses; teach Pulse the keys in Settings > Laptop options if yours differ. Linux needs the names that Pulse's installer adds.
+18. On the Nitro V only the keyboard's own key changes the brightness. The firmware refuses the light settings on the ANV15-52, and on another Nitro V they changed nothing. Pulse can only switch "off after 30 seconds without a key press" on and off there. A Nitro V 16 / 17 with a 4-zone keyboard has everything a 4-zone keyboard has.
 
 ---
 

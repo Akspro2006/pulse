@@ -54,7 +54,7 @@ export global S {
     in property <string> hw-error;
     // the laptop Pulse found: name, keyboard (0 colour zones, 1 one colour, 2 none), power modes, Acer app
     in property <string> model-name: "Acer gaming laptop";
-    in property <int> kb-kind;                 // 0 four zones, 1 one colour, 2 none, 3 per-key
+    in property <int> kb-kind;                 // 0 four zones, 1 one colour, 2 none, 3 per-key, 4 set by its own key
     out property <bool> zoned: kb-kind == 0 || kb-kind == 3;
     in property <color> kb-tint: #eef3ff;      // a one-colour keyboard's colour
     in property <bool> has-profiles: true;
@@ -771,6 +771,7 @@ component Keyboard inherits Rectangle {
     pure function on(z: int) -> float { return Math.clamp((root.lit - 0.55 - z * 0.08) / 0.14, 0, 1); }
     pure function zc(z: int) -> color {
         if (S.kb-idle-off || S.kb-kind == 2) { return #000; }
+        if (S.kb-kind == 4) { return S.kb-tint; }
         // one colour: the whole keyboard, static or breathing, at the set brightness
         if (S.kb-kind == 1) {
             return S.effect == 1
@@ -1378,6 +1379,14 @@ component LightingPanel inherits Rectangle {
         text: !S.on-windows ? "Pulse can't reach the keyboard light here: on Linux it needs Pulse's own driver (see docs/linux.md). The Fn shortcut still sets the backlight."
             : "This " + S.model-name + " doesn't let Pulse control its keyboard light. Use its Fn shortcut for the backlight.";
     }
+    if S.kb-kind == 4 : Text {
+        x: 0px; y: 0px; width: 620px; wrap: word-wrap; color: S.haze; font-size: 14px;
+        text: "On this laptop only the keyboard's own light key changes the brightness: hold Fn if pressing it alone does nothing. Acer gives apps no way to set the brightness or an effect here.";
+    }
+    if S.kb-kind == 4 && S.has-idle : Setting {
+        x: 0px; y: 72px; width: 500px; label: "Backlight off when idle"; note: "Keys go dark after 30 seconds and light up when you type";
+        Toggle { x: parent.width - self.width; y: 16px; checked <=> S.backlight-timeout; toggled => { S.settings-changed(); } }
+    }
     if S.kb-kind == 1 : Text { x: 0px; y: 0px; color: S.haze; font-size: 13px; text: "Built into the keyboard"; }
     if S.kb-kind == 1 : EffectRow { x: 0px; y: 22px; width: 156px; fx: 0; }
     if S.kb-kind == 1 : EffectRow { x: 160px; y: 22px; width: 156px; fx: 1; }
@@ -1398,11 +1407,11 @@ component LightingPanel inherits Rectangle {
         x: Math.mod(e, 3) * 113px; y: 46px + Math.floor(e / 3) * 31px; width: 111px; fx: e >= 13 ? e + 12 : e + 6; compact: true;
     }
 
-    Rectangle { x: 346px; y: 0px; width: 1px; height: 206px; background: S.wire; visible: S.kb-kind != 2; }
+    Rectangle { x: 346px; y: 0px; width: 1px; height: 206px; background: S.wire; visible: S.kb-kind != 2 && S.kb-kind != 4; }
 
     Rectangle {
         x: 380px; y: 0px; width: 732px; height: 210px;
-        visible: S.kb-kind != 2;
+        visible: S.kb-kind != 2 && S.kb-kind != 4;
         Text { x: 0px; y: 0px; text: "Brightness"; color: S.frost; font-size: 14px; }
         Text { x: 300px - self.width; y: 0px; text: "\{Math.round(S.brightness)}%"; color: S.frost; font-size: 14px; }
         Fader { x: 0px; y: 20px; width: 300px; value <=> S.brightness; step: 5; committed => { S.lighting-changed(); } }
@@ -2652,8 +2661,8 @@ export component AppWindow inherits Window {
             x: parent.width - self.preferred-width; y: 6px; spacing: 10px;
             if S.has-bar || S.has-logo : TextButton { label: S.has-bar && S.has-logo ? "Light bar and logo" : S.has-bar ? "Light bar" : "Logo"; clicked => { S.lights-open = true; } }
             if S.zoned || S.has-bar || S.has-logo : TextButton { label: "Night"; clicked => { S.night-open = true; } }
-            TextButton { label: "Layers"; clicked => { S.layers-open = true; } }
-            TextButton { label: "Lighting presets"; clicked => { S.presets-open = true; } }
+            if S.kb-kind != 4 : TextButton { label: "Layers"; clicked => { S.layers-open = true; } }
+            if S.kb-kind != 4 : TextButton { label: "Lighting presets"; clicked => { S.presets-open = true; } }
         }
         if S.page == 4 : HorizontalLayout {
             x: parent.width - self.preferred-width; y: 6px; spacing: 10px;

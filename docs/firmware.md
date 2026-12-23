@@ -140,6 +140,11 @@ laptop gives one of the known answers.
 `GetGamingKBBacklight(1)` answers `[status, mode, speed, brightness, 0xFF, direction, ...]`: what
 was last set, **not** what the Fn keys changed since.
 
+**Keyboards only their own key sets** (Nitro V). There `GetGamingKBBacklight(1)` answers with status 1, "not
+supported" (ANV15-52), and nothing else sets the brightness. What works is the light's idle timer, through
+`APGeAction`: `GetFunction(0x88401)` answers the seconds in byte 5, `SetFunction(0x1E0000088402)` sets 30
+seconds and `SetFunction(0x88402)` never.
+
 **Fn + keyboard light** (Fn+F9 / F10 on the AN515-58) dims the light inside the keyboard's own
 controller. No WMI event is sent, but the keys do reach the system as scan codes `E0 70` (dimmer)
 and `E0 6F` (brighter). Pulse steps its own brightness on them and sets the result, which keeps

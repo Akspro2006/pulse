@@ -1245,8 +1245,9 @@ function renderPower() {
 function renderLighting() {
   const L = S.light, fx = val("effect", L.effect), kb = S.kb || 0;
   $("p-lighting").classList.toggle("kb-one", kb === 1);
-  $("p-lighting").classList.toggle("kb-none", kb === 2);
-  $("kbNone").textContent = kb === 2 ? `This ${S.name} doesn't let Pulse control its keyboard light. Use its Fn shortcut for the backlight.` : "";
+  $("p-lighting").classList.toggle("kb-none", kb === 2 || kb === 4);
+  $("kbNone").textContent = kb === 2 ? `This ${S.name} doesn't let Pulse control its keyboard light. Use its Fn shortcut for the backlight.`
+    : kb === 4 ? "On this laptop only the keyboard's own light key changes the brightness. Acer gives apps no way to set the brightness or an effect here." : "";
   $("keyHead").hidden = $("fxKey").hidden = !S.key_lights;
   // effect previews
   document.querySelectorAll(".fx:not(.plain)").forEach(b => {
@@ -1332,7 +1333,7 @@ function renderLighting() {
   }
   // night lighting
   const N = S.own.night, on = val("n_on", N.on);
-  $("nightBox").hidden = kb === 2;
+  $("nightBox").hidden = kb === 2 || kb === 4;
   setToggle($("nightOn"), on); $("nightMore").hidden = !on;
   $("nfv").textContent = clock(val("n_from", N.from)); $("ntv").textContent = clock(val("n_to", N.to));
   $("nightNote").textContent = !on ? "Your usual lights by day" : N.now === 1 ? "On now. Change the lighting and yours stays until the next evening" : N.now === 2 ? "Set aside for tonight, as you changed the lighting" : `Starts at ${clock(val("n_from", N.from))}`;

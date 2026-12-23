@@ -1538,13 +1538,17 @@ fn open_window(a: &mut App) {
     s.set_model_name(m.name.clone().into());
     s.set_kb_kind(m.keyboard.ui());
     // one-colour keyboards: red on the 2018-19 Nitro 5, white on the rest
-    if m.keyboard == model::Keyboard::SingleColour {
+    if matches!(m.keyboard, model::Keyboard::SingleColour | model::Keyboard::OwnKey) {
         let red = m.family == model::Family::Nitro;
         s.set_kb_tint(if red { slint::Color::from_rgb_u8(255, 48, 48) } else { slint::Color::from_rgb_u8(238, 243, 255) });
     }
     s.set_has_profiles(m.profiles);
     s.set_acer_app(m.acer_app.into());
     set_platform(&s);
+    // the laptop's own switch, where Pulse can't dim the keyboard itself
+    if !m.keyboard.settable() {
+        s.set_has_idle(m.keyboard == model::Keyboard::OwnKey && m.features.light_timeout);
+    }
     #[cfg(target_os = "linux")]
     if let Some(h) = linux_check::current() {
         s.set_help_title(h.title.as_str().into());
@@ -1896,7 +1900,7 @@ fn shortcut(a: &mut App, k: keys::Shortcut) {
 /// The next (dir 1) or previous (-1) effect this keyboard has.
 fn step_effect(a: &mut App, dir: i32) -> Option<Effect> {
     let all: Vec<Effect> = match model::get().keyboard {
-        model::Keyboard::None => return None,
+        model::Keyboard::None | model::Keyboard::OwnKey => return None,
         model::Keyboard::SingleColour => vec![Effect::Static, Effect::Breathing],
         _ => Effect::ALL.into_iter().filter(|e| !e.per_key_only() || extras::key_lights()).collect(),
     };
@@ -1915,7 +1919,7 @@ fn brightness_step(now: u8, up: bool) -> u8 {
 /// level, so Pulse steps its own brightness and sets that: app and keyboard agree again. Set once
 /// and at once: a second write a moment later was visible as a flicker (AN515-58).
 fn step_brightness(a: &mut App, up: bool) {
-    if model::get().keyboard == model::Keyboard::None {
+    if !model::get().keyboard.settable() {
         return;
     }
     let to = brightness_step(a.settings().lighting.brightness, up);
@@ -2110,7 +2114,7 @@ fn push_quick(a: &App) {
     q.set_running(t.effective_profile.index());
     q.set_fan(fan_ui(&st));
     q.set_effect_name(effect_name(st.lighting.effect).into());
-    q.set_lights(model::get().keyboard != model::Keyboard::None);
+    q.set_lights(model::get().keyboard.settable());
     q.set_brightness(st.lighting.brightness as f32);
     q.set_cpu_temp(t.sensors.cpu_temp);
     q.set_gpu_temp(t.sensors.gpu_temp);
@@ -3156,6 +3160,13 @@ notification events at: {}
     // a one-colour keyboard has only Static and Breathing
     if machine.keyboard == model::Keyboard::SingleColour && !matches!(settings.lighting.effect, Effect::Static | Effect::Breathing) {
         settings.lighting.effect = Effect::Static;
+    }
+    // a keyboard only its own key sets: its "off when idle" stays as the laptop has it, until changed
+    if machine.keyboard == model::Keyboard::OwnKey && !settings.own_timeout_read {
+        if let Some(on) = acer.as_ref().and_then(|a| a.light_timeout()) {
+            settings.backlight_timeout = on;
+            settings.own_timeout_read = true;
+        }
     }
     // a mode saved while Pulse still took it for one this laptop has
     if acer.is_some() {

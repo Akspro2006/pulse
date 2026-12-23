@@ -33,6 +33,7 @@ Linux has its own list: [linux.md](linux.md#troubleshooting).
 | Fans or modes don't change | See "Access denied" above. If the log says the firmware refused, your model may need support: please open an issue |
 | Performance mode falls back to Balanced | The firmware holds Performance back on battery; plug in the charger |
 | No fps in the overlay | Only the app in front is measured. Some anti-cheat games block Windows' graphics events |
+| No brightness or effects on a Nitro V | Its keyboard light can only be set with its own key; Acer gives apps no way to do it. "Backlight off when idle" works |
 | Lighting does nothing | The Lighting tab says if this keyboard can't be controlled. Check the keyboard backlight isn't off (Fn keys) |
 | Screen glow stops in a game | Some full-screen games take the screen exclusively; Pulse resumes when they let go. Borderless mode works best |
 | Phone can't connect | Same Wi-Fi as the laptop; the network must be **Private** in Windows (Settings > Network & internet); Phone remote on |

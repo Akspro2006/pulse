@@ -26,21 +26,29 @@ pub enum Keyboard {
     FourZone,
     /// per-key RGB (Predator Helios 16 / 18, Triton 17 X): Pulse drives it as four zones
     PerKey,
-    /// one colour (white, red or blue) with adjustable brightness (Nitro V, Nitro Lite, some Nitro 5)
+    /// one colour (white, red or blue) with adjustable brightness (some Nitro 5, perhaps Nitro Lite)
     SingleColour,
+    /// one colour, and only the keyboard's own Fn key sets its brightness (Nitro V): the firmware
+    /// refuses every light setting except "off after 30 seconds"
+    OwnKey,
     /// no backlight control through the firmware
     None,
 }
 
 impl Keyboard {
-    /// 0 four colour zones, 1 one colour, 2 none, 3 per-key (for the UI)
+    /// 0 four colour zones, 1 one colour, 2 none, 3 per-key, 4 set by its own key (for the UI)
     pub fn ui(self) -> i32 {
         match self {
             Keyboard::FourZone => 0,
             Keyboard::SingleColour => 1,
             Keyboard::None => 2,
             Keyboard::PerKey => 3,
+            Keyboard::OwnKey => 4,
         }
+    }
+    /// Pulse can change its light at all.
+    pub fn settable(self) -> bool {
+        !matches!(self, Keyboard::None | Keyboard::OwnKey)
     }
     pub fn zones(self) -> bool {
         matches!(self, Keyboard::FourZone | Keyboard::PerKey)
@@ -98,11 +106,12 @@ pub fn init(acer: Option<&Acer>) -> &'static Machine {
             Ok("one") => m.keyboard = Keyboard::SingleColour,
             Ok("perkey") => m.keyboard = Keyboard::PerKey,
             Ok("none") => m.keyboard = Keyboard::None,
+            Ok("own") => m.keyboard = Keyboard::OwnKey,
             _ => {}
         }
         // and with every feature a model can have
         if std::env::var("PULSE_FEATURES").as_deref() == Ok("all") {
-            m.features = Features { modes: vec![Profile::Eco, Profile::Quiet, Profile::Balanced, Profile::Performance, Profile::Turbo], old_turbo: false, gpu_mode: true, usb_charging: true, boot_sound: true, logo: true, bar: true };
+            m.features = Features { modes: vec![Profile::Eco, Profile::Quiet, Profile::Balanced, Profile::Performance, Profile::Turbo], old_turbo: false, gpu_mode: true, usb_charging: true, boot_sound: true, light_timeout: true, logo: true, bar: true };
             m.profiles = true;
             crate::lights::pretend();
             if std::env::args().any(|a| a == "--demo") {
@@ -213,6 +222,19 @@ pub fn keyboard_from_table(product: &str) -> Option<Keyboard> {
         return Some(Keyboard::FourZone);
     }
     None
+}
+
+/// A one-colour keyboard that only its own key can set. `answers`: whether the firmware accepts
+/// the question for its light settings (None: not asked, or no clear answer). On the Nitro V the
+/// firmware refused it on an ANV15-52, and on another one setting it changed nothing, so there the
+/// model decides, whatever the firmware says.
+fn own_key(found: Keyboard, product: &str, family: Family, answers: Option<bool>) -> Keyboard {
+    let nitro_v = family == Family::NitroV;
+    match found {
+        Keyboard::SingleColour if nitro_v || answers == Some(false) => Keyboard::OwnKey,
+        Keyboard::None if nitro_v && keyboard_from_table(product) == Some(Keyboard::SingleColour) => Keyboard::OwnKey,
+        k => k,
+    }
 }
 
 /// Linux: no Acer app, so no per-model settings of its own.
@@ -438,7 +460,7 @@ fn detect(acer: Option<&Acer>) -> Machine {
             let table = keyboard_from_table(&product);
             keyboard = Some(if a.rgb_zones_answer() {
                 table.filter(|k| *k != Keyboard::None).unwrap_or(Keyboard::FourZone)
-            } else if a.backlight_answer() {
+            } else if a.backlight_answer() == Some(true) {
                 Keyboard::SingleColour
             } else {
                 Keyboard::None
@@ -449,7 +471,7 @@ fn detect(acer: Option<&Acer>) -> Machine {
             if a.rgb_zones_answer() {
                 keyboard = Some(keyboard_from_table(&product).filter(|k| *k == Keyboard::PerKey).unwrap_or(Keyboard::FourZone));
                 source = "firmware";
-            } else if a.backlight_answer() {
+            } else if a.backlight_answer() == Some(true) {
                 keyboard = Some(Keyboard::SingleColour);
                 source = "firmware";
             }
@@ -458,6 +480,8 @@ fn detect(acer: Option<&Acer>) -> Machine {
 
     // 3. the table, then the most common case
     let keyboard = keyboard.or_else(|| keyboard_from_table(&product)).unwrap_or(if acer.is_some() { Keyboard::None } else { Keyboard::FourZone });
+    let answers = if keyboard == Keyboard::SingleColour { acer.and_then(|a| a.backlight_answer()) } else { None };
+    let keyboard = own_key(keyboard, &product, family, answers);
     Machine {
         name: friendly(&product, family),
         product,
@@ -495,6 +519,26 @@ mod tests {
         assert_eq!(family_of("Nitro ANV15-51"), Family::NitroV);
         #[cfg(windows)]
         println!("here: {:?}", installed_packages().into_iter().filter(|p| p.to_lowercase().contains("sense")).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn keyboards_only_their_own_key_sets() {
+        use Keyboard::{FourZone, OwnKey, SingleColour};
+        let v = |k, p: &str, a| own_key(k, p, family_of(p), a);
+        // a Nitro V, whatever the firmware answers, and without Pulse's Linux driver
+        for a in [None, Some(false), Some(true)] {
+            assert_eq!(v(SingleColour, "Nitro ANV15-51", a), OwnKey);
+            assert_eq!(v(SingleColour, "Nitro ANV16-41", a), OwnKey);
+        }
+        assert_eq!(v(Keyboard::None, "Nitro ANV15-52", None), OwnKey);
+        // an ANV16 can have colours: "none" stays "can't reach it", and zones stay zones
+        assert_eq!(v(Keyboard::None, "Nitro ANV16-41", None), Keyboard::None);
+        assert_eq!(v(FourZone, "Nitro ANV16-71", Some(false)), FourZone);
+        // others: only when the firmware clearly refuses
+        assert_eq!(v(SingleColour, "Nitro AN515-43", Some(false)), OwnKey);
+        assert_eq!(v(SingleColour, "Nitro AN515-43", Some(true)), SingleColour);
+        assert_eq!(v(SingleColour, "Nitro AN515-43", None), SingleColour);
+        assert!(!OwnKey.settable() && !Keyboard::None.settable() && SingleColour.settable() && !OwnKey.zones());
     }
 
     #[test]

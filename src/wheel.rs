@@ -133,7 +133,7 @@ fn mic(mute: Option<bool>) -> Option<bool> {
 
 fn items() -> Vec<What> {
     let m = crate::model::get();
-    let lit = m.keyboard != crate::model::Keyboard::None;
+    let lit = m.keyboard.settable();
     let overlay = cfg!(windows) || crate::overlay_possible();
     [
         (What::Power, !crate::model::modes().is_empty()),

@@ -42,6 +42,8 @@ pub struct Features {
     pub gpu_mode: bool,
     pub usb_charging: bool,
     pub boot_sound: bool,
+    /// the firmware can switch the keyboard light off after 30 seconds without a key press
+    pub light_timeout: bool,
     /// a lid logo and a rear light bar behind the firmware (others are USB devices, lights.rs)
     pub logo: bool,
     pub bar: bool,
@@ -147,6 +149,7 @@ impl Acer {
         f.gpu_mode = self.misc(MISC_GPU_MODE_CAPABLE).is_some_and(|c| c & 3 == 3) && self.gpu_mode().is_some();
         f.usb_charging = self.usb_charging().is_some();
         f.boot_sound = self.boot_sound().is_some();
+        f.light_timeout = self.light_timeout().is_some();
         f.bar = product.contains("PH16-71");
         f.logo = predator && !f.bar && self.logo().is_some_and(|l| l != [0; 5]);
         f
@@ -218,6 +221,20 @@ impl Acer {
         self.settled(|| self.usb_charging() == Some(level))
     }
 
+    // ---------------------------------------------------------------- keyboard light, off when idle
+    /// The firmware's own "off after 30 seconds without a key press".
+    pub fn light_timeout(&self) -> Option<bool> {
+        timeout_from(self.apge_get(0x88401)?)
+    }
+
+    pub fn set_light_timeout(&self, on: bool) -> Result<(), String> {
+        if self.light_timeout() == Some(on) {
+            return Ok(());
+        }
+        self.apge(APGE_SET, &timeout_input(on).to_le_bytes())?;
+        self.settled(|| self.light_timeout() == Some(on))
+    }
+
     // ---------------------------------------------------------------- lid logo and light bar
     /// red, green, blue, brightness (0..100), on (0 / 1)
     pub fn logo(&self) -> Option<[u8; 5]> {
@@ -265,6 +282,16 @@ impl Acer {
     }
 }
 
+/// The answer: a status (0 good), and in byte 5 the seconds, 0 for never.
+fn timeout_from(v: u64) -> Option<bool> {
+    let b = v.to_le_bytes();
+    (b[0] == 0).then_some(b[5] != 0)
+}
+
+fn timeout_input(on: bool) -> u64 {
+    0x88402 | if on { 30 << 40 } else { 0 }
+}
+
 const BAR_ON: [u8; 12] = [0x10, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0x15, 0, 0];
 
 #[cfg(test)]
@@ -281,6 +308,15 @@ mod tests {
         for p in [Eco, Quiet, Balanced, Performance, Turbo] {
             assert_eq!(profile_from_code(profile_code(p)), Some(p));
         }
+    }
+
+    #[test]
+    fn light_timeout_numbers() {
+        // as measured on an ANV15-52: 30 seconds and lit, never, and "not supported"
+        assert_eq!(timeout_from(u64::from_le_bytes([0, 0, 8, 0, 0, 30, 0, 0])), Some(true));
+        assert_eq!(timeout_from(u64::from_le_bytes([0, 0, 8, 0, 0, 0, 0, 0])), Some(false));
+        assert_eq!(timeout_from(0xE1), None);
+        assert_eq!((timeout_input(true), timeout_input(false)), (0x1E00_0008_8402, 0x88402));
     }
 
     #[test]

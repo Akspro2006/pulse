@@ -452,12 +452,12 @@ impl Acer {
         self.kb_static.is_some()
     }
 
-    /// The same for the keyboard's effects.
-    pub fn backlight_answer(&self) -> bool {
+    /// The same for the keyboard's effects. None: nobody to ask.
+    pub fn backlight_answer(&self) -> Option<bool> {
         if let Some(f) = &self.fw {
-            return f.get(21, 0).is_some();
+            return f.get(21, 1).map(|v| v & 0xFF == 0);
         }
-        self.kb_dynamic.is_some()
+        self.kb_dynamic.is_some().then_some(true)
     }
 
     /// Pulse's driver is loaded: the keyboard answers for itself, as on Windows.
