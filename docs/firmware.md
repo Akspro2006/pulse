@@ -209,11 +209,19 @@ does the same.
 The key never says that it was let go. While it is held the event comes again and again, after about half a
 second on the AN515-58, as a letter key repeats. Pulse tells a tap from a hold by that (`src/hold.rs`).
 
+**The same key without WMI.** On most models it is also a key press: scan code `E0 75`, key code `0xFF`
+(AN515-58, AN16, ANV15, PHN16). Some newer ones report it on a HID device of Acer's own instead, usage
+page `0x88`, usage 1: `81 FF` after the report number. Pulse listens for all three and takes what comes
+within moments as one press.
+
 ## Acer's own software
 
 | Piece | Role |
 |---|---|
 | `PSSvc` (Predator Service) | Shared by NitroSense and PredatorSense. Started on demand by an event trace that `PSLauncher.exe` writes, and by the key |
+| `AASSvc`, `AcerLightingService` (from the driver package `predatorservice.inf`) | NitroSense and PredatorSense **5**, on Nitro V and other models from 2023 on, in place of `PSSvc`. `AASSvc` hears the key and opens the app |
+| `ASMSvc` (from `sysmonitorservice.inf`) | The same for AcerSense |
+| Task `NitroSenseLauncher` / `PredatorSenseLauncher` | Opens version 5 at sign-in |
 | Task `NitroSense` / `PredatorSense` / `AcerSense` | Runs `PSLauncher` at sign-in |
 | `HKLM\SOFTWARE\OEM\NitroSense` (or `PredatorSense`, `AcerSense`) | Per-model settings Acer's setup writes: `RGB_Keyboard_Support`, `KBBackLight_State`, `Model_Name_1st`, ... |
 

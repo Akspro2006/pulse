@@ -274,8 +274,10 @@ The **speaker button** in the title bar opens the laptop's audio app (DTS:X Ultr
 
 ## The NitroSense key
 
-Pressing it opens Pulse (on Predators, the PredatorSense key). The key reaches Pulse as a
-firmware event, which Pulse switches on at start and after sleep, as Acer's service did.
+Pressing it opens Pulse (on Predators, the PredatorSense key). Depending on the model, the key
+reaches Pulse as a firmware event, which Pulse switches on at start and after sleep, as a key press,
+or from a small device of Acer's own; Pulse listens for all of them. Should Acer's app open for the
+same press all the same, Pulse closes it and switches off what started it.
 **Teach the key** lets you use another key instead. Ordinary keys (letters, Win, Shift and so on)
 are refused, so a stray press can't take over a key you type with. Pulse compares key codes
 only; it never records what you type.

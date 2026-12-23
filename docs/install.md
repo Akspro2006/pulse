@@ -48,7 +48,7 @@ Get-FileHash .\Pulse-Setup-1.12.4.exe
 |---|---|
 | Closes Pulse | Any running copy, so it can be replaced |
 | Copies Pulse | To `C:\Program Files\Pulse\pulse.exe` (a folder only administrators can change) and adds a Start menu entry |
-| Switches off Acer's app | Saves how it was set up to `C:\ProgramData\Pulse\acer-app-backup.json`, then sets the Predator Service (`PSSvc`) and any other `Acer\*Sense*` service to Disabled, stops them, turns off the NitroSense / PredatorSense / AcerSense sign-in tasks and closes the app. **Nothing is deleted** |
+| Switches off Acer's app | Saves how it was set up to `C:\ProgramData\Pulse\acer-app-backup.json`, then sets its services to Disabled (`PSSvc`; for version 5 `AASSvc`, `AcerLightingService` and `ASMSvc`; any other `Acer\*Sense*` service), stops them, turns off the NitroSense / PredatorSense / AcerSense sign-in tasks and closes the app. Care Center, Quick Access and other Acer services stay on. **Nothing is deleted** |
 | Start-up task | Creates the scheduled task **Pulse Control Center**: runs Pulse as administrator, at sign-in if you chose that, and whenever you open Pulse |
 | Settings > Apps | Adds Pulse to the installed apps list, with an Uninstall button |
 | Firewall | Allows the phone remote's port from your home network (Private networks only) and blocks Pulse on Public networks, so Windows never asks "Allow access?" |

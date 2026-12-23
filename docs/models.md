@@ -48,7 +48,7 @@ What Pulse does with it:
 | A light bar or lid logo | **Light bar and logo** on the Lighting tab |
 | A GPU that can be switched, or an NVIDIA GPU | **Graphics** on the Power tab |
 | USB charging while off, a start-up sound | **Laptop options** in Settings |
-| NitroSense / PredatorSense / AcerSense | Names that app everywhere (the key, "Switch off ...") and switches off whichever is installed |
+| NitroSense / PredatorSense / AcerSense | Names the app that is installed everywhere (the key, "Switch off ..."), else the one the family comes with, and switches it off |
 
 ---
 
@@ -129,7 +129,7 @@ matters when Acer's settings and the firmware can't tell.
 | Nitro 5 (2020 to 2023) | AN515-45, -46, -47, -52, -54, -55, -56, -57, **-58**, AN517-52, -53, -54, -55 | 4-zone RGB (some SKUs red only) | CPU, GPU | NitroSense |
 | Nitro 7 | AN715-51, -52 | 4-zone RGB | CPU, GPU | NitroSense |
 | Nitro 14 / 16 / 17 / 18 | AN14-41, AN16-41, AN16-51, AN16-73, AN17-41, AN17-51, AN17-71, AN17-72, AN18-61 | 4-zone RGB | CPU, GPU | NitroSense / AcerSense |
-| Nitro V 14 / 15 | ANV14-61, ANV15-41, ANV15-42, ANV15-51, ANV15-52 | one colour (white or blue) | CPU, GPU | NitroSense / AcerSense |
+| Nitro V 14 / 15 | ANV14-61, ANV15-41, ANV15-42, ANV15-51, ANV15-52 | one colour (white or blue) | CPU, GPU | NitroSense 5 |
 | Nitro V 16 / 17 | ANV16-41, ANV16-71, ANV16-72, ANV17-61 | one colour or 4-zone, by SKU | CPU, GPU | AcerSense |
 | Nitro Lite | NL16-71 | one colour (white) | CPU, GPU | AcerSense |
 | Predator Helios 300 | PH315-51, -52, -53, -54, -55, PH317-51 to -56 | 4-zone RGB | CPU, GPU | PredatorSense |

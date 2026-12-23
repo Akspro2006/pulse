@@ -188,14 +188,14 @@ Windows 10 or 11, 64-bit. To update, run the newer setup; your settings stay.
 curl -fsSL https://raw.githubusercontent.com/Akspro2006/pulse/main/install.sh | sh
 ```
 
-Then sign out and in once, and open **Pulse** from the app menu. It works on Ubuntu, Debian,
+Then restart the laptop once. Pulse starts by itself from then on. It works on Ubuntu, Debian,
 Fedora, Arch, openSUSE and their relatives, on X11 and Wayland, has the features of the Windows
 version, and updates itself. Pulse never runs as root there.
 
 > [!IMPORTANT]
-> **Nobody has reported running it on an Acer laptop with Linux yet.** Everything that doesn't need the
-> laptop is tested on each change; fans, power modes, keyboard lights and the NitroSense key are not.
-> If you try it, please [say how it went](https://github.com/Akspro2006/pulse/issues).
+> **It has only been tried on one Acer laptop with Linux so far**, and that turned up bugs that are being
+> fixed. Everything that doesn't need the laptop is tested on each change. If you try it, please
+> [say how it went](https://github.com/Akspro2006/pulse/issues).
 
 [All about the Linux version](docs/linux.md): what differs per desktop, Secure Boot, uninstalling.
 
@@ -221,7 +221,8 @@ the laptop has when it starts, and shows only that.
 | **Nitro 5, Nitro 7** (2020 to 2023) | 4 zones | **Tested** on the AN515-58 |
 | Nitro 5 (2018 and 2019) | one colour | Expected |
 | Nitro 14, 16, 17, 18 | 4 zones | Expected |
-| Nitro V, Nitro Lite | one colour, some 4 zones | Expected |
+| Nitro V | one colour, some 4 zones | Tried on one; the fixes for what was found there are still to be confirmed |
+| Nitro Lite | one colour | Expected |
 | Predator Helios 300, 500, Neo | 4 zones | Expected |
 | Predator Helios 16, 18 | every key | Expected |
 | Predator Triton | 4 zones, or every key | Expected |
@@ -245,7 +246,7 @@ sign open-source apps for free look at how well known a project is.
 
 ## Roadmap
 
-- [ ] First reports from Predators, other Nitros, and Linux on a real laptop
+- [ ] First reports from Predators and other Nitros, and more from Linux
 - [ ] Signed releases, so Windows doesn't warn ([where that stands](CODE_SIGNING_POLICY.md))
 - [ ] CPU overclocking on Predators, if someone records what PredatorSense sends
 

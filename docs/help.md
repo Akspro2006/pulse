@@ -26,7 +26,8 @@ Linux has its own list: [linux.md](linux.md#troubleshooting).
 
 | Problem | Try |
 |---|---|
-| The NitroSense key doesn't open Pulse | Check Pulse is running (tray icon). After installing, sign out and in once. Or Settings > **Teach the key** and press it |
+| The NitroSense key doesn't open Pulse | Check Pulse is running (tray icon). After installing, restart once. Or Settings > **Teach the key** and press it. On Linux: [Troubleshooting](linux.md#troubleshooting) |
+| The key opens NitroSense, not Pulse | Update Pulse: up to 1.12.4 it didn't know NitroSense 5, which Nitro V and other newer models have. Check that **Replace NitroSense** is on in Settings |
 | A UAC prompt appears when opening Pulse | Pulse isn't installed through setup (for example you ran an extracted `pulse.exe`). Run `Pulse-Setup` |
 | "Access denied" at the bottom of Settings | Pulse is running without administrator rights. Quit it from the tray and open it from the Start menu |
 | Fans or modes don't change | See "Access denied" above. If the log says the firmware refused, your model may need support: please open an issue |
@@ -39,7 +40,7 @@ Linux has its own list: [linux.md](linux.md#troubleshooting).
 | The wheel doesn't show in a game | The game has the screen to itself (exclusive full screen). Choose borderless or windowed full screen in the game |
 | Holding the key opens Pulse, not the wheel | Settings > Shortcuts, "The NitroSense key opens": choose **Hold for the wheel** |
 | Two sounds when the charger goes in | Update Pulse; since 1.12.3 it also mutes the sound driver's own beep. A beep from the laptop's hardware can't be muted |
-| Something else | Open an issue with `%APPDATA%\Pulse\pulse.log` |
+| Something else | Open an issue with `%APPDATA%\Pulse\pulse.log` (Linux: `~/.config/pulse-acer/pulse.log`) |
 
 ## Common questions
 

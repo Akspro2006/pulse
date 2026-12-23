@@ -1,10 +1,12 @@
 # Pulse on Linux
 
-> **Not tried on an Acer laptop yet.** Pulse for Linux has every feature of the Windows version.
+> **Tried on one Acer laptop so far.** Pulse for Linux has every feature of the Windows version.
 > Everything that doesn't need the laptop itself is tested automatically on each change
 > (see [What is tested](#what-is-tested)). The parts that talk to the laptop (fans, power modes,
-> keyboard lighting, the NitroSense key) send the same firmware calls as Pulse on Windows, but
-> nobody has run them on a laptop with Linux. If you do, please [report](#reporting) what happens.
+> keyboard lighting, the NitroSense key) send the same firmware calls as Pulse on Windows. The first
+> try on a laptop found that Pulse didn't start by itself, that the NitroSense key did nothing and
+> that Eco and Turbo showed on a Nitro without them; the fixes still have to be confirmed on a laptop.
+> If you try it, please [report](#reporting) what happens.
 
 - [Install](#install)
 - [Updates](#updates)
@@ -31,8 +33,9 @@
 curl -fsSL https://raw.githubusercontent.com/Akspro2006/pulse/main/install.sh | sh
 ```
 
-Run it from your own account; it asks for your password through `sudo`. Then **sign out and back
-in once**, and open **Pulse** from the app menu.
+Run it from your own account; it asks for your password through `sudo`. Then **restart the laptop
+once**: Pulse starts in the tray when you sign in, and the NitroSense key opens it. (You can also
+open **Pulse** from the app menu right away; only the GNOME extension needs the restart.)
 
 It downloads the latest release, checks it against the checksum published with it, installs the
 few packages Pulse uses, builds [Pulse's driver](#pulses-driver) for your kernel and puts
@@ -47,6 +50,7 @@ first. Options go after `sh -s --`, for example `... | sh -s -- --no-updates`:
 | `--no-updates` | Don't set up auto-update |
 | `--no-driver` | Don't build Pulse's driver |
 | `--no-deps` | Don't install packages |
+| `--no-autostart` | Don't start Pulse at sign-in |
 
 To remove Pulse: `sudo /usr/local/lib/pulse-acer/uninstall.sh`. Your settings in
 `~/.config/pulse-acer` stay.
@@ -100,8 +104,9 @@ Everything the Windows version does. Where Linux works differently:
 | Notification flash | Any notification an app sends to the desktop |
 | Sticky Keys shortcut | GNOME, KDE, Cinnamon, MATE; hidden elsewhere |
 | Match the desktop's power mode | GNOME's and KDE's slider (power-profiles-daemon or tuned) |
+| The NitroSense key | A tap opens Pulse, holding it opens the quick wheel. It comes as a key press, `KEY_PROG1`, which the installer names on every Nitro and Predator, and [through the kernel](#what-the-kernel-offers-by-itself) |
 | Fn + keyboard light follows in the app | The installer names these keys for every Nitro and Predator (systemd knows only three models). Others can be taught |
-| Turbo and Eco | Through the kernel's `performance` and `low-power` profiles. The kernel handles the Turbo button itself; Pulse follows |
+| Turbo and Eco | Only where the firmware lists them, through the kernel's `performance` and `low-power` profiles. The kernel handles the Turbo button itself; Pulse follows |
 | GPU mode, USB charging while off, start-up sound | The same firmware calls, through Pulse's driver |
 | Per-key keyboards, light bars, lid logo | The same; the installer opens only their lighting devices to Pulse, never the one with typed keys |
 | NVIDIA overclock | Through NVIDIA's own driver, by [a small service](#the-graphics-clock-service) |
@@ -205,14 +210,15 @@ your files, and does nothing else. It doesn't run at all while the overclock is 
 | `/usr/local/share/applications/pulse-acer.desktop`, icons | "Pulse" in the app menu |
 | the `pulse-acer` group | Created, and your account added to it |
 | `/etc/udev/rules.d/60-pulse-acer.rules`, `/usr/local/lib/pulse-acer/pulse-acer-perms` | Give the group access to Pulse's driver, the power mode, the kernel's fan files and the USB lights of Predators, and nothing else |
-| `/etc/udev/hwdb.d/61-pulse-acer.hwdb` | Names the keyboard light keys |
+| `/etc/udev/hwdb.d/61-pulse-acer.hwdb` | Names the NitroSense key and the keyboard light keys |
 | `pulse-acer-gpu.service`, `.path` | The graphics clock service |
 | `/usr/src/pulse-acer-1.1`, `/etc/modules-load.d/pulse-acer.conf` | Pulse's driver, through DKMS |
 | `pulse-acer-keys.service`, `/etc/modules-load.d/pulse-acer-keys.conf` | The key helper |
 | `pulse-acer-update.service`, `.timer`, `.path`, `/usr/local/lib/pulse-acer/pulse-acer-update` | Auto-update |
 | `/var/lib/pulse-acer` | The auto-update switch |
 | `/usr/local/share/gnome-shell/extensions/pulse-acer@akspro2006.github.io` | The GNOME extension (does nothing on other desktops) |
-| `/usr/local/lib/systemd/user/pulse-acer.service` | Optional start at sign-in |
+| `/usr/local/lib/systemd/user/pulse-acer.service` | Optional: starts Pulse under window managers |
+| `~/.config/autostart/pulse-acer.desktop` | Starts Pulse at sign-in |
 
 ---
 
@@ -226,23 +232,27 @@ and the log. It comes back each start until the problem is gone.
 |---|---|
 | No way to the laptop's controls | Load Pulse's driver, or run the installer |
 | Controls it can't write to, and no `pulse-acer` group | Run the installer |
-| Controls it can't write to, and you aren't in the group | Join the group, sign out and in |
-| You're in the group, but this session is older | Sign out and back in |
+| Controls it can't write to, and you aren't in the group | Join the group, restart |
+| You're in the group, but this session is older | Restart. (The installed Pulse normally gets around this by itself, through `sg`) |
 | Your session has the group, but the files weren't handed over | Run the permissions helper, or restart |
 
 ---
 
 ## Start at sign-in
 
-Either one, not both:
+The installer switches it on, as the setup on Windows does. Settings, "Start at sign-in", switches
+it off and on.
 
-- **Pulse's own switch** (Settings, "Start at sign-in") writes
-  `~/.config/autostart/pulse-acer.desktop`. It starts `pulse --tray` when you sign in to any
-  desktop that follows the XDG autostart spec. Run from the AppImage, the entry starts the
-  AppImage file, so keep it where it is.
-- **The systemd user unit**: `systemctl --user enable --now pulse-acer.service`. It also restarts
-  Pulse if it crashes. When the unit is installed, Pulse's switch enables and disables the unit
-  instead of writing an autostart entry, so Pulse never starts twice.
+- **On a desktop** (GNOME, KDE, Cinnamon, Xfce, MATE, LXQt, Budgie and so on) it is the entry
+  `~/.config/autostart/pulse-acer.desktop`, which starts `pulse --tray`. Run from the AppImage, the
+  entry starts the AppImage file, so keep it where it is.
+- **Under a window manager** (Sway, Hyprland, i3) nothing starts such entries. If your session
+  tells systemd when it is up (`systemctl --user is-active graphical-session.target`), Pulse's
+  switch uses the systemd user unit `pulse-acer.service` instead. If not, add `pulse --tray` to the
+  window manager's own config, for example `exec pulse --tray` in Sway's and i3's.
+
+At sign-in Pulse is often up before the desktop's tray is. It waits for the tray, then shows its
+icon. If the installed Pulse crashes, it starts again after five seconds.
 
 Starting Pulse again while it runs (from the menu, say) opens the running Pulse's window. The two
 copies talk over a socket in `$XDG_RUNTIME_DIR`.
@@ -283,6 +293,7 @@ On GitHub's Ubuntu machines, for every change
 
 | Tested | How |
 |---|---|
+| Start at sign-in, the tray icon with a tray that starts late, the group right after installing | Run for real |
 | The install command, a damaged download, the updater, the uninstall | Run for real |
 | The driver builds and installs | Through DKMS on two kernels. The machine has no Acer firmware, so its calls are not run |
 | The graphics clock service | Asked for clocks and for nonsense; the machine has no NVIDIA GPU |
@@ -291,7 +302,7 @@ On GitHub's Ubuntu machines, for every change
 | Audio, volume, now playing and cover colours, notifications | A sound server, a stand-in player and notification |
 | App in front on Wayland | Sway, KDE Plasma and GNOME, without a screen |
 
-**Never tested**: anything on an Acer laptop, Hyprland, the desktops' screen-sharing question,
+**Never tested here**: anything on an Acer laptop, Hyprland, the desktops' screen-sharing question,
 the Super-key lock on a real keyboard, Secure Boot, and distributions other than Ubuntu.
 
 ---
@@ -302,7 +313,9 @@ the Super-key lock on a real keyboard, Secure Boot, and distributions other than
 
 | What you see | What to do |
 |---|---|
-| "Pulse can't change the ..." | Your session may not have the group yet: run `id` and look for `pulse-acer`, sign out and in |
+| "Pulse can't change the ..." | Your session may not have the group yet: run `id` and look for `pulse-acer`, then restart the laptop |
+| The NitroSense key does nothing | Restart once after installing. Then `sudo evtest`, choose the built-in keyboard and press it: `KEY_PROG1` should show. If it does and Pulse still stays shut, `systemctl status pulse-acer-keys`; if not, please [report](#reporting) your model |
+| Eco or Turbo shows, but your laptop has none | Pulse can't ask the firmware without [its driver](#pulses-driver): see "greyed out" below |
 | Fans or keyboard greyed out | Pulse's driver isn't loaded: `sudo modprobe pulse_acer` says why. "Key was rejected": see [Secure Boot](#pulses-driver) |
 | The driver didn't build | Read `/usr/local/lib/pulse-acer/driver.log`. Usually the headers for the running kernel are missing: update, restart, run the install command again |
 | Shortcuts or Typing do nothing | `systemctl status pulse-acer-keys` |
@@ -345,13 +358,19 @@ release tag that contains each change).
 | `balanced-performance` | Performance (4), what NitroSense calls Performance | **Performance** (what Pulse sets) |
 | `performance` | Turbo (5) | Turbo |
 
+The names say little about the laptop: kernels before 6.14 and from 6.17 on offer all five on every
+Nitro and Predator. So Pulse asks the firmware for its own list, through its driver, and shows only
+those. Without the driver, a Nitro that is offered all five gets Quiet, Balanced and Performance.
+
 **Fan control.** `pwmN` is 0..255 (the driver scales it to the firmware's 0..100 %). `pwmN_enable`:
 `0` = full speed (the firmware's Turbo / Max fan mode), `1` = manual (the `pwmN` value),
 `2` = automatic. Fan 1 is the CPU fan, fan 2 the GPU fan.
 
-**The NitroSense / PredatorSense key** cycles the power mode (key code 5 since 6.8; key code 4 on
-Nitro models from 7.4), or toggles Turbo on models with a Turbo LED. Pulse recognises it by a
-firmware event followed by a power mode change.
+**The NitroSense / PredatorSense key** arrives twice. The keyboard sends scan code `f5`, which
+systemd's hardware database calls `KEY_PROG1` on some models and Pulse's rule on all of them. And
+the firmware tells the kernel, which cycles the power mode (key code 5 since 6.8; key code 4 on
+Nitro models from 7.4), or toggles Turbo on models with a Turbo LED. Pulse opens on the key press, or
+on a firmware event followed by a power mode change, and puts the power mode back.
 
 ---
 
