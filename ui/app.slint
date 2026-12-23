@@ -1002,7 +1002,7 @@ component XRay inherits Rectangle {
         x: 216px; y: 180px; width: 680px; height: 160px;
         lit: root.boot;
         opacity: root.f-keys;
-        pickable: S.page == 2 && (S.effect == 0 || S.effect == 26);
+        pickable: S.zoned && S.page == 2 && (S.effect == 0 || S.effect == 26);
     }
 
     // palm rest x-ray: battery pack under it, speakers at the corners, touchpad on top
