@@ -39,7 +39,7 @@ repository, and `SHA256SUMS.txt` in each release lets you check the download. Se
 To check a download, compare what this prints with the line in `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\Pulse-Setup-1.12.4.exe
+Get-FileHash .\Pulse-Setup-1.12.5.exe
 ```
 
 ## What setup does

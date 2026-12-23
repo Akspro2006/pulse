@@ -47,7 +47,7 @@ a debug key.
 
 ## Releases
 
-A version tag (`v1.12.4`) makes GitHub Actions build the
+A version tag (`v1.12.5`) makes GitHub Actions build the
 [Windows setup](../.github/workflows/release.yml) and the
 [Linux files](../.github/workflows/linux.yml), which are tested first. The files in a release are
 the ones built there. The Android app is built by hand.
