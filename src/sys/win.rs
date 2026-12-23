@@ -491,8 +491,9 @@ pub fn keep_sense_closed() {
 pub fn nitrosense_disabled() -> bool {
     let s = acer_services();
     if s.is_empty() {
+        // tasks alone: only when it was Pulse that switched them off
         let t = acer_tasks();
-        return !t.is_empty() && t.iter().all(|(_, on)| !on);
+        return backup_file().exists() && !t.is_empty() && t.iter().all(|(_, on)| !on);
     }
     !s.is_empty() && s.iter().all(|svc| run("sc", &["qc", svc]).contains("DISABLED"))
 }
@@ -734,6 +735,15 @@ mod tests {
         ] {
             assert!(!is_acer_app_path(p), "{p}");
         }
+    }
+
+    /// Finds NitroSense by its processes; whatever runs here, nothing else may be on the list.
+    #[test]
+    fn only_acers_app_is_ever_closed() {
+        let found = sense_processes();
+        println!("Acer's app running here: {found:?}");
+        assert!(found.iter().all(|(pid, name, start)| *pid != 0 && *start != 0 && name.to_lowercase().ends_with(".exe")));
+        assert!(!found.iter().any(|(pid, ..)| *pid == std::process::id()));
     }
 
     #[test]

@@ -560,6 +560,13 @@ mod tests {
         assert!(is_app_report(&[4, 0x81, 0xFF, 0]) && !is_app_report(&[4, 0x85, 0xFF]) && !is_app_report(&[4, 0x81]) && !is_app_report(&[4, 0x81, 0]));
     }
 
+    /// Windows takes the request, also on a laptop without that device.
+    #[cfg(windows)]
+    #[test]
+    fn acers_key_device_can_be_listened_to() {
+        unsafe { super::listen_app_device() }.unwrap();
+    }
+
     #[test]
     fn keyboard_light_keys() {
         let seen = AtomicBool::new(false);

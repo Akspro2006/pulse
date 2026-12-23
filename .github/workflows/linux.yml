@@ -149,7 +149,7 @@ jobs:
       - name: Build
         run: |
           cargo build
-          cargo test --no-run --message-format=json | jq -r 'select(.executable != null and .profile.test) | .executable' > test-program
+          cargo test --no-run --message-format=json-render-diagnostics | jq -r 'select(.executable != null and .profile.test) | .executable' > test-program
           cat test-program
       - name: Tests
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x720x24" sh -c "openbox & sleep 1; PULSE_TEST_GST=1 PULSE_TEST_NETLINK=1 PULSE_TEST_X=1 $(cat test-program) --nocapture"
